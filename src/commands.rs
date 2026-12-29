@@ -26,7 +26,7 @@ const fn c(menu: &'static str, name: &'static str, keys: &'static str, opens: bo
     Command { menu, name, keys, opens, run }
 }
 
-pub static ALL: [Command; 31] = [
+pub static ALL: [Command; 32] = [
     c("", "Settings…", keys::SETTINGS, true, |s, w, _| s.open_settings(w)),
     c("File", "New Window", "cmd+n", false, |s, _, tx| _ = s.open_window(None, Place::Beside, tx)),
     c("File", "New Tab", keys::NEW_TAB, true, |s, w, _| s.new_tab(w)),
@@ -43,6 +43,7 @@ pub static ALL: [Command; 31] = [
     c("File", "Next File in Folder", "cmd+]", false, |s, w, _| s.step(w, 1)),
     c("File", "Previous File in Folder", "cmd+[", false, |s, w, _| s.step(w, -1)),
     c("File", "Close Tab", keys::CLOSE_TAB, false, |s, w, _| s.close_tab(w, s.win(w).active)),
+    c("File", "Reopen Closed Tab", keys::REOPEN_TAB, true, |s, w, _| s.reopen_tab(w)),
     c("File", "Close Panel", keys::CLOSE_PANEL, false, |s, w, _| s.close_pane(s.focused(w))),
     c("View", "Command Menu", keys::COMMANDS, true, |s, w, _| s.toggle_palette(w)),
     c("View", "Show or Hide Side Panel", keys::SIDE, false, |s, w, _| s.toggle_panel(w)),
@@ -72,7 +73,7 @@ fn run<const I: usize>(s: &mut State, tx: &mut Tx) {
 macro_rules! runs {
     ($($i:literal)*) => { [$(run::<$i>),*] };
 }
-static RUNS: [fn(&mut State, &mut Tx); ALL.len()] = runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30];
+static RUNS: [fn(&mut State, &mut Tx); ALL.len()] = runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31];
 
 /// The items of the menu bar.
 pub fn menu_items() -> impl Iterator<Item = MenuItem<State>> {
@@ -131,6 +132,9 @@ fn entries(s: &State, w: WinId) -> Vec<Entry> {
         }
         if !p.history.is_empty() {
             add("Back".into(), Rc::new(move |s, _| s.back(id)));
+        }
+        if !p.ahead.is_empty() {
+            add("Forward".into(), Rc::new(move |s, _| s.forward(id)));
         }
     }
     let fixed = ALL.iter().filter(|c| c.keys != keys::COMMANDS);

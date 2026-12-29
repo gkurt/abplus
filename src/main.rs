@@ -66,7 +66,7 @@ use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 use crate::core::{Kind, Sort};
 use crate::edit::Then;
 use crate::load::Loaded;
-use crate::pane::{Open, Pane, PaneId, next_version};
+use crate::pane::{Open, Pane, PaneId, Past, next_version};
 use crate::settings::{Defaults, Settings, Theme};
 use crate::viewer::{Body, Viewer};
 use crate::window::{TabId, Win, WinId};
@@ -196,6 +196,8 @@ pub struct State {
     pub no_text: TextEdit,
     pub repos: git::Repos,
     pub checkouts: checkouts::Checkouts,
+    /// The tabs that were closed, the last one at the end.
+    pub closed: Vec<session::ClosedTab>,
     /// The pictures of owners on GitHub, `None` while one is fetched.
     pub avatars: HashMap<String, Option<rune::Image>>,
     /// A change of default apps is under way.
@@ -262,6 +264,7 @@ impl State {
             repos: git::Repos::default(),
             checkouts: checkouts::Checkouts::default(),
             avatars: HashMap::new(),
+            closed: Vec::new(),
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
@@ -397,7 +400,7 @@ impl State {
         };
         let found = self.win(w).tabs.iter().find_map(|t| Some((t.id, *t.layout.panes().into_iter().find(suits)?)));
         let Some((tab, pane)) = found else { return false };
-        self.win_mut(w).active = tab;
+        self.win_mut(w).go(tab);
         if let Some(t) = self.win_mut(w).tab_mut() {
             t.focus = pane;
         }
@@ -407,7 +410,7 @@ impl State {
     /// Opens something in a tab: `tab`, the empty one in front, or a new one.
     pub fn show_in(&mut self, w: WinId, path: &Path, viewer: Option<Viewer>, tab: Option<TabId>, passing: bool) {
         match tab {
-            Some(tab) => self.win_mut(w).active = tab,
+            Some(tab) => self.win_mut(w).go(tab),
             None if self.pane(self.focused(w)).is_some() => _ = self.win_mut(w).add_tab(),
             None => {}
         }
@@ -542,9 +545,9 @@ impl State {
         }
         let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
-        if let Some(old) = pane.path().filter(|old| !again && *old != path && pane.with.is_none()).cloned() {
-            let how = pane.viewer().filter(|v| matches!(v, Viewer::Folder | Viewer::Repo));
-            pane.history.push((old, how));
+        if let Some(old) = pane.entry().filter(|(old, _)| !again && *old != path) {
+            pane.history.push(old);
+            pane.ahead.clear();
             let most = pane.history.len().saturating_sub(files::REMEMBERED);
             pane.history.drain(..most);
         }
@@ -1041,16 +1044,28 @@ impl State {
         changed
     }
 
-    /// Shows again what a panel had before.
+    /// Shows what a panel had before.
     pub fn back(&mut self, id: PaneId) {
-        let Some(p) = self.pane(id) else { return };
-        let Some((path, viewer)) = p.history.last().cloned() else { return };
-        let left = p.history.len() - 1;
+        self.travel(id, |p| (&mut p.history, &mut p.ahead));
+    }
+
+    /// Undoes `back`.
+    pub fn forward(&mut self, id: PaneId) {
+        self.travel(id, |p| (&mut p.ahead, &mut p.history));
+    }
+
+    /// Goes to the last entry of one list, and puts what the panel has now on the other.
+    fn travel(&mut self, id: PaneId, lists: fn(&mut Pane) -> (&mut Past, &mut Past)) {
+        let Some(p) = self.pane_mut(id) else { return };
+        let Some((path, viewer)) = lists(p).0.last().cloned() else { return };
+        let (now, before, ahead) = (p.entry(), p.history.clone(), p.ahead.clone());
         self.load_as(id, &path, 0, viewer);
         // A question about edits can come first, and then nothing has changed yet.
-        if let Some(p) = self.pane_mut(id).filter(|p| p.path() == Some(&path)) {
-            p.history.truncate(left);
-        }
+        let Some(p) = self.pane_mut(id).filter(|p| p.path() == Some(&path)) else { return };
+        (p.history, p.ahead) = (before, ahead);
+        let (from, to) = lists(p);
+        from.pop();
+        to.extend(now);
         if let Some(w) = self.window_with(id) {
             self.show_in_tree(w, &path);
         }
@@ -1087,6 +1102,21 @@ impl State {
 }
 
 impl State {
+    /// Option with the left and right arrow goes back and forward in a panel. An editor keeps them for its words.
+    pub fn history_key(&mut self, w: WinId, ev: &KeyEvent) -> bool {
+        let id = self.focused(w);
+        let arrow = ev.mods.alt && !ev.mods.cmd && !ev.mods.shift && matches!(ev.key, Key::Left | Key::Right);
+        if !arrow || self.pane(id).and_then(Pane::viewer).is_some_and(edit::is_editor) {
+            return false;
+        }
+        if ev.key == Key::Left {
+            self.back(id)
+        } else {
+            self.forward(id)
+        }
+        true
+    }
+
     /// The keys that are one letter, for when nothing is being typed.
     pub fn letter(&mut self, w: WinId, key: &str, tx: &mut Tx) -> bool {
         let focus = self.focused(w);
@@ -1119,6 +1149,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Function(1) || (ev.key == Key::Command('p') && ev.mods.shift) {
         s.toggle_palette(w);
+        return true;
+    }
+    if s.history_key(w, ev) {
         return true;
     }
     // The menu takes this first, except in headless runs.

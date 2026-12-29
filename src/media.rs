@@ -21,7 +21,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
 use crate::core::{Doc, Movie};
-use crate::load::file_name;
+use crate::load::{file_name, is_document};
 use crate::pane::{Pane, PaneId};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web;
@@ -618,6 +618,25 @@ pub fn others(pane: &Pane, k: &Kit) -> Vec<El> {
     let name = pane.path().map(|p| file_name(p)).unwrap_or_default();
     let beside = pane.open.as_ref().map_or([false; 2], |o| o.beside);
     [-1, 1].map(|by| another(pane.id, &name, by, beside[usize::from(by > 0)], k)).into()
+}
+
+/// The same for a document, which has no player.
+pub fn documents(pane: &Pane, k: &Kit) -> Vec<El> {
+    let (id, name) = (pane.id, pane.path().map(|p| file_name(p)).unwrap_or_default());
+    let Some(o) = pane.open.as_ref().filter(|o| pane.with.is_none() && is_document(&name) && !crate::edit::is_editor(o.viewer)) else {
+        return Vec::new();
+    };
+    let one = |by: isize| {
+        let (glyph, way) = if by < 0 { (&PREVIOUS, "Previous") } else { (&NEXT, "Next") };
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::Ghost)
+            .help(format!("{way} document in the folder"))
+            .disabled(!o.beside[usize::from(by > 0)])
+            .on_press(move |s: &mut State| _ = s.step_among(id, by, is_document))
+            .build(k)
+            .key(format!("document{by}"))
+    };
+    vec![one(-1), one(1)]
 }
 
 /// Runs `f` on the player of a panel.

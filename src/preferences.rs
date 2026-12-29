@@ -29,10 +29,13 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
 
 /// What the mouse and single keys do, which tooltips leave out.
 fn tips(k: &Kit) -> El {
-    const TIPS: [(&str, &str); 13] = [
+    const TIPS: [(&str, &str); 16] = [
         ("F1 or ⇧⌘P", "Open the command menu"),
         ("F", "Full screen, while no text is being edited"),
         ("M", "Maximize or restore. In the player M mutes the sound"),
+        ("⌥← and ⌥→", "Go back and forward in a panel"),
+        ("⇧⌘T", "Reopen the last closed tab"),
+        ("↑ and ↓ in the file tree", "Select another file and show it in the panel"),
         ("Double-click a tab", "Keep a tab with an italic name. The next opened file replaces it otherwise"),
         ("⌥-click a file or folder", "Open it in a new tab"),
         ("⌥-click a viewer in the list", "Open the file in that viewer in a new tab"),

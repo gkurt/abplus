@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, Tx, col, el, icon, row, text};
@@ -13,10 +14,10 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, Se
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
 use crate::files::{self, Entry, Kind, home, id};
-use crate::load::file_name;
+use crate::pane::next_version;
 use crate::view::{Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
-use crate::{Done, Dragged, State};
+use crate::{APP, Done, Dragged, State};
 use crate::{checkouts, fileops, folder_icons, icons};
 
 pub const ROW: f32 = 28.0;
@@ -30,6 +31,8 @@ pub const PAD: f32 = 8.0;
 const MOST: f32 = 7.5;
 /// How strong a hidden file's name is.
 const FADED: f32 = 0.5;
+/// How long the arrow keys have to rest before the panel follows.
+const PAUSE: Duration = Duration::from_millis(80);
 /// Letters typed within this time belong to one name.
 const TYPING: Duration = Duration::from_millis(1000);
 
@@ -517,6 +520,9 @@ fn search(s: &State, w: WinId, k: &Kit) -> El {
 }
 
 fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.history_key(w, ev) {
+        return true;
+    }
     let files = &mut s.win_mut(w).files;
     let before = files.tree.cursor().map(|c| (c.to_owned(), files.tree.is_expanded(c)));
     if let Some((id, _)) = &before
@@ -555,7 +561,7 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.peek(w, Path::new(&id), true);
             }
             if matches!(ev.key, Key::Up | Key::Down) {
-                s.browse_pictures(w);
+                s.preview_next(w, Path::new(&id));
             }
         }
     }
@@ -565,6 +571,7 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
 impl State {
     /// A click on a row. It shows the file or folder, and opens a folder in the tree. The next click on the same folder closes it.
     fn press_row(&mut self, w: WinId, path: &Path, dir: bool) {
+        self.win_mut(w).files.preview = None;
         let tree = &mut self.win_mut(w).files.tree;
         let key = id(path);
         let (was_open, was_chosen) = (tree.is_expanded(&key), tree.is_selected(&key));
@@ -585,13 +592,29 @@ impl State {
         }
     }
 
-    /// The arrow keys in the tree go from picture to picture while one is in front.
-    fn browse_pictures(&mut self, w: WinId) {
-        let on = |p: &Path| crate::picture::shows(&file_name(p));
-        let Some(next) = self.win(w).files.tree.cursor().map(PathBuf::from).filter(|p| on(p)) else { return };
-        if self.pane(self.focused(w)).and_then(|p| p.path()).is_some_and(|p| on(p)) {
-            self.peek(w, &next, false);
+    /// The arrow keys in the tree also change what the panel shows, when it shows the row they start from. A held key loads only the last row.
+    fn preview_next(&mut self, w: WinId, from: &Path) {
+        let row = self.win(w).files.entries.iter().find(|e| e.path == from);
+        // A row can stand for several folders.
+        let is_it = |p: &PathBuf| p == from || row.is_some_and(|r| r.parts.iter().any(|x| x.path == *p));
+        let shown = self.pane(self.focused(w)).and_then(|p| p.path()).is_some_and(is_it);
+        let Some(next) = self.win(w).files.tree.cursor().map(PathBuf::from) else { return };
+        if !(shown || self.win(w).files.preview.is_some()) || next == from {
+            return;
         }
+        let ticket = next_version();
+        self.win_mut(w).files.preview = Some(ticket);
+        let show = move |s: &mut State| {
+            if s.win(w).files.preview == Some(ticket) {
+                s.win_mut(w).files.preview = None;
+                s.peek(w, &next, next.is_dir());
+            }
+        };
+        let Some(app) = APP.get().cloned().filter(|_| !cfg!(feature = "tooling")) else { return show(self) };
+        thread::spawn(move || {
+            thread::sleep(PAUSE);
+            app.update(move |s, _| show(s));
+        });
     }
 
     /// Reads a folder that has just been opened, and the ones that share its row.

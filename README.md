@@ -39,7 +39,8 @@ A folder opens as a grid of what is in it, and one with a Git repository also as
 A file compressed with gzip, zstd or xz opens as what is inside it.
 
 In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
-fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder.
+fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder. Documents, pictures, videos and sound also have buttons for
+the next and previous file of the same kind.
 
 A Parquet file opens at once however large it is, because only the rows on screen are unpacked. Lists, maps and structs show
 as JSON, and times that are in UTC say so. Filtering and sorting go through as many of its first rows as fit in about 1 GB of
@@ -289,7 +290,8 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 Settings, repositories and comparisons are also tabs. A tab has the icon of its file's type, or of its page. A tab with several panels shows
 all their names, as in "Downloads | Home", if there is enough space.
 
-Cmd-T and Cmd-W open and close tabs, Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
+Cmd-T and Cmd-W open and close tabs, and Shift-Cmd-T reopens the last closed one. Closing a tab returns to the one viewed before it. Option-Left and
+Option-Right go back and forward between the files that a panel has shown. Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
 
 A tab can be dropped on Finder or another app, which receives the file. Rows of the file tree work the
@@ -315,7 +317,8 @@ have the same path above them. The arrow before a path goes back to the folder o
 
 Click a folder to expand it in the tree and to show its contents as a grid on the right. Click it again to collapse it. A click on its icon only
 expands or collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
-path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. Pictures, films, PDFs and
+path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
+down keys also show the selected file in the panel. Pictures, films, PDFs and
 documents have previews.
 
 Drop a folder on the tree to show it there.

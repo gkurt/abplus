@@ -79,6 +79,9 @@ pub struct Later {
     pub sheet: usize,
 }
 
+/// Files and folders with their viewers, where those matter.
+pub type Past = Vec<(PathBuf, Option<Viewer>)>;
+
 pub struct Pane {
     pub id: PaneId,
     pub open: Option<Open>,
@@ -118,12 +121,20 @@ pub struct Pane {
     /// The next file starts to play.
     pub start: bool,
     /// What it showed before, the last one at the end. A folder can be there in one of two viewers.
-    pub history: Vec<(PathBuf, Option<Viewer>)>,
+    pub history: Past,
+    /// What it showed before going back.
+    pub ahead: Past,
     /// How wide its title was drawn last.
     pub title_width: f32,
 }
 
 impl Pane {
+    /// What it shows, for going back to it.
+    pub fn entry(&self) -> Option<(PathBuf, Option<Viewer>)> {
+        let path = self.path().filter(|_| self.with.is_none())?.clone();
+        Some((path, self.viewer().filter(|v| matches!(v, Viewer::Folder | Viewer::Repo))))
+    }
+
     pub fn new(id: PaneId) -> Pane {
         Pane {
             id,
@@ -150,6 +161,7 @@ impl Pane {
             scroll_to: None,
             start: false,
             history: Vec::new(),
+            ahead: Vec::new(),
             title_width: 0.0,
         }
     }

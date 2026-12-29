@@ -12,11 +12,13 @@ use rune_kit::{DockAxis, DockLayout, DockNode};
 use crate::pane::{Later, Pane, PaneId, next_version};
 use crate::settings::side_file;
 use crate::viewer::Viewer;
-use crate::window::{Place, Tab, WinId};
+use crate::window::{Place, Tab, TabId, WinId};
 use crate::{State, archive};
 
 /// Files that "Go to File" offers first.
 const RECENT: usize = 50;
+/// Closed tabs that can be opened again.
+const CLOSED: usize = 50;
 /// A damaged file could nest without end.
 const DEEP: usize = 32;
 
@@ -34,6 +36,12 @@ pub struct SavedWindow {
     active: usize,
     /// Each with whether it is only for looking.
     tabs: Vec<(Saved, bool)>,
+}
+
+/// A tab that was closed: its place, and its panels in the format of the session.
+pub struct ClosedTab {
+    at: usize,
+    what: String,
 }
 
 /// A panel, or two parts beside each other.
@@ -157,23 +165,56 @@ impl State {
         }
     }
 
+    /// Nothing for tabs that are empty, that have names which would break the format, or files from an archive, which go when the app quits.
+    fn print_tab(&self, t: &Tab) -> Option<String> {
+        let fits = |p: &PathBuf| p.to_str().is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t'])) && archive::origin(p).is_none();
+        let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.settings || p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
+        let root = t.layout.root().filter(|_| t.layout.panes().iter().all(ok))?;
+        let mut out = String::new();
+        self.print_node(root, &mut out);
+        Some(out)
+    }
+
+    /// Keeps what a tab has before it is closed.
+    pub fn note_closed(&mut self, w: WinId, tab: TabId) {
+        let Some((at, t)) = self.win(w).tabs.iter().enumerate().find(|(_, t)| t.id == tab) else { return };
+        let Some(what) = self.print_tab(t) else { return };
+        self.closed.push(ClosedTab { at, what });
+        let most = self.closed.len().saturating_sub(CLOSED);
+        self.closed.drain(..most);
+    }
+
+    /// Opens the tab that was closed last, in its place.
+    pub fn reopen_tab(&mut self, w: WinId) {
+        let Some(ClosedTab { at, what }) = self.closed.pop() else { return };
+        let Some(saved) = Saved::parse(&mut what.lines(), 0) else { return };
+        let tab = self.saved_tab(saved, false);
+        let id = tab.id;
+        let win = self.win_mut(w);
+        // A window that has only an empty tab gives its place.
+        if matches!(&win.tabs[..], [only] if only.layout.is_empty()) {
+            win.tabs.clear();
+        }
+        win.tabs.insert(at.min(win.tabs.len()), tab);
+        self.show_tab(w, id);
+    }
+
+    fn saved_tab(&mut self, saved: Saved, passing: bool) -> Tab {
+        let layout = DockLayout::from_root(Some(saved.open(&mut self.panes)));
+        let focus = layout.panes().first().map_or(0, |p| **p);
+        Tab { id: next_version(), layout, focus, solo: None, passing }
+    }
+
     fn print_session(&self) -> String {
         let mut out = String::new();
         for w in &self.windows {
-            // Tabs with nothing in them stay out, and so do names that would break the format and files that go when the app
-            // quits because they are from an archive.
-            let whole = |t: &&Tab| {
-                let fits = |p: &PathBuf| p.to_str().is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t'])) && archive::origin(p).is_none();
-                let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.settings || p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
-                !t.layout.is_empty() && t.layout.panes().iter().all(ok)
-            };
-            let tabs: Vec<&Tab> = w.tabs.iter().filter(whole).collect();
+            let tabs: Vec<(&Tab, String)> = w.tabs.iter().filter_map(|t| Some((t, self.print_tab(t)?))).collect();
             let [x, y, width, height] = w.at;
-            let active = tabs.iter().position(|t| t.id == w.active).unwrap_or(0);
+            let active = tabs.iter().position(|(t, _)| t.id == w.active).unwrap_or(0);
             out += &format!("window {x} {y} {width} {height} {active}\n");
-            for (t, root) in tabs.iter().filter_map(|t| Some((t, t.layout.root()?))) {
+            for (t, text) in tabs {
                 out += if t.passing { "tab passing\n" } else { "tab\n" };
-                self.print_node(root, &mut out);
+                out += &text;
             }
         }
         for r in self.recent.iter().filter_map(|r| r.to_str()).filter(|r| !r.contains('\n')) {
@@ -225,14 +266,9 @@ impl State {
     }
 
     fn fill(&mut self, w: WinId, saved: SavedWindow) {
-        let mut tabs = Vec::new();
-        for (tab, passing) in saved.tabs {
-            let layout = DockLayout::from_root(Some(tab.open(&mut self.panes)));
-            let focus = layout.panes().first().map_or(0, |p| **p);
-            tabs.push(Tab { id: next_version(), layout, focus, solo: None, passing });
-        }
+        let tabs: Vec<Tab> = saved.tabs.into_iter().map(|(tab, passing)| self.saved_tab(tab, passing)).collect();
         let win = self.win_mut(w);
-        win.active = tabs.get(saved.active).or(tabs.first()).map_or(0, |t| t.id);
+        win.go(tabs.get(saved.active).or(tabs.first()).map_or(0, |t| t.id));
         win.tabs = tabs;
         if self.has_settings() {
             self.look_at_system();

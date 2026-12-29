@@ -90,6 +90,8 @@ pub struct Files {
     pub before: Vec<PathBuf>,
     /// When a letter was typed in the tree last.
     pub typed: Option<std::time::Instant>,
+    /// The preview that the arrow keys have asked for.
+    pub preview: Option<u64>,
     /// The favorites are folded.
     pub folded: bool,
     /// Where a dragged file would go in the favorites.
@@ -172,6 +174,7 @@ impl Files {
             places: false,
             before: Vec::new(),
             typed: None,
+            preview: None,
             folded: false,
             drop_at: None,
             kinds: HashMap::new(),

@@ -236,8 +236,18 @@ fn series(viewer: Viewer, name: &str) -> Option<fn(&str) -> bool> {
         Viewer::Picture => Some(picture::shows),
         Viewer::Media if media::is_sound(name) => Some(media::is_sound),
         Viewer::Media => Some(media::is_video),
+        _ if is_document(name) => Some(is_document),
         _ => None,
     }
+}
+
+/// Whether a name is that of a document, for going from one to the next.
+pub fn is_document(name: &str) -> bool {
+    const ENDINGS: [&str; 25] = [
+        "pdf", "docx", "docm", "dotx", "doc", "rtf", "rtfd", "odt", "pages", "pptx", "pptm", "ppsx", "ppt", "odp", "key", "epub", "xlsx", "xlsm",
+        "xlsb", "xls", "ods", "numbers", "ipynb", "md", "markdown",
+    ];
+    ENDINGS.contains(&&*viewer::extension(name))
 }
 
 /// Whether there is a file before and after this one, for those buttons.

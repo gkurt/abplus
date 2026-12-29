@@ -70,6 +70,8 @@ pub struct Win {
     pub key: String,
     pub tabs: Vec<Tab>,
     pub active: TabId,
+    /// The tabs in the order they were in front, the last one at the end.
+    viewed: Vec<TabId>,
     /// Where something dragged would go.
     pub hover: Option<DockDropTarget<PaneId>>,
     pub files: Files,
@@ -106,6 +108,7 @@ impl Win {
             key: key.into(),
             tabs: Vec::new(),
             active: 0,
+            viewed: Vec::new(),
             hover: None,
             files: Files::new(root),
             full: false,
@@ -132,6 +135,13 @@ impl Win {
         self.acting.iter().any(|a| a.gone.as_deref() == Some(path))
     }
 
+    /// Puts a tab in front.
+    pub fn go(&mut self, tab: TabId) {
+        self.active = tab;
+        self.viewed.retain(|t| *t != tab);
+        self.viewed.push(tab);
+    }
+
     pub fn tab(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| t.id == self.active)
     }
@@ -145,16 +155,18 @@ impl Win {
         let id = next_version();
         let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
         self.tabs.insert(at, Tab { id, layout: DockLayout::empty(), focus: 0, solo: None, passing: false });
-        self.active = id;
+        self.go(id);
         id
     }
 
-    /// Takes a tab out, and shows the one beside it.
+    /// Takes a tab out, and shows the one that was in front before it, or else the one beside it.
     fn take_tab(&mut self, id: TabId) -> Option<Tab> {
         let at = self.tabs.iter().position(|t| t.id == id)?;
         let tab = self.tabs.remove(at);
         if self.active == id {
-            self.active = self.tabs.get(at).or(self.tabs.last()).map_or(0, |t| t.id);
+            self.viewed.retain(|v| self.tabs.iter().any(|t| t.id == *v));
+            let beside = self.tabs.get(at).or(self.tabs.last()).map_or(0, |t| t.id);
+            self.go(self.viewed.last().copied().unwrap_or(beside));
         }
         Some(tab)
     }
@@ -163,7 +175,7 @@ impl Win {
     pub fn step_tab(&mut self, by: isize) {
         let Some(at) = self.tabs.iter().position(|t| t.id == self.active) else { return };
         let to = (at as isize + by).rem_euclid(self.tabs.len() as isize);
-        self.active = self.tabs[to as usize].id;
+        self.go(self.tabs[to as usize].id);
     }
 
     /// Fills the empty tab in front with a panel.
@@ -189,7 +201,7 @@ impl Win {
 impl State {
     pub fn show_tab(&mut self, w: WinId, tab: TabId) {
         let win = self.win_mut(w);
-        win.active = tab;
+        win.go(tab);
         self.follow(w);
     }
 
@@ -204,6 +216,7 @@ impl State {
         if self.ask_first(w, panes, Then::CloseTab(w, tab)) {
             return;
         }
+        self.note_closed(w, tab);
         let only = self.windows.len() == 1 && self.win(w).tabs.len() == 1;
         let Some(t) = self.win_mut(w).take_tab(tab) else { return };
         let had_files = !t.layout.is_empty();
@@ -262,7 +275,7 @@ impl State {
                 let win = self.win_mut(w);
                 win.add_tab();
                 win.show_pane(previous);
-                win.active = front;
+                win.go(front);
             }
             // The rest go beside the first.
             target = DockDropTarget::Leaf { pane: id, edge: DockEdge::Right };
@@ -340,7 +353,7 @@ impl State {
         let from = self.windows.iter().find(|w| w.tabs.iter().any(|t| Some(t.id) == tab)).map(|w| w.id);
         let mut win = Win::new(&format!("window-{}", next_version()), &self.settings);
         if let Some(t) = tab.and_then(|t| self.take_tab(t)) {
-            win.active = t.id;
+            win.go(t.id);
             win.tabs = vec![t];
         }
         let id = win.id;
@@ -555,6 +568,63 @@ mod tests {
         s.view_apart(id, crate::viewer::Viewer::Hex);
         assert_eq!((s.win(w).tabs.len(), s.focused(w) != id), (2, true));
         assert!(s.settings.viewers.is_empty(), "the default viewer stays");
+    }
+
+    #[test]
+    fn closing_a_tab_shows_the_one_before_it() {
+        let (mut s, w, t) = state(&[1, 1, 1, 1]);
+        for i in [0, 2, 1, 3] {
+            s.show_tab(w, t[i]);
+        }
+        s.close_tab(w, t[3]);
+        assert_eq!(s.win(w).active, t[1]);
+        // One that is gone by then is passed over.
+        s.close_tab(w, t[2]);
+        s.close_tab(w, t[1]);
+        assert_eq!(s.win(w).active, t[0]);
+    }
+
+    #[test]
+    fn closed_tabs_come_back_in_their_place() {
+        let (mut s, w, t) = state(&[1, 1]);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/people.csv");
+        s.show_tab(w, t[0]);
+        s.load(w, &path);
+        s.close_tab(w, t[0]);
+        assert_eq!(s.win(w).tabs.len(), 1);
+        s.reopen_tab(w);
+        assert_eq!((s.win(w).tabs.len(), s.win(w).active), (2, s.win(w).tabs[0].id));
+        assert_eq!(s.pane(s.focused(w)).unwrap().path(), Some(&path));
+        s.reopen_tab(w);
+        assert_eq!(s.win(w).tabs.len(), 2, "there is nothing more");
+        // The only tab leaves an empty one, which gives way.
+        while s.win(w).tab().is_some_and(|t| !t.layout.is_empty()) {
+            s.close_tab(w, s.win(w).active);
+        }
+        s.reopen_tab(w);
+        assert_eq!((s.win(w).tabs.len(), s.pane(s.focused(w)).unwrap().path()), (1, Some(&path)));
+    }
+
+    #[test]
+    fn a_panel_goes_back_and_forward() {
+        let (mut s, w, _) = state(&[1]);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let id = s.focused(w);
+        let shown = |s: &State| crate::load::file_name(s.pane(id).unwrap().path().unwrap());
+        for name in ["people.csv", "notes.md", "dot.png"] {
+            s.load(w, &dir.join(name));
+        }
+        s.back(id);
+        s.back(id);
+        assert_eq!(shown(&s), "people.csv");
+        s.forward(id);
+        assert_eq!(shown(&s), "notes.md");
+        s.back(id);
+        s.load(w, &dir.join("dot.png"));
+        s.forward(id);
+        assert_eq!(shown(&s), "dot.png", "a new file ends the way forward");
+        s.back(id);
+        assert_eq!(shown(&s), "people.csv");
     }
 
     #[test]

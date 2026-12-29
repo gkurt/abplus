@@ -19,7 +19,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, commands, convert, edit, fileops, finder, keys, links, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, commands, convert, edit, fileops, finder, keys, links, media, openin, preferences, side, tabs};
 
 /// The height of the strip at the top of each panel.
 pub const BAR: f32 = 46.0;
@@ -209,7 +209,18 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         Some(summary(p)).filter(|s| !s.is_empty()).map(|s| text(s).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate());
     if !p.history.is_empty() {
         let to = p.history.last().map(|h| crumbs::place_name(&h.0));
-        bar = bar.child(side::back_button(to, k).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
+        bar = bar.child(side::back_button(to, k).shortcut(keys::BACK).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
+    }
+    if let Some((to, _)) = p.ahead.last() {
+        bar = bar.child(
+            IconButton::new(&FORWARD)
+                .variant(IconButtonVariant::Ghost)
+                .help(format!("Forward to {}", crumbs::place_name(to)))
+                .shortcut(keys::FORWARD)
+                .on_press(move |s: &mut State| s.forward(id))
+                .build(k)
+                .key("forward"),
+        );
     }
     bar = bar.child(
         col()
@@ -225,6 +236,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
             .child(title(w, p, name, ink, k))
             .children(about),
     );
+    bar = bar.children(media::documents(p, k));
     // In a narrow panel these get a row of their own.
     let narrow = width < 620.0;
     let mut find = Vec::new();
@@ -400,6 +412,11 @@ fn title(w: WinId, p: &Pane, name: String, ink: rune::Color, k: &Kit) -> El {
     row().key("path").w_full().min_w(0.0).center_y().children(before).child(last.pl(gap))
 }
 
+static FORWARD: Icon = Icon {
+    name: "ab-forward",
+    view: 16.0,
+    body: r#"<path d="M3 8H12.5M8.5 3.75L12.75 8L8.5 12.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 static CONVERT: Icon = Icon {
     name: "ab-convert",
     view: 16.0,
