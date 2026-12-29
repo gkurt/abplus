@@ -1,0 +1,196 @@
+namespace viewcore
+
+/// An element with a length of one byte, or an unknown one.
+priv fn el(id: [u8], content: [u8]) -> Vec<u8> {
+    assert content.len < 127
+    let out = id.to_vec()
+    out.push(0x80 | content.len.to_u8())
+    out.push_bytes(content)
+    out
+}
+
+priv fn open_el(id: [u8], content: [u8]) -> Vec<u8> {
+    let out = id.to_vec()
+    out.push(0xff)
+    out.push_bytes(content)
+    out
+}
+
+priv fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.push_bytes(p) }
+    out
+}
+
+/// A film with H.264 as track 1 and PCM as track 2, whose lengths are all unknown where they can be.
+priv fn matroska(clusters: Vec<Vec<u8>>) -> Vec<u8> {
+    let size = el(b"\xe0", joined([el(b"\xb0", b"\x40"), el(b"\xba", b"\x30")]))
+    let film = el(b"\xae", joined([el(b"\xd7", b"\x01"), el(b"\x83", b"\x01"), el(b"\x86", b"V_MPEG4/ISO/AVC"), el(b"\x63\xa2", b"\x01\x64\x00\x0a\xff\xe1\x00"), move size]))
+    let shape = el(b"\xe1", joined([el(b"\xb5", b"\x45\x7a\x00\x00"), el(b"\x9f", b"\x01"), el(b"\x62\x64", b"\x10")]))
+    let sound = el(b"\xae", joined([el(b"\xd7", b"\x02"), el(b"\x83", b"\x02"), el(b"\x86", b"A_PCM/INT/LIT"), move shape]))
+    let tracks = open_el(b"\x16\x54\xae\x6b", joined([move film, move sound]))
+    // The list of tracks has to have a length.
+    tracks[4] = 0x40
+    tracks = joined([tracks.view_of()[..5].to_vec(), [(tracks.len() - 5).to_u8()], tracks.view_of()[5..].to_vec()])
+    let all = joined([el(b"\x1a\x45\xdf\xa3", b""), open_el(b"\x18\x53\x80\x67", tracks)])
+    for c in clusters { all.push_bytes(c) }
+    all
+}
+
+priv fn cluster(at: u8, blocks: Vec<Vec<u8>>) -> Vec<u8> { open_el(b"\x1f\x43\xb6\x75", joined([el(b"\xe7", [at]), joined(blocks)])) }
+
+priv fn read(file: [u8]) -> Movie needs { std.tasks.Tasks } { read_matroska(file, true) }
+
+/// All bytes of the new file.
+priv fn served(m: Movie, file: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..m.pieces.len() {
+        let p = m.pieces[i]
+        let end = if i + 1 < m.pieces.len() { m.pieces[i + 1].at } else { m.size }
+        let len = end - p.at
+        if p.from >= file.len { out.push_bytes(m.extra.view_of()[p.from - file.len..p.from - file.len + len]) } else { out.push_bytes(file[p.from..p.from + len]) }
+    }
+    out
+}
+
+/// The numbers after the count in the first or second table called `name`.
+priv fn table(file: [u8], name: [u8], which: u64) -> Vec<u64> {
+    let at = std.bytes.find(file, 0, file.len, name)
+    if which == 1 { at = std.bytes.find(file, at + 1, file.len, name) }
+    if at == file.len { return [] }
+    let end = at - 4 + be(file, at - 4)
+    let out: Vec<u64> = []
+    let i = at + 12
+    while i + 4 <= end { out.push(be(file, i)); i += 4 }
+    out
+}
+
+priv fn be(f: [u8], at: u64) -> u64 { f[at].to_u64() << 24 | f[at + 1].to_u64() << 16 | f[at + 2].to_u64() << 8 | f[at + 3].to_u64() }
+
+test "Matroska with clusters of unknown length, and frames out of order" {
+    provide { std.tasks.PoolTasks } {
+        let first = cluster(0, [el(b"\xa3", b"\x81\x00\x00\x80KEY"), el(b"\xa3", b"\x81\x00\x78\x00PPP"), el(b"\xa3", b"\x81\x00\x28\x00BB")])
+        let second = cluster(80, [el(b"\xa0", joined([el(b"\xa1", b"\x81\x00\x00\x00b"), el(b"\xfb", b"\x01")])), el(b"\xa3", b"\x82\x00\x00\x80sound!")])
+        let file = matroska([move first, move second])
+        let m = read(file)
+        assert m.error == ""
+        assert m.video == "H.264" && m.sound == "PCM" && m.rate == 4000 && m.quicktime
+        let out = served(m, file)
+        assert out.len() == m.size
+        // Each frame is where the tables say.
+        let sizes = table(out, b"stsz", 0)
+        assert sizes == [4, 3, 3, 2, 1]
+        let places = table(out, b"co64", 0)
+        assert out[places[1]..places[1] + 3] == b"KEY"
+        assert table(out, b"stss", 0) == [1]
+        // Shown at 0, 120, 40 and 80 ms, so decoding is two frames ahead.
+        assert table(out, b"stts", 0) == [4, 3600]
+        assert table(out, b"ctts", 0) == [1, 3600, 1, 10800, 2, 0]
+    }
+}
+
+test "laced sound of each kind" {
+    provide { std.tasks.PoolTasks } {
+        let ways: Vec<(u8, Vec<u8>)> = [(0x82, b"\x02\x04\x02aaaabbcc"), (0x86, b"\x02\x84\xbdaaaabbcc"), (0x84, b"\x03aabbccdd")]
+        for (flags, data) in ways {
+            let block = joined([b"\x82\x00\x00", [flags], data.clone()])
+            let file = matroska([cluster(0, [el(b"\xa3", block)])])
+            let m = read(file)
+            assert m.error == ""
+            assert m.size > 40 + 8
+            let out = served(m, file)
+            assert std.bytes.find(out, 40, out.len(), b"aa") == 40
+            // 4 ticks of 2 bytes each, in one run.
+            assert table(out, b"stsz", 0) == [4]
+            assert table(out, b"stts", 0) == [4, 1]
+        }
+    }
+}
+
+test "damage in Matroska costs only what is damaged" {
+    provide { std.tasks.PoolTasks } {
+        let one = cluster(0, [el(b"\xa3", b"\x81\x00\x00\x80KEY")])
+        let two = cluster(40, [el(b"\xa3", b"\x81\x00\x00\x80YES")])
+        let file = matroska([one.clone(), b"\x00\x00\x00garbage".to_vec(), two.clone()])
+        let m = read(file)
+        assert m.note == "The file is damaged or cut short"
+        assert table(served(m, file), b"stsz", 0) == [2, 3, 3]
+        assert read(file[..60]).error != ""
+        assert read(b"\x1a\x45\xdf\xa3").error == "Its list of tracks is missing or damaged."
+        for cut in 0..file.len() { let _ = read(file[..cut]) }
+        for i in 0..file.len() {
+            let bad = file.clone()
+            for value in [0u8, 0x7fu8, 0xffu8] { bad[i] = value; let _ = served(read(bad), bad) }
+        }
+    }
+}
+
+priv fn le(n: u64) -> Vec<u8> { [n.to_u8(), (n >> 8).to_u8(), (n >> 16).to_u8(), (n >> 24).to_u8()] }
+
+priv fn riff(name: [u8], content: [u8]) -> Vec<u8> { joined([name.to_vec(), le(content.len), content.to_vec(), if content.len % 2 == 1 { b"\x00".to_vec() } else { [] }]) }
+
+priv fn strl(kind: [u8], rate: u64, setup: Vec<u8>) -> Vec<u8> {
+    let head = joined([kind.to_vec(), le(0), le(0), le(0), le(0), le(1), le(rate), le(0), le(0), le(0), le(0), le(0)])
+    riff(b"LIST", joined([b"strl".to_vec(), riff(b"strh", head), riff(b"strf", setup)]))
+}
+
+/// Motion JPEG at 25 frames a second, with MP3.
+priv fn avi(movie: Vec<u8>, index: Vec<u8>) -> Vec<u8> {
+    let picture = joined([le(40), le(64), le(48), le(0x0018_0001), b"MJPG".to_vec(), le(0), le(0), le(0), le(0), le(0)])
+    let sound = joined([[0x55, 0, 1, 0], le(32000), le(4000), le(1)])
+    let head = riff(b"LIST", joined([b"hdrl".to_vec(), strl(b"vids", 25, picture), strl(b"auds", 4000, sound)]))
+    riff(b"RIFF", joined([b"AVI ".to_vec(), move head, riff(b"LIST", joined([b"movi".to_vec(), movie.clone()])), index.clone()]))
+}
+
+/// Two frames of MP3 at 32 kb/s and 32 kHz, 144 bytes each.
+priv fn mp3() -> Vec<u8> {
+    let one: Vec<u8> = [0xff, 0xfb, 0x18, 0xc0]
+    while one.len() < 144 { one.push(7) }
+    joined([one.clone(), one.clone()])
+}
+
+test "AVI without an index, and sound that is cut anywhere" {
+    provide { std.tasks.PoolTasks } {
+        let sound = mp3()
+        let movie = joined([
+            riff(b"00dc", b"one"), riff(b"01wb", sound.view_of()[..100]), riff(b"00dc", b""), riff(b"JUNK", b"zz"), riff(b"01wb", sound.view_of()[100..]), riff(b"00dc", b"three"),
+        ])
+        let file = avi(movie, [])
+        let m = read_avi(file)
+        assert m.error == ""
+        assert m.video == "Motion JPEG" && m.sound == "MP3" && m.rate == 32000 && m.channels == 1
+        let out = served(m, file)
+        assert table(out, b"stsz", 0) == [2, 3, 5]
+        // The empty frame leaves the first one on for longer.
+        assert table(out, b"stts", 0) == [1, 7200, 1, 3600]
+        assert table(out, b"stsz", 1) == [2, 144, 144]
+        let at = table(out, b"co64", 1)[1]
+        assert out[at..at + 288] == sound.view_of()
+        for cut in 0..file.len() { let _ = read_avi(file[..cut]) }
+    }
+}
+
+priv fn entry(key: u64, at: u64) -> Vec<u8> { joined([b"00dc".to_vec(), le(key), le(at), le(4)]) }
+
+test "an AVI index is used when it fits the file" {
+    provide { std.tasks.PoolTasks } {
+        let movie = joined([riff(b"00dc", b"four"), riff(b"00dc", b"more")])
+        let good = avi(movie, riff(b"idx1", joined([entry(16, 4), entry(0, 16)])))
+        let m = read_avi(good)
+        assert table(served(m, good), b"stss", 0) == [1]
+        let bad = avi(movie, riff(b"idx1", joined([entry(16, 5), entry(0, 999)])))
+        let w = served(read_avi(bad), bad)
+        assert table(w, b"stsz", 0) == [2, 4, 4]
+        assert table(w, b"stss", 0) == []
+    }
+}
+
+test "a codec without a decoder is named" {
+    provide { std.tasks.PoolTasks } {
+        let file = avi(riff(b"00dc", b"one"), [])
+        let at = std.bytes.find(file, 0, file.len(), b"MJPG")
+        for i in 0..4u64 { file[at + i] = b"wmv3"[i] }
+        let m = read_avi(file)
+        assert m.video == "Windows Media" && m.pieces.len() == 1
+    }
+}

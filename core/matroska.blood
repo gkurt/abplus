@@ -1,0 +1,491 @@
+/// Matroska and WebM: nested elements, each with an id and a length. The frames are in clusters.
+/// The table of keyframes at the end is often missing or wrong, so it isn't used: this looks at
+/// the head of every frame instead.
+namespace viewcore
+
+/// `end` is the end of what holds it when the length is unknown (`open`) or past that (`cut`).
+@derive(Copy)
+pub struct Element { id: u64, at: u64, end: u64, open: bool, cut: bool }
+
+/// The number at `at`, how long it is, and whether it stands for "unknown".
+@derive(Copy)
+priv struct Vint { value: u64, len: u64, unknown: bool }
+
+priv fn vint(f: [u8], at: u64, limit: u64) -> Option<Vint> {
+    if at >= limit || f[at] == 0 { return .None }
+    let len = 1u64
+    while f[at] >> (8 - len).to_u8() == 0 { len += 1 }
+    if at + len > limit { return .None }
+    let value = f[at].to_u64() - (1 << (8 - len))
+    for i in 1..len { value = value << 8 | f[at + i].to_u64() }
+    .Some(Vint { value, len, unknown: value == (1 << (7 * len)) - 1 })
+}
+
+pub fn element(f: [u8], at: u64, limit: u64) -> Option<Element> {
+    let id = vint(f, at, limit)?
+    if id.len > 4 { return .None }
+    let size = vint(f, at + id.len, limit)?
+    let start = at + id.len + size.len
+    let cut = !size.unknown && size.value > limit - start
+    .Some(Element {
+        id: id.value | 1 << (7 * id.len), at: start, end: if cut || size.unknown { limit } else { start + size.value }, open: size.unknown, cut,
+    })
+}
+
+/// Calls `see` for each element from `from` to `to`, up to the first that is damaged.
+priv fn each(f: [u8], from: u64, to: u64, see: (Element) -> ()) {
+    let at = from
+    while element(f, at, to) is .Some(e) {
+        see(e)
+        at = e.end
+    }
+}
+
+priv fn whole_number(f: [u8], e: Element) -> u64 {
+    let out = 0u64
+    for i in e.at..std.num.min(e.end, e.at + 8) { out = out << 8 | f[i].to_u64() }
+    out
+}
+
+/// A number that is damaged if it is large.
+priv fn small(f: [u8], e: Element) -> u64 { std.num.min(whole_number(f, e), 1_000_000) }
+
+priv fn real(f: [u8], e: Element) -> f64 {
+    match e.end - e.at { 4 => std.f32.from_bits(whole_number(f, e).to_u32()).to_f64(), 8 => std.f64.from_bits(whole_number(f, e)), _ => 0.0 }
+}
+
+/// What the file says about a track.
+priv struct Listing {
+    number: u64
+    kind: u64
+    codec: str
+    setup: Place
+    chosen: bool
+    /// Nanoseconds.
+    each: u64
+    warm_up: u64
+    size: Size
+    colour: Colour
+    rate: f64
+    channels: u64
+    bits: u64
+    /// Bytes that every frame starts with, which the file leaves out.
+    shared: Place
+    /// Packed or encrypted.
+    sealed: bool
+}
+
+priv fn read_listing(f: [u8], e: Element) -> Listing {
+    let t = Listing {
+        number: 0, kind: 0, codec: "", setup: Place { at: 0, len: 0 }, chosen: true, each: 0, warm_up: 0,
+        size: Size { width: 0, height: 0, wide: 1, tall: 1 }, colour: NO_COLOUR, rate: 8000.0, channels: 1, bits: 0,
+        shared: Place { at: 0, len: 0 }, sealed: false,
+    }
+    each(f, e.at, e.end, { c =>
+        match c.id {
+            0xd7 => t.number = whole_number(f, c)
+            0x83 => t.kind = whole_number(f, c)
+            0x86 => t.codec = std.text.from_utf8_lossy(f[c.at..std.num.min(c.end, c.at + 64)])
+            0x63a2 => t.setup = Place { at: c.at, len: c.end - c.at }
+            0x88 => t.chosen = whole_number(f, c) != 0
+            0x23e383 => t.each = whole_number(f, c)
+            0x56aa => t.warm_up = whole_number(f, c)
+            0xe0 => read_picture(f, c, mut t)
+            0xe1 => each(f, c.at, c.end, { a =>
+                match a.id { 0xb5 => t.rate = real(f, a), 0x9f => t.channels = small(f, a), 0x6264 => t.bits = small(f, a), _ => {} }
+            })
+            0x6d80 => read_encodings(f, c, mut t)
+            _ => {}
+        }
+    })
+    t
+}
+
+priv fn read_picture(f: [u8], e: Element, mut t: Listing) {
+    let wide = 0u64
+    let tall = 0u64
+    each(f, e.at, e.end, { v =>
+        match v.id {
+            0xb0 => t.size.width = small(f, v)
+            0xba => t.size.height = small(f, v)
+            0x54b0 => wide = small(f, v)
+            0x54ba => tall = small(f, v)
+            0x55b0 => each(f, v.at, v.end, { c =>
+                let n = std.num.min(whole_number(f, c), 255).to_u8()
+                match c.id { 0x55b1 => t.colour.matrix = n, 0x55b9 => t.colour.full = n == 2, 0x55ba => t.colour.transfer = n, 0x55bb => t.colour.primaries = n, _ => {} }
+            })
+            _ => {}
+        }
+    })
+    if wide > 0 && tall > 0 && wide < 65536 && tall < 65536 && t.size.width < 65536 && t.size.height < 65536 {
+        t.size.wide = wide * t.size.height
+        t.size.tall = tall * t.size.width
+        let d = t.size.wide
+        let rest = t.size.tall
+        while rest > 0 {
+            let r = d % rest
+            d = rest
+            rest = r
+        }
+        if d > 0 { t.size.wide = t.size.wide / d; t.size.tall = t.size.tall / d }
+    }
+}
+
+priv fn read_encodings(f: [u8], e: Element, mut t: Listing) {
+    each(f, e.at, e.end, { one =>
+        each(f, one.at, one.end, { c =>
+            match c.id {
+                0x5034 => {
+                    let strips = false
+                    each(f, c.at, c.end, { p =>
+                        if p.id == 0x4254 { strips = whole_number(f, p) == 3 }
+                        if p.id == 0x4255 { t.shared = Place { at: p.at, len: p.end - p.at } }
+                    })
+                    if !strips { t.sealed = true }
+                }
+                0x5035 => t.sealed = true
+                _ => {}
+            }
+        })
+    })
+}
+
+/// A frame. Times are in the file's own unit, from its start.
+@derive(Copy)
+priv struct Block { at: u64, size: u64, time: i64, key: bool, sound: bool }
+
+/// Everything outside the clusters, and where the clusters are.
+priv struct Outline { scale: u64, tracks: Vec<Listing>, clusters: Vec<Place>, damaged: bool }
+
+priv const CLUSTER: u64 = 0x1f43b675
+
+priv fn outline(f: [u8]) -> Outline {
+    let out = Outline { scale: 1_000_000, tracks: [], clusters: [], damaged: false }
+    let at = 0u64
+    while at < f.len {
+        let .Some(e) = element(f, at, f.len) else {
+            // Damaged, so go on at the next cluster.
+            out.damaged = true
+            at = std.bytes.find(f, at + 1, f.len, b"\x1f\x43\xb6\x75")
+            continue
+        }
+        match e.id {
+            // The segment holds all the others.
+            0x18538067 => { at = e.at; continue }
+            0x1549a966 => each(f, e.at, e.end, { i => if i.id == 0x2ad7b1 { out.scale = std.num.clamp(whole_number(f, i), 1, 1_000_000_000) } })
+            0x1654ae6b => { if out.tracks.len() == 0 { each(f, e.at, e.end, { t => if t.id == 0xae && out.tracks.len() < 1000 { out.tracks.push(read_listing(f, t)) } }) } }
+            CLUSTER => {
+                let end = if e.open { open_end(f, e.at) } else { e.end }
+                out.clusters.push(Place { at: e.at, len: end - e.at })
+                if e.cut { out.damaged = true }
+                at = end
+                continue
+            }
+            _ => {}
+        }
+        at = e.end
+    }
+    out
+}
+
+/// Where a cluster of unknown length ends: at the first element that can't be in one.
+priv fn open_end(f: [u8], from: u64) -> u64 {
+    let at = from
+    while element(f, at, f.len) is .Some(e) {
+        if e.id >= 0x1000_0000 { break }
+        at = e.end
+    }
+    at
+}
+
+priv fn read_cluster(f: [u8], c: Place, video: u64, sound: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let time = 0u64
+    each(f, c.at, c.at + c.len, { e =>
+        match e.id {
+            0xe7 => time = std.num.min(whole_number(f, e), 1 << 53)
+            0xa3 => read_block(f, e, time, true, video, sound, mut out)
+            0xa0 => {
+                let key = true
+                each(f, e.at, e.end, { p => if p.id == 0xfb { key = false } })
+                each(f, e.at, e.end, { p => if p.id == 0xa1 { read_block(f, p, time, key, video, sound, mut out) } })
+            }
+            _ => {}
+        }
+    })
+    out
+}
+
+priv fn read_block(f: [u8], e: Element, cluster: u64, key: bool, video: u64, sound: u64, mut out: Vec<Block>) {
+    let .Some(track) = vint(f, e.at, e.end) else { return }
+    let at = e.at + track.len
+    if e.cut || track.value != video && track.value != sound || at + 3 > e.end || out.len() > MAX_SAMPLES { return }
+    let since = f[at].to_u64() << 8 | f[at + 1].to_u64()
+    let flags = f[at + 2]
+    let b = Block {
+        at: at + 3, size: e.end - at - 3, time: cluster.to_i64() + since.to_i64() - (if since >= 32768 { 65536i64 } else { 0i64 }),
+        // Only a simple block says so itself.
+        key: key && (e.id != 0xa3 || flags & 0x80 != 0), sound: track.value != video,
+    }
+    if flags & 6 == 0 {
+        if b.size > 0 && b.size < std.u32.MAX.to_u64() { out.push(b) }
+        return
+    }
+    let .Some(sizes) = laced(f, mut b, e.end, flags >> 1 & 3) else { return }
+    for size in sizes {
+        b.size = size
+        if size > 0 && size < std.u32.MAX.to_u64() { out.push(b) }
+        b.at += size
+        b.time = UNTIMED
+    }
+}
+
+/// The sizes of the frames that share a block. `b` moves on to the first of them.
+priv fn laced(f: [u8], mut b: Block, end: u64, how: u8) -> Option<Vec<u64>> {
+    if b.at >= end { return .None }
+    let count = f[b.at].to_u64() + 1
+    b.at += 1
+    let sizes: Vec<u64> = []
+    let sum = 0u64
+    let size = 0i64
+    for i in 0..count - 1 {
+        match how {
+            1 => {
+                size = 0
+                while b.at < end {
+                    size += f[b.at].to_i64()
+                    b.at += 1
+                    if f[b.at - 1] != 255 { break }
+                }
+            }
+            3 => {
+                let v = vint(f, b.at, end)?
+                b.at += v.len
+                // The first is a size, and the others how much each differs from the one before.
+                size = if i == 0 { v.value.to_i64() } else { size + v.value.to_i64() - ((1i64 << (7 * v.len - 1).to_i64()) - 1) }
+            }
+            _ => size = ((end - b.at) / count).to_i64()
+        }
+        if size < 0 || size.to_u64() > end - b.at { return .None }
+        sum += size.to_u64()
+        sizes.push(size.to_u64())
+    }
+    if sum > end - b.at { return .None }
+    sizes.push(end - b.at - sum)
+    .Some(sizes)
+}
+
+/// How to know how long each packet of sound lasts.
+priv enum Pace { Same(u64), Opus, Flac, Vorbis { modes: Vec<u64> } }
+
+/// The picture or sound to play: the one the file prefers, if macOS can decode it.
+priv fn choose(all: Vec<Listing>, kind: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most = 0u64
+    for i in 0..all.len() {
+        if all[i].kind != kind { continue }
+        let score = 1u64 + (if all[i].chosen { 1u64 } else { 0u64 }) + (if is_known(all[i].codec) { 2u64 } else { 0u64 })
+        if score > most { most = score; best = .Some(i) }
+    }
+    best
+}
+
+priv fn is_known(codec: str) -> bool {
+    for start in ["V_MPEG", "V_VP", "V_AV1", "V_MJPEG", "V_PRORES", "V_MS/", "A_AAC", "A_MPEG", "A_AC3", "A_EAC3", "A_OPUS", "A_VORBIS", "A_FLAC", "A_PCM", "A_MS/", "A_ALAC"] {
+        if codec.starts_with(start) { return true }
+    }
+    false
+}
+
+priv fn film(l: Listing, f: [u8], first: [u8]) -> Track {
+    let setup = f[l.setup.at..l.setup.at + l.setup.len]
+    let t = Track.new(l.codec, false)
+    match l.codec {
+        "V_MPEG4/ISO/AVC" => { t.name = "H.264"; if setup.len > 6 { t.video(b"avc1", l.size, l.colour, boxed(b"avcC", setup)) } }
+        "V_MPEGH/ISO/HEVC" => { t.name = "HEVC"; if setup.len > 22 { t.video(b"hvc1", l.size, l.colour, boxed(b"hvcC", setup)) } }
+        "V_VP8" => t.name = "VP8"
+        "V_VP9" => { t.name = "VP9"; t.video(b"vp09", l.size, l.colour, vp9_config(first, l.size, l.colour)) }
+        "V_AV1" => { t.name = "AV1"; if setup.len > 3 { t.video(b"av01", l.size, l.colour, boxed(b"av1C", setup)) } }
+        "V_MPEG4/ISO/SP" | "V_MPEG4/ISO/ASP" | "V_MPEG4/ISO/AP" => { t.name = "MPEG-4"; t.video(b"mp4v", l.size, l.colour, mpeg_config(0x20, false, setup)) }
+        "V_MPEG2" => { t.name = "MPEG-2"; t.video(b"mp4v", l.size, l.colour, mpeg_config(0x61, false, setup)) }
+        "V_MPEG1" => { t.name = "MPEG-1"; t.video(b"mp4v", l.size, l.colour, mpeg_config(0x6a, false, setup)) }
+        "V_MJPEG" => { t.name = "Motion JPEG"; t.video(b"jpeg", l.size, l.colour, []) }
+        "V_PRORES" => { t.name = "ProRes"; if setup.len >= 4 { t.video(setup[0..4], l.size, l.colour, []) } }
+        "V_THEORA" => t.name = "Theora"
+        "V_FFV1" => t.name = "FFV1"
+        "V_MS/VFW/FOURCC" => old_video(mut t, setup, first, l.size)
+        _ => {}
+    }
+    t
+}
+
+priv fn voice(l: Listing, f: [u8], first: [u8]) -> (Track, Pace) {
+    let setup = f[l.setup.at..l.setup.at + l.setup.len]
+    let t = Track.new(l.codec, true)
+    let rate = std.num.clamp(l.rate, 0.0, 1_000_000.0).to_u64()
+    let pace = Pace.Same(1024)
+    match l.codec {
+        "A_OPUS" => {
+            t.opus(setup)
+            // 80 ms.
+            t.overlaps = 3840 / std.num.max(opus_ticks(first), 120)
+            pace = .Opus
+        }
+        "A_VORBIS" => pace = .Vorbis { modes: t.vorbis(setup) }
+        "A_FLAC" => { t.flac(setup); pace = .Flac }
+        "A_AC3" | "A_EAC3" => pace = .Same(t.dolby(first))
+        "A_MPEG/L3" | "A_MPEG/L2" | "A_MPEG/L1" => {
+            t.name = if l.codec == "A_MPEG/L3" { "MP3" } else { "MP2" }
+            if mpeg_frame(first) is .Some(m) { t.mpeg_audio(m); pace = .Same(m.ticks) }
+        }
+        "A_PCM/INT/LIT" => t.pcm(rate, l.channels, l.bits, false, false)
+        "A_PCM/INT/BIG" => t.pcm(rate, l.channels, l.bits, false, true)
+        "A_PCM/FLOAT/IEEE" => t.pcm(rate, l.channels, l.bits, true, false)
+        "A_MS/ACM" => pace = .Same(old_audio(mut t, setup, first))
+        "A_ALAC" => {
+            t.name = "Apple Lossless"
+            if setup.len >= 24 {
+                let b = Bits.new(setup)
+                t.audio(b"alac", rate, l.channels, boxed(b"alac", with_zeros(setup)))
+                pace = .Same(std.num.clamp(b.take(32), 1, 65536))
+            }
+        }
+        "A_DTS" | "A_DTS/EXPRESS" | "A_DTS/LOSSLESS" => t.name = "DTS"
+        "A_TRUEHD" => t.name = "Dolby TrueHD"
+        _ => if l.codec.starts_with("A_AAC") { pace = .Same(t.aac(setup, rate, l.channels)) }
+    }
+    (t, pace)
+}
+
+/// The version and flags that a box has before its content.
+priv fn with_zeros(content: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0, 0, 0]
+    out.push_bytes(content)
+    out
+}
+
+/// `vorbis` says that macOS has a decoder for it, which came later than the others.
+pub fn read_matroska(f: [u8], vorbis: bool) -> Movie needs { std.tasks.Tasks } {
+    let o = outline(f)
+    if o.tracks.len() == 0 { return no_movie("Its list of tracks is missing or damaged.") }
+    let nothing = Listing { number: std.u64.MAX, ..read_listing(f, Element { id: 0, at: 0, end: 0, open: false, cut: false }) }
+    let v = if choose(o.tracks, 1) is .Some(i) { o.tracks[i].clone() } else { nothing.clone() }
+    let a = if choose(o.tracks, 2) is .Some(i) { o.tracks[i].clone() } else { nothing.clone() }
+    let parts = std.tasks.par_map_dynamic(o.clusters, 4, { c => read_cluster(f, c, v.number, a.number) })
+    let count = 0u64
+    for p in parts { count += p.len() }
+    if count > MAX_SAMPLES { return no_movie("It has more frames than this player can list.") }
+    let first_seen: Vec<Option<Place>> = [.None, .None]
+    for p in parts { for b in p {
+        let i = if b.sound { 1u64 } else { 0u64 }
+        if first_seen[i] is .None { first_seen[i] = .Some(Place { at: b.at, len: b.size }) }
+        if first_seen[0] is .Some(_) && first_seen[1] is .Some(_) { break }
+    } }
+    let film_track = film(v, f, first_frame(f, v, first_seen[0]))
+    let (sound_track, pace) = voice(a, f, first_frame(f, a, first_seen[1]))
+    if a.codec == "A_VORBIS" && !vorbis { sound_track.known = false }
+    let tracks: Vec<Track> = []
+    let m = Movie.new(f.len)
+    let has_film = v.number != nothing.number
+    if v.sealed { return no_movie("Its video is encrypted or packed in a way this player can't undo.") }
+    if has_film && !film_track.known {
+        m.video = film_track.name.clone()
+        return m
+    }
+    let has_sound = a.number != nothing.number && sound_track.known && !a.sealed
+    if a.number != nothing.number && !has_sound {
+        m.sound = sound_track.name.clone()
+        m.note = if a.sealed { "Its sound is encrypted" } else { "macOS can't play ${sound_track.name} sound" }
+        if !has_film { return m }
+    }
+    let one = if v.each > 0 && v.each < 10_000_000_000 { (v.each.to_f64() * 0.000_09 + 0.5).to_u32() } else { 3000u32 }
+    sound_track.delay = (std.num.min(a.warm_up, 1_000_000_000).to_f64() * sound_track.rate.to_f64() / 1e9 + 0.5).to_i64()
+    let scale = o.scale.to_f64()
+    let block = 0u64
+    let prores = film_track.name == "ProRes"
+    for p in parts { for b in p {
+        let seconds = b.time.to_f64() * scale / 1e9
+        if b.time != UNTIMED && (seconds > MAX_SECONDS || seconds < -MAX_SECONDS) { continue }
+        if b.sound {
+            if !has_sound { continue }
+            let data = f[b.at..b.at + b.size]
+            let ticks = if sound_track.unit > 0 { b.size / sound_track.unit } else { match pace {
+                .Same(n) => n
+                .Opus => opus_ticks(data)
+                .Flac => flac_ticks(data)
+                .Vorbis { modes } => {
+                    // Half of each block overlaps the one before.
+                    let size = vorbis_block(data, modes)
+                    let both = size + (if block == 0 { size } else { block })
+                    if size > 0 { block = size }
+                    if size > 0 { both / 4 } else { 0 }
+                }
+            } }
+            if ticks == 0 { continue }
+            let at = m.put(a.shared.at, a.shared.len)
+            let _ = m.put(b.at, if sound_track.unit > 0 { ticks * sound_track.unit } else { b.size })
+            let time = if b.time == UNTIMED { UNTIMED } else { (seconds * sound_track.rate.to_f64()).to_i64() }
+            sound_track.samples.push(Sample { at, size: (m.size - at).to_u32(), ticks: ticks.to_u32(), time, key: true })
+        } else {
+            let at = m.put(v.shared.at, v.shared.len)
+            if prores && !has_prefix(f, b.at + 4, b"icpf") {
+                // Matroska leaves out the start of a ProRes frame.
+                let head = std.bytes.Bytes.new()
+                head.push_u32_be((b.size + 8).to_u32())
+                head.push_bytes(b"icpf")
+                let _ = m.put_new(head)
+            }
+            let _ = m.put(b.at, b.size)
+            // Times in the file are rounded, mostly to a millisecond. The usual length of a frame says what they were.
+            let exact = seconds * 1e9
+            if v.each > 0 {
+                let near = nearest(exact, v.each.to_f64())
+                if (near - exact).abs() <= scale * 0.51 { exact = near }
+            }
+            let time = if b.time == UNTIMED { UNTIMED } else { (exact * 0.000_09 + 0.5).floor().to_i64() }
+            film_track.samples.push(Sample { at, size: (m.size - at).to_u32(), ticks: one, time, key: b.key })
+        }
+    } }
+    even_out(mut film_track, scale * 0.000_09)
+    if has_film { tracks.push(move film_track) }
+    if has_sound { tracks.push(move sound_track) }
+    m.finish(move tracks)
+    if o.damaged && m.note.len() == 0 { m.note = "The file is damaged or cut short" }
+    m
+}
+
+/// Undoes the rounding of the times when all frames last the same, but the file doesn't say how long, or that is rounded too.
+/// `unit` is what times were rounded to.
+priv fn even_out(mut t: Track, unit: f64) {
+    let n = t.samples.len()
+    if n < 3 { return }
+    let from = std.i64.MAX
+    let to = std.i64.MIN
+    for s in t.samples {
+        if s.time == UNTIMED { return }
+        from = std.num.min(from, s.time)
+        to = std.num.max(to, s.time)
+    }
+    let one = (to - from).to_f64() / (n - 1).to_f64()
+    if one <= unit { return }
+    for s in t.samples {
+        let time = (s.time - from).to_f64()
+        if (nearest(time, one) - time).abs() > unit { return }
+    }
+    for s in mut t.samples {
+        s.time = from + (nearest((s.time - from).to_f64(), one) + 0.5).to_i64()
+        s.ticks = (one + 0.5).to_u32()
+    }
+}
+
+/// The multiple of `step` nearest to `x`.
+priv fn nearest(x: f64, step: f64) -> f64 { (x / step + 0.5).floor() * step }
+
+priv fn first_frame(f: [u8], l: Listing, at: Option<Place>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if at is .Some(p) {
+        out.push_bytes(f[l.shared.at..l.shared.at + l.shared.len])
+        out.push_bytes(f[p.at..p.at + std.num.min(p.len, 256)])
+    }
+    out
+}

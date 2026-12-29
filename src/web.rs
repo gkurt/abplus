@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{Align, El, Icon, Key, KeyEvent, NativeView, Tx, Waker, col, el, row, text};
@@ -143,8 +143,16 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         Ok(Read { parts, mail, wants: (scripts, remote) })
     };
     let read = read();
-    let path = source.path;
-    Ok(Box::new(move |waker| {
+    Ok(shown(source.path, read))
+}
+
+/// A video that WebKit plays by itself, with its own buttons.
+pub fn film(path: PathBuf) -> Make {
+    shown(path, Ok(Read { parts: Vec::new(), mail: None, wants: (false, false) }))
+}
+
+fn shown(path: PathBuf, read: Result<Read, String>) -> Make {
+    Box::new(move |waker| {
         let read = match read {
             Ok(r) => r,
             // Shown in the panel rather than as an error, so that another viewer can still be picked.
@@ -169,7 +177,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         };
         page.load();
         Box::new(page)
-    }))
+    })
 }
 
 struct Read {

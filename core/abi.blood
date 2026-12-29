@@ -150,3 +150,46 @@ pub fn ev_tree_take(tree: u64, mut nodes: [Node], mut marks: [Mark], mut extra: 
     let _ = std.slice.copy_from(mut marks, t.marks.view_of())
     let _ = std.slice.copy_bytes(mut extra, t.extra.view_of())
 }
+
+// Films ------------------------------------------------------------------------------------------
+
+/// Lists the frames of a Matroska, WebM or AVI file as an MP4. `ev_movie_take` or `ev_movie_close` frees it.
+/// `vorbis` is whether macOS can decode that.
+@export("ev_movie")
+pub fn ev_movie(file: [u8], vorbis: u32) -> u64 {
+    let movie = provide { std.tasks.PoolTasks } {
+        if has_prefix(file, 0, b"\x1a\x45\xdf\xa3") { read_matroska(file, vorbis != 0) } else if has_prefix(file, 0, b"RIFF") { read_avi(file) } else {
+            no_movie("It doesn't start like one.")
+        }
+    }
+    std.hot.box_new_shared<Movie>(move movie)
+}
+
+@export("ev_movie_close")
+pub fn ev_movie_close(movie: u64) { let _ = std.hot.try_box_drop<Movie>(movie) }
+
+/// How many pieces there are, how long the extra bytes and the whole MP4 are, the rate and channels
+/// of the sound, whether it is a `.mov` file, the codecs, a note and an error.
+@export("ev_movie_info")
+pub fn ev_movie_info(movie: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Movie, Vec<u8>>(movie, { m =>
+        let b = std.bytes.Bytes.new()
+        b.push_u64_le(m.pieces.len())
+        b.push_u64_le(m.extra.len())
+        b.push_u64_le(m.size)
+        b.push_u32_le(m.rate)
+        b.push_u32_le(m.channels)
+        b.push_byte(if m.quicktime { 1 } else { 0 })
+        for text in [m.video.clone(), m.sound.clone(), m.note.clone(), m.error.clone()] { put(mut b, std.bytes.of_str(text)) }
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// Copies the pieces out in one go and frees them, like `ev_tree_take`.
+@export("ev_movie_take")
+pub fn ev_movie_take(movie: u64, mut pieces: [Piece], mut extra: [u8]) {
+    let m = std.hot.box_into_inner<Movie>(movie)
+    let _ = std.slice.copy_from(mut pieces, m.pieces.view_of())
+    let _ = std.slice.copy_bytes(mut extra, m.extra.view_of())
+}
