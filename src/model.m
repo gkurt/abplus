@@ -332,9 +332,16 @@ static SCNGeometrySource *source(NSData *data, SCNGeometrySourceSemantic what, N
     corners = [corners subdataWithRange:NSMakeRange(0, pieces * per * 4)];
 
     NSMutableArray *sources = [NSMutableArray arrayWithObject:source(places, SCNGeometrySourceSemanticVertex, 3)];
+    BOOL solid = [string(nth(json, @"materials", part[@"material"])[@"alphaMode"]) ?: @"OPAQUE" isEqual:@"OPAQUE"];
     void (^with)(NSString *, SCNGeometrySourceSemantic, NSUInteger) = ^(NSString *name, SCNGeometrySourceSemantic what, NSUInteger wants) {
         NSUInteger n = 0;
         NSData *data = has[name] ? [self numbers:has[name] each:&n whole:NO] : nil;
+        if (n == 4 && what == SCNGeometrySourceSemanticColor && solid) {
+            // The fourth number of a colour means nothing here, but SceneKit takes the others by it.
+            NSMutableData *all = [data mutableCopy];
+            for (NSUInteger i = 3; i < all.length / 4; i += 4) ((float *)all.mutableBytes)[i] = 1;
+            data = all;
+        }
         if (data && data.length / 4 / n == count && (n == wants || (what == SCNGeometrySourceSemanticColor && n == 4))) [sources addObject:source(data, what, n)];
     };
     with(@"NORMAL", SCNGeometrySourceSemanticNormal, 3);

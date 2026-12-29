@@ -153,8 +153,10 @@ pub const GROUPS: &[Group] = &[
         extensions: &["json", "jsonl", "ndjson", "geojson", "yaml", "yml", "toml", "ini", "conf", "plist", "xml"],
         in_all: true,
     },
-    Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx"], in_all: true },
+    Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx", "epub", "ipynb"], in_all: true },
     Group { name: "Pictures", extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"], in_all: true },
+    Group { name: "3D models", extensions: &["glb", "gltf", "stl", "obj", "ply", "3mf", "usdz", "dae"], in_all: true },
+    Group { name: "Fonts", extensions: &["ttf", "otf", "ttc", "woff", "woff2"], in_all: false },
     Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },
     Group { name: "Archives", extensions: &["zip", "tar", "tgz", "gz", "zst", "xz", "7z", "rar"], in_all: true },
     Group {

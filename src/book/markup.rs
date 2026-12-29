@@ -161,7 +161,7 @@ pub fn words(page: &str) -> String {
 
 /// The text of a file, in UTF-8 or UTF-16.
 pub fn text(bytes: &[u8]) -> String {
-    let wide = |of: fn([u8; 2]) -> u16| String::from_utf16_lossy(&bytes[2..].chunks_exact(2).map(|c| of([c[0], c[1]])).collect::<Vec<_>>());
+    let wide = |of: fn([u8; 2]) -> u16| String::from_utf16_lossy(&bytes[2..].as_chunks::<2>().0.iter().map(|c| of([c[0], c[1]])).collect::<Vec<_>>());
     match bytes {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
         [0xfe, 0xff, ..] => wide(u16::from_be_bytes),

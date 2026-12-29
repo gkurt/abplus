@@ -146,10 +146,8 @@ fn from_page(page: &str) -> Vec<Line> {
                     name.push_str(&plain(t));
                 }
             }
-            Piece::Close(tag @ ("a" | "span")) => {
-                if tag == "a" || open.as_ref().is_some_and(|o| o.1.is_empty()) {
-                    out.extend(open.take().map(|(name, url)| (tidy(&name), depth.saturating_sub(1), url)));
-                }
+            Piece::Close(tag @ ("a" | "span")) if (tag == "a" || open.as_ref().is_some_and(|o| o.1.is_empty())) => {
+                out.extend(open.take().map(|(name, url)| (tidy(&name), depth.saturating_sub(1), url)));
             }
             _ => {}
         }

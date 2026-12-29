@@ -67,7 +67,7 @@ pub fn colours() -> String {
         let theme = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(dark));
         for kind in KINDS {
             let c = theme.color(kind);
-            let [r, g, b] = [c.r, c.g, c.b].map(|v| channel(v));
+            let [r, g, b] = [c.r, c.g, c.b].map(channel);
             let _ = write!(out, "--{}s{}:#{r:02x}{g:02x}{b:02x};", if dark { "d" } else { "l" }, class(kind));
         }
     }

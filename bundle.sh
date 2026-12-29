@@ -32,6 +32,41 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>
+      <key>UTTypeIdentifier</key><string>org.khronos.glb</string>
+      <key>UTTypeDescription</key><string>glTF model</string>
+      <key>UTTypeConformsTo</key><array><string>public.3d-content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>glb</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.khronos.gltf</string>
+      <key>UTTypeDescription</key><string>glTF model</string>
+      <key>UTTypeConformsTo</key><array><string>public.3d-content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>gltf</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.3mf</string>
+      <key>UTTypeDescription</key><string>3MF model</string>
+      <key>UTTypeConformsTo</key><array><string>public.3d-content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>3mf</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.w3.woff</string>
+      <key>UTTypeDescription</key><string>Web font</string>
+      <key>UTTypeConformsTo</key><array><string>public.font</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>woff</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.w3.woff2</string>
+      <key>UTTypeDescription</key><string>Web font</string>
+      <key>UTTypeConformsTo</key><array><string>public.font</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>woff2</string></array></dict>
+    </dict>
+    <dict>
       <key>UTTypeIdentifier</key><string>local.lab.abplus.sqlite</string>
       <key>UTTypeDescription</key><string>SQLite database</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>

@@ -17,11 +17,15 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Shown as | Formats |
 |---|---|
 | Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, Parquet, lists of JSON objects, JSON lines |
-| Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
-| Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, EPUB, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
+| Tree of keys and values | JSON (also with comments, JSON5, JSON lines), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
+| Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Log | Logs with times or levels: `.log`, text and JSON lines, also with terminal colours, and web server logs |
 | Pages | PDF |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
+| Notebook | Jupyter (`.ipynb`) |
+| Book | EPUB, unless it is protected |
+| 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
+| Font | TrueType, OpenType, collections of them, and WOFF |
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`). Not `.ppt` |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
@@ -51,6 +55,7 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Log** for logs, with levels, a chart and filters
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
+- **Notebook** for Jupyter, **Book** for EPUB, **3D** for models and **Font** for fonts
 - **Slides** for PowerPoint, **Document** for Word, RTF and OpenDocument text
 - **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
 
@@ -73,6 +78,21 @@ A Word document is one long sheet for each section, with a dashed line at a page
 and notes and footer at the end. `.doc`, RTF and `.odt` files are read by macOS, which leaves out pictures and page headers.
 Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never run code or load anything from outside the
 file, and their links open in the browser.
+
+A notebook shows its text, formulas, code with colours, and the results saved in it: tables, pictures, colours of a terminal
+and errors. AB+ never runs any of it, so a chart that is a program shows a note in its place.
+
+A book opens where you left it. The contents are on the left, the arrow keys go from chapter to chapter, Space reads on, and
+Cmd-F searches all chapters. Cmd-+ makes the text larger.
+
+Drag a 3D model to turn it, scroll or pinch to zoom, and drag with the right button to move it. F, B, L, R and T look from the
+front, back, left, right and top, H goes back to the start, W shows its edges, G the grid, U turns it upright or lays it down, and
+Space plays its animation. The line under the name has its size, with the unit when the file says one. Models are
+read by a process of their own, which can't reach the network, so a damaged one can't take AB+ down. Shapes packed with
+Draco can't be read.
+
+A font shows a sample that you can type over, or all its characters, which you can search by the character, its number
+(`U+41`) or its name. The panel on the right has the sliders of a variable font, its OpenType features and what it says about itself.
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
