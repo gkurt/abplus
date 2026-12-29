@@ -763,13 +763,19 @@ char *model_convert(const char *path, const char *extension, const File *files, 
                 upright = ![ext isEqual:@"ply"];
             }
             if (!scene) return strdup((why.localizedDescription ?: @"it is damaged").UTF8String);
+            BOOL bare = [ext isEqual:@"ply"];
+            if ([ext isEqual:@"obj"]) {
+                // Without a material, Apple's is a white that hides the shape.
+                NSData *text = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedIfSafe error:nil];
+                bare = [text rangeOfData:[NSData dataWithBytes:"usemtl" length:6] options:0 range:NSMakeRange(0, text.length)].location == NSNotFound;
+            }
             __block BOOL any = NO;
             every(scene.rootNode, ^(SCNNode *n) {
                 n.camera = nil;
                 n.light = nil;
                 any |= n.geometry.geometryElements.count > 0;
                 for (SCNGeometry *g = n.geometry; g; g = nil) {
-                    if ([ext isEqual:@"ply"] || !g.materials.count) {
+                    if (bare || !g.materials.count) {
                         BOOL coloured = [g geometrySourcesForSemantic:SCNGeometrySourceSemanticColor].count > 0;
                         SCNMaterial *m = plain_material();
                         if (coloured) m.diffuse.contents = NSColor.whiteColor;
