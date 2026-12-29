@@ -1,6 +1,6 @@
 //! Presentations and Word documents, as pages in the web view of `web.rs`.
 //!
-//! The core turns `.pptx` and `.docx` into HTML (`core/office*.blood`), and macOS's `textutil` does it for older types.
+//! The core turns presentations and `.docx` into HTML (`core/office*.blood`, `core/odp.blood`, `core/ppt.blood`), and macOS's `textutil` does it for older types.
 //! The page has no scripts and may load only its own pictures. `office/page.js` runs beside it, out of its reach, to
 //! follow the slide in view and to search.
 
@@ -34,7 +34,7 @@ const LARGEST_OLD: usize = 32 << 20;
 
 pub fn viewer(ext: &str) -> Option<Viewer> {
     match ext {
-        "pptx" | "ppsx" | "potx" | "pptm" | "ppsm" | "potm" => Some(Viewer::Slides),
+        "pptx" | "ppsx" | "potx" | "pptm" | "ppsm" | "potm" | "ppt" | "pps" | "pot" | "odp" | "otp" => Some(Viewer::Slides),
         "docx" | "docm" | "dotx" | "dotm" | "doc" | "odt" | "rtf" => Some(Viewer::Document),
         _ => None,
     }
@@ -438,6 +438,32 @@ mod tests {
         assert!(page.contains("href=p0") && page.contains("href='https://example.com/'"));
     }
 
+    /// `deck.odp` is as LibreOffice writes them. `deck.ppt` was put together from Microsoft's description, not by PowerPoint.
+    #[test]
+    fn older_and_open_slides_have_their_text_notes_and_pictures() {
+        for (name, titles) in
+            [("deck.odp", ["Quarterly review", "What changed", "A table"]), ("deck.ppt", ["Quarterly review", "What changed", "Word art"])]
+        {
+            let r = open(&samples().join(name)).unwrap();
+            assert_eq!(r.slides.iter().map(|s| &*s.title).collect::<Vec<_>>(), titles, "{name}");
+            assert_eq!(r.slides[0].notes, "Welcome everyone.\nStart on time.");
+            assert_eq!((r.parts.len(), &*r.parts[1].mime), (2, "image/png"));
+            let page = html(&r);
+            for part in [
+                "href=p0",
+                "&lt;script&gt;alert(1)",
+                "font-weight:700",
+                "font-style:italic",
+                "color:#c81e1e",
+                "font-family:'Georgia'",
+                "class='hidden'",
+            ] {
+                assert!(page.contains(part), "{name}: {part}");
+            }
+            assert!(!page.contains("<script") && !page.contains("javascript:"));
+        }
+    }
+
     #[test]
     fn documents_keep_their_formatting() {
         let r = open(&samples().join("report.docx")).unwrap();
@@ -465,7 +491,7 @@ mod tests {
     fn damaged_files_end_in_a_message() {
         let dir = std::env::temp_dir().join(format!("abplus-office-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        for name in ["deck.pptx", "report.docx"] {
+        for name in ["deck.pptx", "deck.odp", "deck.ppt", "report.docx"] {
             let whole = fs::read(samples().join(name)).unwrap();
             for n in 0..40 {
                 let mut bytes = whole.clone();

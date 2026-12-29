@@ -256,7 +256,9 @@ pub fn ev_office_take(doc: u64, mut out: [u8]) {
 priv fn packed_office(file: [u8], name: str) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
     let slides = is_presentation(name)
-    let o = try { if slides { open_slides(file)? } else { open_word(file)? } } catch { OfficeError.Bad(why) => {
+    let o = try {
+        if !slides { open_word(file)? } else if is_ole(file) { open_ppt(file)? } else if is_odp_name(name) { open_odp(file)? } else { open_slides(file)? }
+    } catch { OfficeError.Bad(why) => {
         put(mut b, std.bytes.of_str(why))
         return std.bytes.Bytes.into_vec(move b)
     } }

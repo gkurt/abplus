@@ -725,6 +725,64 @@ mod tests {
         assert_eq!(sample("book.xlsx", 1).0.rows(0, 1).unwrap()[0].cells, ["only"]);
     }
 
+    /// Written by xlwt and odfpy.
+    #[test]
+    fn older_and_open_spreadsheets_show_the_same_kinds_of_cells() {
+        let (d, i) = sample("book.xls", 0);
+        assert_eq!((i.format.as_str(), i.sheets.join(" "), i.header), ("Excel 97", "People Second Totals".into(), true));
+        assert_eq!(names(&i), ["name", "born", "score", "ok", "note"]);
+        let rows = d.rows(0, 9).unwrap();
+        assert_eq!(rows[0].cells, ["Ada & Co", "2026-12-29", "9.5", "TRUE", "bold and plain"]);
+        assert_eq!(rows[1].cells, ["Çelik 日本 😀", "2024-02-29 14:30:00", "0.125", "FALSE", ""]);
+        assert_eq!(rows[2].cells, ["", "", "", "", ""]);
+        assert_eq!(rows[3].cells, ["last", "18:00:00", "-3", "", "1234567.891"]);
+        assert_eq!(sample("book.xls", 1).0.rows(0, 1).unwrap()[0].cells, ["only"]);
+        assert_eq!(sample("book.xls", 2).0.rows(2, 1).unwrap()[0].cells[..2], ["", "#DIV/0!"]);
+
+        let (d, i) = sample("book.ods", 0);
+        // The file ends in a row that is there a million times, and rows in a thousand cells.
+        assert_eq!((i.format.as_str(), i.sheets.join(" "), i.total), ("OpenDocument table", "People Second".into(), 8));
+        assert_eq!(names(&i), ["name", "born", "score", "ok", "share"]);
+        let rows = d.rows(0, 9).unwrap();
+        assert_eq!(rows[0].cells, ["Ada & Co", "2026-12-29", "9.5", "TRUE", "12.5%"]);
+        assert_eq!(rows[1].cells, ["Çelik  two\nlines", "2024-02-29 14:30:00", "12:30:05", "FALSE", ""]);
+        assert_eq!(rows[6].cells, ["same", "7", "7", "", ""]);
+        assert_eq!(rows[7].cells, ["merged", "", "1234.5", "", ""]);
+    }
+
+    #[test]
+    fn apples_documents_show_their_preview() {
+        for (name, kind, format, start) in
+            [("letter.pages", Kind::Pdf, "Pages", &b"%PDF-"[..]), ("book.numbers", Kind::Image, "Numbers", b"\xff\xd8\xff")]
+        {
+            let bytes = Bytes::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name)).unwrap();
+            let d = Doc::open(bytes, name, 0, Mode::Auto).unwrap();
+            let i = d.info().unwrap();
+            assert_eq!((i.kind, i.format.as_str()), (kind, format));
+            assert!(i.note.starts_with("Only the preview") && d.text().unwrap().starts_with(start));
+        }
+        assert_eq!(sample("deck.key", 0).1.format, "ZIP archive");
+    }
+
+    #[test]
+    fn damaged_spreadsheets_end_in_a_message() {
+        for name in ["book.xls", "book.ods"] {
+            let whole = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name)).unwrap();
+            for n in 0..200 {
+                let mut bytes = whole.clone();
+                match n {
+                    0..40 => bytes.truncate(whole.len() * n / 40),
+                    40..120 => bytes.iter_mut().skip(n).step_by(97 + n * 31).for_each(|b| *b ^= 0x55),
+                    // Counts, lengths and links to other sectors, all as large as they can be.
+                    _ => (0..4).for_each(|i| bytes[whole.len() * (n - 120) / 80 + i] = 0xff),
+                }
+                let i = Doc::open(Bytes::Owned(bytes), name, 0, Mode::Auto).unwrap().info().unwrap();
+                // Without its first bytes a file is no longer known as what it was.
+                assert!(i.kind == Kind::Table || !i.note.is_empty() || i.format == "Binary" || n == 0, "{name} {n}");
+            }
+        }
+    }
+
     #[test]
     fn parquet_shows_its_values() {
         let (d, i) = sample("orders.parquet", 0);

@@ -1,0 +1,170 @@
+namespace viewcore
+
+/// A compound file of one stream, in sectors from the third on: the table, the folder, the stream.
+priv fn ole_file(name: str, stream: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let long = std.num.max(stream.len, 4096)
+    let count = (long + 511) / 512
+    b.push_bytes(OLE_MAGIC)
+    b.resize(512, 0)
+    b.put_u16_le(30, 9)
+    b.put_u32_le(48, 1)
+    b.put_u32_le(56, 4096)
+    for at in [60u64, 68] { b.put_u32_le(at, 0xffff_fffe) }
+    for i in 0..109u64 { b.put_u32_le(76 + i * 4, if i == 0 { 0 } else { 0xffff_ffff }) }
+    for i in 0..128u64 { b.push_u32_le(if i == 0 { 0xffff_fffdu32 } else if i == 1 || i == count + 1 { 0xffff_fffe } else if i <= count { i.to_u32() + 1 } else { 0xffff_ffff }) }
+    for (entry, kind, child) in [("Root Entry", 5u8, 1u32), (name.clone(), 2, 0xffff_ffff)] {
+        let at = b.len()
+        for i in 0..entry.len() { b.push_u16_le(entry.byte(i).to_u16()) }
+        b.resize(at + 128, 0)
+        b.put_u16_le(at + 64, (entry.len() * 2 + 2).to_u16())
+        b.put_u16_le(at + 66, kind.to_u16())
+        b.put_u32_le(at + 68, 0xffff_ffff)
+        b.put_u32_le(at + 72, 0xffff_ffff)
+        b.put_u32_le(at + 76, child)
+        b.put_u32_le(at + 116, if kind == 2 { 2 } else { 0xffff_fffe })
+        b.put_u32_le(at + 120, if kind == 2 { long.to_u32() } else { 0 })
+    }
+    b.resize(1536, 0)
+    b.push_bytes(stream)
+    b.resize(1536 + count * 512, 0)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn xls_put(mut b: std.bytes.Bytes, ty: u16, data: [u8]) {
+    b.push_u16_le(ty)
+    b.push_u16_le(data.len.to_u16())
+    b.push_bytes(data)
+}
+
+/// A workbook of one sheet, `S`, that holds `cells`. `before` are records for the whole workbook.
+priv fn xls_file(version: u16, before: [u8], cells: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let start: [u8; 4] = [(version & 255).to_u8(), (version >> 8).to_u8(), 5, 0]
+    xls_put(mut b, 0x809, start)
+    b.push_bytes(before)
+    let at = b.len()
+    xls_put(mut b, 0x85, b"\0\0\0\0\0\0\x01\0S")
+    xls_put(mut b, 0x0a, b"")
+    let sheet = b.len()
+    b.put_u32_le(at + 4, sheet.to_u32())
+    xls_put(mut b, 0x809, start)
+    b.push_bytes(cells)
+    xls_put(mut b, 0x0a, b"")
+    ole_file("Workbook", b.view_of())
+}
+
+priv fn xls_cell(d: Doc, c: u64) -> str {
+    let rec = Record.new()
+    let none: [u8; 0] = []
+    if d.total(none) == 0 { return "no rows" }
+    d.read(none, 0, mut rec)
+    std.text.from_utf8_lossy(rec.field(c))
+}
+
+test "a stream is read, and one that goes in circles ends" {
+    let text = std.bytes.of_str(std.text.repeat("0123456789abcdef", 300))
+    let f = ole_file("Book two", text)
+    let o = Ole.open(f)?
+    assert o.stream(f, "Book two") is .Some(s) && s.len() == 4800 && s == text
+    assert o.stream(f, "Other") is .None
+    // The stream's third sector leads back to its first.
+    f[512 + 4 * 4] = 2
+    let r = Ole.open(f)?
+    assert r.stream(f, "Book two") is .Some(s) && s.len() == 4800
+    // The folder and the list of tables do too.
+    f[512 + 4] = 1
+    f[68] = 1; f[69] = 0; f[70] = 0; f[71] = 0
+    let _ = Ole.open(f)?
+}
+
+test "strings go on in the next record, in another width, with formatting and phonetics in between" {
+    let before = std.bytes.Bytes.new()
+    // Two strings: "abçd" with one run and 4 bytes of phonetics, cut in its letters, and "x".
+    xls_put(mut before, 0xfc, b"\x02\0\0\0\x02\0\0\0\x04\0\x0c\x01\0\x04\0\0\0ab")
+    xls_put(mut before, 0x3c, b"\x01\xe7\0\x5f\x01\x01\x02")
+    xls_put(mut before, 0x3c, b"\x03\x04\x05\x06\x07\x08\x01\0\0x")
+    let cells = std.bytes.Bytes.new()
+    xls_put(mut cells, 0xfd, b"\0\0\0\0\0\0\0\0\0\0")
+    xls_put(mut cells, 0xfd, b"\0\0\x01\0\0\0\x01\0\0\0")
+    xls_put(mut cells, 0xfd, b"\0\0\x02\0\0\0\xff\xff\xff\xff")
+    let d = open(xls_file(0x600, before.view_of(), cells.view_of()), "a.xls", 0)
+    assert d.format == "Excel 97"
+    assert d.sheets[0] == "S"
+    assert xls_cell(d, 0) == "abçş"
+    assert xls_cell(d, 1) == "x"
+}
+
+test "packed numbers, results of formulas and errors" {
+    let cells = std.bytes.Bytes.new()
+    // 12.34 as hundredths, -5, and 1.5 as the upper half of its bits.
+    xls_put(mut cells, 0xbd, b"\0\0\0\0\0\0\x4b\x13\0\0\0\0\xee\xff\xff\xff\0\0\0\0\xf8\x3f\x02\0")
+    xls_put(mut cells, 0x06, b"\0\0\x03\0\0\0\0\0\0\0\0\0\xff\xff\0\0\0\0\0\0\0\0")
+    xls_put(mut cells, 0x207, b"\x02\0\0ok")
+    xls_put(mut cells, 0x06, b"\0\0\x04\0\0\0\x01\0\x01\0\0\0\xff\xff\0\0\0\0\0\0\0\0")
+    xls_put(mut cells, 0x06, b"\0\0\x05\0\0\0\x02\0\x2a\0\0\0\xff\xff\0\0\0\0\0\0\0\0")
+    // A chart in the sheet has cells of its own.
+    xls_put(mut cells, 0x809, b"\0\x06\x20\0")
+    xls_put(mut cells, 0x203, b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0")
+    xls_put(mut cells, 0x0a, b"")
+    let d = open(xls_file(0x600, b"", cells.view_of()), "a.xls", 0)
+    assert d.note == ""
+    let all = [xls_cell(d, c) for c in 0..6u64]
+    assert std.text.join(all, " ") == "12.34 -5 1.5 ok TRUE #N/A"
+}
+
+test "workbooks that can't be read say why" {
+    let locked = std.bytes.Bytes.new()
+    xls_put(mut locked, 0x2f, b"\x01\0\x01\0")
+    assert open(xls_file(0x600, locked.view_of(), b""), "a.xls", 0).note.contains("locked with a password")
+    assert open(xls_file(0x500, b"", b""), "a.xls", 0).note.contains("Excel 95 or older")
+    assert open(ole_file("Book", b"\x09\x08"), "a.xls", 0).note.contains("Excel 95 or older")
+    assert open(b"\x09\x04\x06\x00\x00\x00\x10\x00\x00\x00", "a.xls", 0).note.contains("Excel 95 or older")
+    assert open(ole_file("EncryptedPackage", b"x"), "a.xlsx", 0).note.contains("locked with a password")
+    assert open(ole_file("WordDocument", b"x"), "a.doc", 0).kind == Kind.ForeignText
+}
+
+test "cells in any order, and more than can be shown" {
+    let p = Placed.new()
+    p.put(1, 1, b"d", 1)
+    p.put(0, 1, b"b", 1)
+    p.put(1, 1, b"D", 1)
+    p.put(0, 0, b"a", 1)
+    let d = Placed.finish(move p, "t")
+    let none: [u8; 0] = []
+    assert d.columns.len() == 2
+    assert d.sheets.len() == 0
+    let rec = Record.new()
+    d.header = false
+    d.read(none, 1, mut rec)
+    assert std.text.from_utf8_lossy(rec.field(1)) == "D"
+    let far = Placed.new()
+    far.put(3_999_999_999, 19_999, b"x", 1)
+    let big = Placed.finish(move far, "t")
+    assert big.note.starts_with("This sheet is too large")
+}
+
+test "times and lengths of OpenDocument" {
+    assert ods_time("PT14H30M05.500S") == "14:30:05"
+    assert ods_time("-PT1H") == "-01:00:00"
+    assert ods_time("PT26H00M00S") == "26:00:00"
+    assert ods_time("x") == ""
+    assert odp_length("2.54cm") is .Some(n) && n > 71.99 && n < 72.01
+    assert odp_length("50%") is .None
+    assert odp_share("50%") == .Some(0.5)
+    assert odp_length("é") is .None
+}
+
+test "the numbers of a text's look are read in their order" {
+    // A bullet, 12 in from the left, with one tab stop, and what comes after it.
+    let b = b"\x01\x01\x10\x00\x01\x00\x0c\x00\x01\x00\x40\x02\x00\x00\x01\x00\x02\x00\x01\x00\x18\x00"
+    let r = PptReader { at: 0, end: b.len }
+    let p = r.para(b)
+    assert p.bullet == .Some(true)
+    assert p.left == .Some(12)
+    let c = r.run(b)
+    assert c.bold == .Some(true)
+    assert c.size == .Some(24)
+    // Past the end, everything is 0.
+    assert r.long(b) == 0
+}

@@ -1,0 +1,782 @@
+/// OpenDocument presentations (`.odp`) as HTML, with the same boxes and classes as `office_slides.blood`.
+namespace viewcore
+
+pub fn is_odp_name(name: str) -> bool { match extension(name) { "odp" | "otp" => true, _ => false } }
+
+pub struct Odp {
+    priv p: Pkg
+    priv content: u64
+    /// Styles, lists, gradients and master pages, by where they count, their kind and their name.
+    priv named: Map<str, At>
+    priv fonts: Map<str, str>
+    priv width: f64
+    /// The slide being drawn, from 1, and the texts it gives its master's fields.
+    priv number: u64
+    priv footer: str
+    priv date: str
+}
+
+/// Where an element of the file is, and which part's own styles its names can stand for: `c` or `s`.
+@derive(Copy)
+priv struct OdpAt { part: u64, el: u64, common: bool }
+
+pub fn open_odp(file: [u8]) -> Out fails { OfficeError } {
+    let p = Pkg.open(file)?
+    if p.has("META-INF/manifest.xml") {
+        let list = p.bytes("META-INF/manifest.xml")?
+        if std.bytes.find(list, 0, list.len(), b"encryption-data") < list.len() { fail OfficeError.Bad("it is locked with a password") }
+    }
+    let content = p.load("content.xml")?
+    let styles = p.try_load("styles.xml")
+    let q = Odp { p: move p, content, named: Map.new(), fonts: Map.new(), width: 720.0, number: 0, footer: "", date: "" }
+    q.collect(content, "c")
+    if styles is .Some(s) { q.collect(s, "s") }
+
+    let x = q.p.parts[content].xml
+    let body = x.path(x.root(), ["body", "presentation"])
+    let pages = [e for e in x.kids(body) if x.is(e, "page")]
+    if pages.len() == 0 { fail OfficeError.Bad("it has no slides") }
+    let o = Out.new()
+    o.width = 720.0
+    o.height = 540.0
+    if q.master_of(pages[0]) is .Some(m) {
+        let layout = q.p.parts[m.part].xml.attr(m.el, "style:page-layout-name")
+        if q.find("s", "layout", layout) is .Some(l) {
+            let y = q.p.parts[l.part].xml
+            let size = y.kid(l.el, "page-layout-properties")
+            o.width = std.f64.clamp(odp_length(y.attr(size, "fo:page-width")) ?? 720.0, 72.0, 5000.0)
+            o.height = std.f64.clamp(odp_length(y.attr(size, "fo:page-height")) ?? 540.0, 72.0, 5000.0)
+        }
+    }
+    q.width = o.width
+    for i in 0..pages.len() {
+        if i == MAX_SLIDES || o.full() {
+            o.note = "Only the first ${i} of ${pages.len()} slides are shown."
+            break
+        }
+        q.number = i + 1
+        q.footer = q.declared(body, "footer-decl", pages[i], "presentation:use-footer-name")
+        q.date = q.declared(body, "date-time-decl", pages[i], "presentation:use-date-time-name")
+        q.page(mut o, pages[i])
+    }
+    o
+}
+
+priv fn Odp.collect(mut q: Odp, part: u64, scope: str) {
+    let x = q.p.parts[part].xml
+    for group in x.kids(x.root()) {
+        let own = x.is(group, "automatic-styles")
+        if x.is(group, "font-face-decls") {
+            for f in x.kids(group) { q.fonts.insert(x.attr(f, "style:name"), x.attr(f, "svg:font-family")) }
+            continue
+        }
+        if !own && !x.is(group, "styles") && !x.is(group, "master-styles") { continue }
+        for e in x.kids(group) {
+            let kind = match std.text.from_utf8_lossy(x.name(e)) {
+                "style" => x.attr(e, "style:family")
+                "default-style" => "default"
+                "list-style" => "list"
+                "page-layout" => "layout"
+                "master-page" => "master"
+                "gradient" => "gradient"
+                "fill-image" => "image"
+                "table-template" => "template"
+                _ => ""
+            }
+            if kind == "" { continue }
+            let name = if kind == "default" { x.attr(e, "style:family") } else if x.is(e, "gradient") || x.is(e, "fill-image") { x.attr(e, "draw:name") } else if kind == "template" { x.attr(e, "table:name") } else { x.attr(e, "style:name") }
+            q.named.insert("${if own { scope } else { "" }}/${kind}/${name}", At { part, el: e })
+        }
+    }
+}
+
+priv fn Odp.find(q: Odp, scope: str, kind: str, name: str) -> Option<At> {
+    if name == "" { return .None }
+    if q.named.lookup("${scope}/${kind}/${name}") is .Some(a) { return .Some(a) }
+    q.named.lookup("/${kind}/${name}")
+}
+
+priv fn Odp.master_of(q: Odp, page: u64) -> Option<At> { q.find("s", "master", q.p.parts[q.content].xml.attr(page, "draw:master-page-name")) }
+
+/// A footer or a date that slides share by its name.
+priv fn Odp.declared(q: Odp, body: u64, kind: str, page: u64, by: str) -> str {
+    let x = q.p.parts[q.content].xml
+    let name = x.attr(page, by)
+    if name == "" { return "" }
+    for e in x.kids(body) { if x.is(e, kind) && x.attr(e, "presentation:name") == name { return x.text(e) } }
+    ""
+}
+
+// Styles -----------------------------------------------------------------------------------------
+
+/// The style called `name` and those it builds on, the nearest first. Items of an outline have a style for each `level`.
+priv fn Odp.chain(q: Odp, scope: str, family: str, name: str, level: u64) -> Vec<At> {
+    let out: Vec<At> = []
+    let next = name.clone()
+    let from = scope.clone()
+    let deep = level > 1
+    while out.len() < 20 {
+        let .Some(a) = q.find(from, family, next) else { break }
+        let x = q.p.parts[a.part].xml
+        if deep && next.ends_with("outline1") {
+            if q.find("", family, "${next[0..next.len() - 1]}${std.num.min(level, 9)}") is .Some(b) { a = b }
+            // The deeper levels build on the first one.
+            deep = false
+        }
+        out.push(a)
+        next = x.attr(a.el, "style:parent-style-name")
+        from = ""
+    }
+    out
+}
+
+priv fn odp_add(mut out: Vec<At>, more: [At]) { for a in more { out.push(a) } }
+
+/// What the first of `chain` that has it says for `name`, in its `group` of properties.
+priv fn Odp.says(q: Odp, chain: [At], group: str, name: str) -> str {
+    for a in chain {
+        let x = q.p.parts[a.part].xml
+        let e = x.kid(a.el, group)
+        if x.raw(e, name) is .Some(_) { return x.attr(e, name) }
+    }
+    ""
+}
+
+/// `2.5cm` in points. A share, such as `50%`, is not a length.
+priv fn odp_length(v: str) -> Option<f64> {
+    if v == "" || v.ends_with("%") { return .None }
+    let .Some(n) = amount(std.bytes.of_str(v)) else { return .None }
+    let unit = if v.ends_with("cm") { 28.346_457 } else if v.ends_with("mm") { 2.834_646 } else if v.ends_with("in") { 72.0 } else if v.ends_with("pc") { 12.0 }
+        else if v.ends_with("px") { 0.75 } else { 1.0 }
+    .Some(std.f64.clamp(n * unit, -100_000.0, 100_000.0))
+}
+
+priv fn odp_share(v: str) -> Option<f64> {
+    if !v.ends_with("%") { return .None }
+    let .Some(n) = amount(std.bytes.of_str(v)) else { return .None }
+    .Some(std.f64.clamp(n / 100.0, -100.0, 100.0))
+}
+
+priv fn odp_colour(v: str) -> Option<Rgba> { if v.starts_with("#") { hex_colour(v[1..]) } else { .None } }
+
+priv fn Odp.u(q: Odp, points: f64) -> str { "${dec(points * 100.0 / q.width)}cqw" }
+
+/// How a shape is filled, ready for an SVG. Writes the gradient or the picture that it needs. `None` when nothing is said.
+priv fn Odp.fill(q: Odp, mut o: Out, scope: str, chain: [At], group: str, d: str, w: f64, h: f64) -> Option<str> {
+    let kind = q.says(chain, group, "draw:fill")
+    let flat = odp_colour(q.says(chain, group, "draw:fill-color"))
+    let see = odp_share(q.says(chain, group, "draw:opacity")) ?? 1.0
+    if kind == "gradient" {
+        if q.find(scope, "gradient", q.says(chain, group, "draw:fill-gradient-name")) is .Some(a) { return .Some(q.gradient(mut o, a, w, h)) }
+    }
+    if kind == "bitmap" {
+        if q.find(scope, "image", q.says(chain, group, "draw:fill-image-name")) is .Some(a) {
+            let name = q.picture(mut o, q.p.parts[a.part].xml.attr(a.el, "xlink:href"))
+            if name.starts_with("!") { return .Some("none") }
+            let id = o.next_id()
+            let how = if q.says(chain, group, "style:repeat") == "stretch" || d == "" { "none" } else { "xMidYMid slice" }
+            o.put("<clipPath id=${id}><path d='${d}'/></clipPath><image href=${name} width=${dec(w)} height=${dec(h)} preserveAspectRatio='${how}' clip-path='url(#${id})'/>")
+            return .Some("none")
+        }
+    }
+    if kind == "none" || kind == "bitmap" || kind == "hatch" { return .Some("none") }
+    let .Some(c) = flat else { return if kind == "" { .None } else { .Some("none") } }
+    if kind == "" { return .None }
+    c.a = std.f64.clamp(see, 0.0, 1.0)
+    .Some(c.css())
+}
+
+priv fn Odp.gradient(q: Odp, mut o: Out, at: At, w: f64, h: f64) -> str {
+    let x = q.p.parts[at.part].xml
+    let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+    let (from, to) = (odp_colour(x.attr(at.el, "draw:start-color")) ?? black, odp_colour(x.attr(at.el, "draw:end-color")) ?? black)
+    let edge = std.f64.clamp((odp_share(x.attr(at.el, "draw:border")) ?? 0.0) * 100.0, 0.0, 100.0)
+    let id = o.next_id()
+    let style = x.attr(at.el, "draw:style")
+    if style == "linear" || style == "axial" || style == "" {
+        // Tenths of a degree in older files.
+        let raw = x.attr(at.el, "draw:angle")
+        let a = (x.num(at.el, "draw:angle") ?? 0.0) / (if raw.ends_with("deg") { 1.0 } else { 10.0 }) * std.f64.PI / 180.0
+        let (c, d) = (std.f64.sin(a), std.f64.cos(a))
+        let half = (w * magnitude(c) + h * magnitude(d)) / 2.0
+        o.put("<linearGradient id=${id} gradientUnits=userSpaceOnUse x1=${dec(w / 2.0 - c * half)} y1=${dec(h / 2.0 - d * half)} x2=${dec(w / 2.0 + c * half)} y2=${dec(h / 2.0 + d * half)}>")
+        if style == "axial" {
+            o.put("<stop offset='${dec(edge / 2.0)}%' stop-color='${to.css()}'/><stop offset='50%' stop-color='${from.css()}'/><stop offset='${dec(100.0 - edge / 2.0)}%' stop-color='${to.css()}'/>")
+        } else { o.put("<stop offset='${dec(edge)}%' stop-color='${from.css()}'/><stop offset='100%' stop-color='${to.css()}'/>") }
+        o.put("</linearGradient>")
+    } else {
+        let (cx, cy) = (odp_share(x.attr(at.el, "draw:cx")) ?? 0.5, odp_share(x.attr(at.el, "draw:cy")) ?? 0.5)
+        o.put("<radialGradient id=${id} gradientUnits=userSpaceOnUse cx=${dec(cx * w)} cy=${dec(cy * h)} r=${dec(std.f64.hypot(w, h) / 2.0)}>")
+        o.put("<stop offset='0%' stop-color='${to.css()}'/><stop offset='${dec(100.0 - edge)}%' stop-color='${from.css()}'/></radialGradient>")
+    }
+    "url(#${id})"
+}
+
+/// The attributes that draw the line around a shape.
+priv fn Odp.stroke(q: Odp, chain: [At], scale: f64) -> str {
+    let group = "graphic-properties"
+    let kind = q.says(chain, group, "draw:stroke")
+    if kind == "none" || kind == "" { return "" }
+    let c = odp_colour(q.says(chain, group, "svg:stroke-color")) ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+    let width = std.f64.clamp(odp_length(q.says(chain, group, "svg:stroke-width")) ?? 0.0, 0.25, 500.0) / scale
+    "stroke='${c.css()}' stroke-width=${dec(width)} stroke-linejoin=round${if kind == "dash" { " stroke-dasharray='${dec(width * 4.0)} ${dec(width * 3.0)}'" } else { "" }}"
+}
+
+priv fn Odp.picture(q: Odp, mut o: Out, href: str) -> str {
+    if href == "" { return "!Missing picture" }
+    if href.contains("://") { return "!Picture outside of this file" }
+    o.picture(q.p, resolved("", href))
+}
+
+// Pages ------------------------------------------------------------------------------------------
+
+priv fn Odp.page(q: Odp, mut o: Out, page: u64) {
+    let x = q.p.parts[q.content].xml
+    let look = q.chain("c", "drawing-page", x.attr(page, "draw:style-name"), 0)
+    let master = q.master_of(page)
+    let its: Vec<At> = if master is .Some(m) { q.chain("s", "drawing-page", q.p.parts[m.part].xml.attr(m.el, "draw:style-name"), 0) } else { [] }
+    let group = "drawing-page-properties"
+    let whole = polygon([0.0, 0.0, o.width, 0.0, o.width, o.height, 0.0, o.height])
+    o.put("<div class=bg>")
+    svg_start(mut o, o.width, o.height, "")
+    let back: Option<str> = .None
+    if q.says(look, group, "draw:fill") != "" { back = q.fill(mut o, "c", look, group, whole, o.width, o.height) }
+    if back is .None { back = q.fill(mut o, "s", its, group, whole, o.width, o.height) }
+    if back is .Some(how) { if how != "none" { o.put("<path d='${whole}' fill='${how}'/>") } }
+    o.put("</svg></div>")
+
+    if master is .Some(m) {
+        if q.says(look, group, "presentation:background-objects-visible") != "false" {
+            let y = q.p.parts[m.part].xml
+            for e in y.kids(m.el) {
+                let shown = match y.attr(e, "presentation:class") {
+                    "" => true
+                    "footer" => q.says(look, group, "presentation:display-footer") == "true"
+                    "page-number" => q.says(look, group, "presentation:display-page-number") == "true"
+                    "date-time" => q.says(look, group, "presentation:display-date-time") == "true"
+                    _ => false
+                }
+                if shown { q.shape(mut o, OdpAt { part: m.part, el: e, common: true }) }
+            }
+        }
+    }
+    let title = ""
+    let notes = ""
+    let any = ""
+    for e in x.kids(page) {
+        if x.is(e, "notes") {
+            for f in x.kids(e) { if x.attr(f, "presentation:class") == "notes" { notes = q.plain(q.content, f).trim() } }
+            continue
+        }
+        q.shape(mut o, OdpAt { part: q.content, el: e, common: false })
+        if title != "" || (any != "" && x.attr(e, "presentation:class") != "title") { continue }
+        let said = q.plain(q.content, e).replace("\n", " ").trim()
+        if x.attr(e, "presentation:class") == "title" { title = said } else { any = said }
+    }
+    if title == "" { title = any }
+    if title.len() > 80 { title = "${title[0..title.floor_char_boundary(80)]}…" }
+    o.end_page(title, notes, q.says(look, group, "presentation:visibility") == "hidden")
+}
+
+/// The text under `e`, a line for each paragraph.
+priv fn Odp.plain(q: Odp, part: u64, e: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    odp_plain(q.p.parts[part].xml, e, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn odp_plain(x: Xml, e: u64, mut out: std.bytes.Bytes) {
+    for c in x.kids(e) {
+        if x.els[c].text { if x.is(e, "p") || x.is(e, "h") || x.is(e, "span") || x.is(e, "a") { out.push_str(x.text_at(c)) }; continue }
+        match std.text.from_utf8_lossy(x.name(c)) {
+            "p" | "h" => { if out.len() > 0 { out.push_byte('\n') }; odp_plain(x, c, mut out) }
+            "s" => { for i in 0..odp_spaces(x, c) { out.push_byte(' ') } }
+            "tab" => out.push_byte('\t')
+            "line-break" => out.push_byte('\n')
+            "annotation" | "object" | "title" | "desc" => {}
+            _ => odp_plain(x, c, mut out)
+        }
+    }
+}
+
+priv fn odp_spaces(x: Xml, e: u64) -> u64 { std.f64.clamp(x.num(e, "text:c") ?? 1.0, 1.0, 1000.0).to_u64() }
+
+// Shapes -----------------------------------------------------------------------------------------
+
+priv fn Odp.shape(q: Odp, mut o: Out, at: OdpAt) {
+    if o.full() { return }
+    let x = q.p.parts[at.part].xml
+    let e = at.el
+    let scope = if at.common { "s" } else { "c" }
+    let kind = std.text.from_utf8_lossy(x.name(e))
+    match kind {
+        "g" | "a" => {
+            for c in x.kids(e) { q.shape(mut o, OdpAt { part: at.part, el: c, common: at.common }) }
+            return
+        }
+        "frame" | "custom-shape" | "rect" | "ellipse" | "circle" | "line" | "connector" | "polyline" | "polygon" | "path" | "caption" | "measure" => {}
+        _ => { return }
+    }
+    let placed = x.attr(e, "presentation:style-name")
+    let (family, name) = if placed != "" { ("presentation", placed) } else { ("graphic", x.attr(e, "draw:style-name")) }
+    let chain = q.chain(scope, family, name, 0)
+
+    let a = Spot { x: 0.0, y: 0.0, w: 0.0, h: 0.0, turn: 0.0, flip_h: false, flip_v: false }
+    let straight = kind == "line" || kind == "connector" || kind == "measure"
+    if straight {
+        let ends = [odp_length(x.attr(e, "svg:x1")) ?? 0.0, odp_length(x.attr(e, "svg:y1")) ?? 0.0, odp_length(x.attr(e, "svg:x2")) ?? 0.0, odp_length(x.attr(e, "svg:y2")) ?? 0.0]
+        a.x = std.f64.min(ends[0], ends[2])
+        a.y = std.f64.min(ends[1], ends[3])
+        a.w = magnitude(ends[2] - ends[0])
+        a.h = magnitude(ends[3] - ends[1])
+        a.flip_h = ends[2] < ends[0]
+        a.flip_v = ends[3] < ends[1]
+    } else {
+        a.x = odp_length(x.attr(e, "svg:x")) ?? 0.0
+        a.y = odp_length(x.attr(e, "svg:y")) ?? 0.0
+        a.w = std.f64.max(odp_length(x.attr(e, "svg:width")) ?? 0.0, 0.0)
+        a.h = std.f64.max(odp_length(x.attr(e, "svg:height")) ?? 0.0, 0.0)
+        // Boxes that grow with their text leave a height out.
+        if a.h == 0.0 { a.h = odp_length(x.attr(x.kid(e, "text-box"), "fo:min-height")) ?? 0.0 }
+    }
+    let turn = odp_turn(x.attr(e, "draw:transform"), mut a)
+    let place = "left:${q.u(a.x)};top:${q.u(a.y)};width:${q.u(a.w)};height:${q.u(a.h)}${turn}"
+
+    let table = x.kid(e, "table")
+    if table != 0 { q.table(mut o, OdpAt { part: at.part, el: table, common: at.common }, a); return }
+    let image = x.kid(e, "image")
+    let body = if kind == "frame" { x.kid(e, "text-box") } else { e }
+    if kind == "frame" && image == 0 && body == 0 {
+        let what = if x.kid(e, "object") != 0 || x.kid(e, "object-ole") != 0 { "Chart or embedded object" } else if x.kid(e, "plugin") != 0 { "Video or sound" } else { "" }
+        if what != "" { o.put("<div class='o box' style='${place}'>${what}</div>") }
+        return
+    }
+    o.put("<div class=o style='${place}'>")
+    let flips = if a.flip_h || a.flip_v { "transform:scale(${if a.flip_h { "-1" } else { "1" }},${if a.flip_v { "-1" } else { "1" }})" } else { "" }
+    svg_start(mut o, a.w, a.h, flips)
+    let cut = [0.0f64, 0.0, 0.0, 0.0]
+    if kind == "path" || (kind == "polygon" || kind == "polyline") && x.attr(e, "draw:points") != "" {
+        q.drawn(mut o, scope, chain, x, e, a)
+    } else if straight {
+        o.put("<path d='M0 0L${dec(a.w)} ${dec(a.h)}' fill=none ${q.stroke(chain, 1.0)}/>")
+    } else {
+        let none: Map<str, f64> = Map.new()
+        let form = match kind {
+            "custom-shape" => outline(odp_form(x.attr(x.kid(e, "enhanced-geometry"), "draw:type")), a.w, a.h, none)
+            "ellipse" | "circle" => outline("ellipse", a.w, a.h, none)
+            _ => outline("rect", a.w, a.h, none)
+        }
+        cut = form.inset
+        let how = q.fill(mut o, scope, chain, "graphic-properties", form.d, a.w, a.h) ?? "none"
+        if form.open { how = "none" }
+        let around = q.stroke(chain, 1.0)
+        if how != "none" || around != "" { o.put("<path d='${form.d}' fill='${how}' fill-rule=evenodd ${around}/>") }
+        if form.over != "" && around != "" { o.put("<path d='${form.over}' fill=none ${around}/>") }
+    }
+    if image != 0 {
+        let name = q.picture(mut o, x.attr(image, "xlink:href"))
+        // Some pictures come in a second version that more apps can show.
+        for c in x.kids(e) { if name.starts_with("!") && x.is(c, "image") && c != image { name = q.picture(mut o, x.attr(c, "xlink:href")) } }
+        let said = x.text(x.kid(e, "desc"))
+        if name.starts_with("!") {
+            o.put("</svg><div class='x box'>")
+            o.text(if x.kid(e, "object") != 0 { "Chart or embedded object" } else { name[1..].clone() })
+            o.put("</div></div>")
+            return
+        }
+        o.put("<image href=${name} width=${dec(a.w)} height=${dec(a.h)} preserveAspectRatio=none")
+        if said != "" { o.put(" role=img aria-label='"); o.text(said); o.put("'") }
+        o.put("/>")
+    }
+    o.put("</svg>")
+    if body != 0 && (x.kid(body, "p") != 0 || x.kid(body, "list") != 0 || x.kid(body, "h") != 0) {
+        let css = "padding:"
+        for (side, usual, more) in [("top", 3.54f64, cut[1] * a.h), ("right", 7.09, cut[2] * a.w), ("bottom", 3.54, cut[3] * a.h), ("left", 7.09, cut[0] * a.w)] {
+            let one = q.says(chain, "graphic-properties", "fo:padding-${side}")
+            let v = odp_length(if one != "" { one } else { q.says(chain, "graphic-properties", "fo:padding") }) ?? usual
+            css.push("${q.u(std.f64.clamp(v + more, 0.0, 5000.0))} ")
+        }
+        css.push(";")
+        match q.says(chain, "graphic-properties", "draw:textarea-vertical-align") { "middle" => css.push("justify-content:center;"), "bottom" => css.push("justify-content:end;"), _ => {} }
+        if q.says(chain, "graphic-properties", "fo:wrap-option") == "no-wrap" { css.push("white-space:pre;") }
+        o.put("<div class='x ${o.class(css)}'><div class=t>")
+        let voice = OdpVoice { scope, part: at.part, family, name, level: 0, list: "", first: true }
+        let counts: Vec<u64> = Vec.filled<u64>(12, 0)
+        q.blocks(mut o, body, voice, mut counts)
+        o.put("</div></div>")
+    }
+    o.put("</div>")
+}
+
+/// A turn and a move, which take the place of the shape's own. Returns the turn as CSS.
+priv fn odp_turn(v: str, mut a: Spot) -> str {
+    let out = ""
+    for bit in v.split(")") {
+        let cut = std.text.rfind(bit, "(") ?? bit.len()
+        if cut == bit.len() { continue }
+        let numbers = bit[cut + 1..].clone().replace(",", " ")
+        let inside: Vec<str> = [n.clone() for n in numbers.split(" ") if n != ""]
+        if inside.len() == 0 { continue }
+        if bit.contains("rotate") {
+            let n = amount(std.bytes.of_str(inside[0])) ?? 0.0
+            if n != 0.0 { out = ";transform-origin:0 0;transform:rotate(${dec(-n * 180.0 / std.f64.PI)}deg)" }
+        }
+        if bit.contains("translate") {
+            a.x += odp_length(inside[0]) ?? 0.0
+            if inside.len() > 1 { a.y += odp_length(inside[1]) ?? 0.0 }
+        }
+    }
+    out
+}
+
+/// A shape drawn by hand: a list of points, or an SVG path.
+priv fn Odp.drawn(q: Odp, mut o: Out, scope: str, chain: [At], x: Xml, e: u64, a: Spot) {
+    let view = [amount(std.bytes.of_str(n)) ?? 0.0 for n in x.attr(e, "svg:viewBox").split(" ") if n != ""]
+    if view.len() < 4 || view[2] <= 0.0 && view[3] <= 0.0 { return }
+    let (sx, sy) = (a.w / std.f64.max(view[2], 0.001), a.h / std.f64.max(view[3], 0.001))
+    let d = std.bytes.Bytes.new()
+    if x.is(e, "path") {
+        // Only what a path can hold gets into the page.
+        for b in std.bytes.of_str(x.attr(e, "svg:d")) {
+            if (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '+' || b == ' ' || b == ',' || b == 'e' { d.push_byte(b) }
+            let l = lower(b)
+            if l == 'm' || l == 'l' || l == 'h' || l == 'v' || l == 'c' || l == 's' || l == 'q' || l == 't' || l == 'a' || l == 'z' { d.push_byte(b) }
+        }
+    } else {
+        let first = true
+        for pair in x.attr(e, "draw:points").split(" ") {
+            let xy = pair.split(",")
+            if xy.len() < 2 { continue }
+            d.push_str("${if first { "M" } else { "L" }}${dec(amount(std.bytes.of_str(xy[0])) ?? 0.0)} ${dec(amount(std.bytes.of_str(xy[1])) ?? 0.0)}")
+            first = false
+        }
+        if x.is(e, "polygon") { d.push_str("Z") }
+    }
+    let path = std.text.from_utf8_lossy(d.view_of())
+    let how = if x.is(e, "polyline") { "none" } else { q.fill(mut o, scope, chain, "graphic-properties", path, view[2], view[3]) ?? "none" }
+    let thick = std.f64.max((sx + sy) / 2.0, 0.000_001)
+    o.put("<path d='${path}' transform='scale(${odp_fine(sx)} ${odp_fine(sy)}) translate(${dec(-view[0])} ${dec(-view[1])})' fill='${how}' fill-rule=evenodd ${q.stroke(chain, thick)}/>")
+}
+
+/// A scale, which is often too small for three decimals.
+priv fn odp_fine(n: f64) -> str { "${dec(n * 1000.0)}e-3" }
+
+/// PowerPoint's name for a shape, from the one in the file.
+priv fn odp_form(name: str) -> str {
+    if name.starts_with("ooxml-") { return name[6..].clone() }
+    match name {
+        "round-rectangle" => "roundRect", "ellipse" | "smiley" => "ellipse", "isosceles-triangle" => "triangle", "right-triangle" => "rtTriangle"
+        "diamond" | "flowchart-decision" => "diamond", "parallelogram" | "flowchart-data" => "parallelogram", "trapezoid" => "flowChartManualOperation"
+        "pentagon" => "pentagon", "hexagon" | "flowchart-preparation" => "hexagon", "octagon" => "octagon", "cross" => "plus", "ring" => "donut"
+        "can" | "flowchart-magnetic-disk" => "can", "cube" => "cube", "paper" => "foldedCorner", "sun" => "sun", "moon" => "moon", "heart" => "heart"
+        "lightning" => "lightningBolt", "cloud" => "cloud", "forbidden" => "noSmoking", "frame" => "frame", "quad-bevel" => "bevel"
+        "left-arrow" => "leftArrow", "right-arrow" => "rightArrow", "up-arrow" => "upArrow", "down-arrow" => "downArrow", "left-right-arrow" => "leftRightArrow"
+        "up-down-arrow" => "upDownArrow", "quad-arrow" => "quadArrow", "notched-right-arrow" => "notchedRightArrow", "pentagon-right" => "homePlate", "chevron" => "chevron"
+        "star4" => "star4", "star5" => "star5", "star6" => "star6", "star8" => "star8", "star12" => "star12", "star24" => "star24"
+        "left-bracket" => "leftBracket", "right-bracket" => "rightBracket", "left-brace" => "leftBrace", "right-brace" => "rightBrace"
+        "bracket-pair" => "bracketPair", "brace-pair" => "bracePair", "flowchart-terminator" => "flowChartTerminator", "flowchart-document" => "flowChartDocument"
+        "flowchart-connector" => "ellipse", "flowchart-merge" => "flowChartMerge", "flowchart-extract" => "triangle", "flowchart-alternate-process" => "roundRect"
+        "rectangular-callout" => "wedgeRectCallout", "round-rectangular-callout" => "wedgeRoundRectCallout", "round-callout" => "wedgeEllipseCallout", "cloud-callout" => "cloudCallout"
+        "mso-spt20" => "line"
+        _ => "rect"
+    }
+}
+
+// Text -------------------------------------------------------------------------------------------
+
+/// Where text stands: its shape's style, and the list and level it is in.
+priv struct OdpVoice { scope: str, part: u64, family: str, name: str, level: u64, list: str, first: bool }
+
+/// The paragraphs and lists in `e`.
+priv fn Odp.blocks(q: Odp, mut o: Out, e: u64, v: OdpVoice, mut counts: Vec<u64>) {
+    let x = q.p.parts[v.part].xml
+    let first = v.first
+    for c in x.kids(e) {
+        if o.full() { return }
+        match std.text.from_utf8_lossy(x.name(c)) {
+            "p" | "h" => { q.paragraph(mut o, c, v, first && v.level > 0, mut counts); first = false }
+            "list" => {
+                let level = v.level + 1
+                let named = x.attr(c, "text:style-name")
+                if level < counts.len() && !is_true(x.attr(c, "text:continue-numbering")) { counts[level] = 0 }
+                for item in x.kids(c) {
+                    if !x.is(item, "list-item") && !x.is(item, "list-header") { continue }
+                    let inner = OdpVoice { scope: v.scope.clone(), part: v.part, family: v.family.clone(), name: v.name.clone(), level, list: if named != "" { named.clone() } else { v.list.clone() }, first: x.is(item, "list-item") }
+                    q.blocks(mut o, item, inner, mut counts)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The element that says how `level` of a list looks, from the list or the shape's own style.
+priv fn Odp.list_level(q: Odp, v: OdpVoice, chain: [At]) -> At {
+    let from: Vec<At> = []
+    if q.find(v.scope, "list", v.list) is .Some(a) { from.push(a) }
+    for a in chain {
+        let e = q.p.parts[a.part].xml.path(a.el, ["graphic-properties", "list-style"])
+        if e != 0 { from.push(At { part: a.part, el: e }) }
+    }
+    for a in from {
+        let y = q.p.parts[a.part].xml
+        for c in y.kids(a.el) { if y.attr(c, "text:level") == "${v.level}" { return At { part: a.part, el: c } } }
+    }
+    NO_AT
+}
+
+priv fn Odp.paragraph(q: Odp, mut o: Out, e: u64, v: OdpVoice, marked: bool, mut counts: Vec<u64>) {
+    let x = q.p.parts[v.part].xml
+    let chain = q.chain(v.scope, "paragraph", x.attr(e, "text:style-name"), 0)
+    let shape = q.chain(v.scope, v.family, v.name, v.level)
+    chain.append_copy(shape)
+    if q.find("", "default", "graphic") is .Some(a) { chain.push(a) }
+
+    let lead = q.first_look(v, e, chain)
+    let size = q.size(lead)
+    let css = "font-size:${q.u(size)};"
+    let group = "paragraph-properties"
+    match q.says(chain, group, "fo:text-align") { "center" => css.push("text-align:center;"), "end" | "right" => css.push("text-align:right;"), "justify" => css.push("text-align:justify;"), _ => {} }
+    if q.says(chain, group, "style:writing-mode") == "rl-tb" { css.push("direction:rtl;") }
+    let left = odp_length(q.says(chain, group, "fo:margin-left")) ?? 0.0
+    let indent = odp_length(q.says(chain, group, "fo:text-indent")) ?? 0.0
+    let level = if v.level > 0 { q.list_level(v, shape) } else { NO_AT }
+    if level.el != 0 {
+        let y = q.p.parts[level.part].xml
+        let own = y.kid(level.el, "list-level-properties")
+        let label = y.kid(own, "list-level-label-alignment")
+        if label != 0 {
+            left = odp_length(y.attr(label, "fo:margin-left")) ?? left
+            indent = odp_length(y.attr(label, "fo:text-indent")) ?? indent
+        } else {
+            let room = odp_length(y.attr(own, "text:min-label-width")) ?? 0.0
+            left += (odp_length(y.attr(own, "text:space-before")) ?? 0.0) + room
+            indent -= room
+        }
+    }
+    if left != 0.0 { css.push("padding-inline-start:${q.u(std.f64.clamp(left, 0.0, 2000.0))};") }
+    if indent != 0.0 { css.push("text-indent:${q.u(std.f64.clamp(indent, -2000.0, 2000.0))};") }
+    let line = q.says(chain, group, "fo:line-height")
+    if odp_share(line) is .Some(n) { css.push("line-height:${dec(1.2 * std.f64.clamp(n, 0.1, 20.0))};") } else if odp_length(line) is .Some(n) { css.push("line-height:${q.u(n)};") } else { css.push("line-height:1.2;") }
+    for side in ["top", "bottom"] {
+        let n = odp_length(q.says(chain, group, "fo:margin-${side}")) ?? 0.0
+        if n > 0.0 { css.push("margin-${side}:${q.u(n)};") }
+    }
+    o.open("p", css)
+    if marked && level.el != 0 { q.mark(mut o, level, v.level, size, indent, lead, mut counts) }
+    let before = o.html.len()
+    q.inline(mut o, v, e, chain, 0)
+    if o.html.len() == before { o.put("<br>") }
+    o.put("</p>")
+}
+
+/// The styles of the first run, which the line's height and the bullet follow.
+priv fn Odp.first_look(q: Odp, v: OdpVoice, e: u64, chain: [At]) -> Vec<At> {
+    let x = q.p.parts[v.part].xml
+    let out: Vec<At> = []
+    for c in x.kids(e) {
+        if x.is(c, "span") { out = q.chain(v.scope, "text", x.attr(c, "text:style-name"), 0) }
+        break
+    }
+    odp_add(mut out, chain)
+    out
+}
+
+priv fn Odp.mark(q: Odp, mut o: Out, level: At, depth: u64, size: f64, indent: f64, chain: [At], mut counts: Vec<u64>) {
+    let y = q.p.parts[level.part].xml
+    let mark = ""
+    if y.is(level.el, "list-level-style-number") {
+        let format = y.attr(level.el, "style:num-format")
+        if format == "" || depth >= counts.len() { return }
+        if counts[depth] == 0 { counts[depth] = std.f64.clamp(y.num(level.el, "text:start-value") ?? 1.0, 0.0, 1.0e6).to_u64() } else { counts[depth] += 1 }
+        let how = match format { "a" => "alphaLc", "A" => "alphaUc", "i" => "romanLc", "I" => "romanUc", _ => "" }
+        mark = "${y.attr(level.el, "style:num-prefix")}${numeral(counts[depth], how)}${y.attr(level.el, "style:num-suffix")}"
+    } else if y.is(level.el, "list-level-style-bullet") {
+        let c = y.attr(level.el, "text:bullet-char")
+        if c == "" { return }
+        let code = std.text.decode_char(c, 0).c
+        mark = if code >= 0xe000 && code < 0xf000 { "•" } else { bullet(c) }
+    } else { mark = "•" }
+    let own = y.kid(level.el, "text-properties")
+    let share = std.f64.clamp(odp_share(y.attr(own, "fo:font-size")) ?? odp_share(y.attr(level.el, "text:bullet-relative-size")) ?? 1.0, 0.2, 4.0)
+    let css = "font-size:${q.u(size * share)};min-width:${q.u(std.f64.clamp(-indent, 0.0, 2000.0))};${q.font(chain)}"
+    let tint = odp_colour(y.attr(own, "fo:color"))
+    if tint is .None || is_true(y.attr(own, "style:use-window-font-color")) { tint = q.tint(chain) }
+    if tint is .Some(c) { css.push("color:${c.css()};") }
+    o.put("<span class='b ${o.class(css)}'>")
+    o.text(mark)
+    o.put("</span>")
+}
+
+/// The text in a paragraph or a part of it. `chain` has its styles, the nearest first.
+priv fn Odp.inline(q: Odp, mut o: Out, v: OdpVoice, e: u64, chain: [At], depth: u64) {
+    let x = q.p.parts[v.part].xml
+    let look = o.class(q.run_css(chain))
+    for c in x.kids(e) {
+        let says = ""
+        if x.els[c].text { says = x.text_at(c).replace("\n", " ") } else {
+            match std.text.from_utf8_lossy(x.name(c)) {
+                "span" => {
+                    let inner = q.chain(v.scope, "text", x.attr(c, "text:style-name"), 0)
+                    odp_add(mut inner, chain)
+                    // Each span adds styles to look through, and nothing but a hostile file nests them this deep.
+                    if depth < 12 { q.inline(mut o, v, c, inner, depth + 1) }
+                    continue
+                }
+                "a" => {
+                    let to = x.attr(c, "xlink:href")
+                    let low = std.text.ascii_lower_str(to)
+                    let safe = low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")
+                    if safe { o.put("<a style='text-decoration:underline' href='"); o.text(to); o.put("'>") }
+                    if depth < 12 { q.inline(mut o, v, c, chain, depth + 1) }
+                    if safe { o.put("</a>") }
+                    continue
+                }
+                "line-break" => { o.put("<br>"); continue }
+                "s" => says = std.text.repeat(" ", odp_spaces(x, c))
+                "tab" => says = "\t"
+                "page-number" => says = "${q.number}"
+                "footer" => says = q.footer.clone()
+                "date-time" => says = q.date.clone()
+                "annotation" | "header" => { continue }
+                _ => says = x.text(c)
+            }
+        }
+        if says == "" { continue }
+        o.put("<span class=${look}>")
+        o.text(says)
+        o.put("</span>")
+    }
+}
+
+/// In points. A share is of the size that the text would have without it.
+priv fn Odp.size(q: Odp, chain: [At]) -> f64 {
+    let share = 1.0
+    for a in chain {
+        let x = q.p.parts[a.part].xml
+        let v = x.attr(x.kid(a.el, "text-properties"), "fo:font-size")
+        if odp_share(v) is .Some(n) { share *= n } else if odp_length(v) is .Some(n) { return std.f64.clamp(n * share, 0.5, 4000.0) }
+    }
+    std.f64.clamp(18.0 * share, 0.5, 4000.0)
+}
+
+priv fn Odp.font(q: Odp, chain: [At]) -> str {
+    for a in chain {
+        let x = q.p.parts[a.part].xml
+        let e = x.kid(a.el, "text-properties")
+        let named = x.attr(e, "style:font-name")
+        let font = if named != "" { q.fonts.lookup(named) ?? named } else { x.attr(e, "fo:font-family") }
+        if font != "" { return font_css(font) }
+    }
+    font_css("Arial")
+}
+
+/// The colour of text. A style can also say to go by the background, which is black here.
+priv fn Odp.tint(q: Odp, chain: [At]) -> Option<Rgba> {
+    for a in chain {
+        let x = q.p.parts[a.part].xml
+        let e = x.kid(a.el, "text-properties")
+        if is_true(x.attr(e, "style:use-window-font-color")) { return .None }
+        if odp_colour(x.attr(e, "fo:color")) is .Some(c) { return .Some(c) }
+    }
+    .None
+}
+
+priv fn Odp.run_css(q: Odp, chain: [At]) -> str {
+    let group = "text-properties"
+    let size = q.size(chain)
+    let place = q.says(chain, group, "style:text-position").split(" ")
+    let raised = match place[0] { "super" => 0.33, "sub" => -0.33, _ => odp_share(place[0]) ?? 0.0 }
+    let css = "font-size:${q.u(if raised == 0.0 { size } else { size * (if place.len() > 1 { odp_share(place[1]) ?? 0.6 } else { 0.6 }) })};"
+    if raised != 0.0 { css.push("line-height:0;vertical-align:${dec(std.f64.clamp(raised * 1.5, -2.0, 2.0))}em;") }
+    css.push(q.font(chain))
+    if q.tint(chain) is .Some(c) { css.push("color:${c.css()};") }
+    match q.says(chain, group, "fo:font-weight") { "bold" | "600" | "700" | "800" | "900" => css.push("font-weight:700;"), _ => {} }
+    match q.says(chain, group, "fo:font-style") { "italic" | "oblique" => css.push("font-style:italic;"), _ => {} }
+    let under = q.says(chain, group, "style:text-underline-style")
+    let struck = q.says(chain, group, "style:text-line-through-style")
+    let marks = "${if under != "" && under != "none" { " underline" } else { "" }}${if struck != "" && struck != "none" { " line-through" } else { "" }}"
+    if marks != "" { css.push("text-decoration:${marks[1..]};") }
+    if q.says(chain, group, "fo:text-transform") == "uppercase" { css.push("text-transform:uppercase;") }
+    if q.says(chain, group, "fo:font-variant") == "small-caps" { css.push("font-variant:small-caps;") }
+    if odp_colour(q.says(chain, group, "fo:background-color")) is .Some(c) { css.push("background:${c.css()};") }
+    css
+}
+
+// Tables -----------------------------------------------------------------------------------------
+
+/// The style that a table's template gives a cell.
+priv fn Odp.template(q: Odp, scope: str, x: Xml, table: u64, row: u64) -> str {
+    let .Some(t) = q.find(scope, "template", x.attr(table, "table:template-name")) else { return "" }
+    let y = q.p.parts[t.part].xml
+    let banded = is_true(x.attr(table, "table:use-banding-rows-styles"))
+    let kinds = if row == 0 && is_true(x.attr(table, "table:use-first-row-styles")) { ["first-row", "body"] } else if banded { [if row % 2 == 1 { "odd-rows" } else { "even-rows" }, "body"] } else { ["body", "body"] }
+    for k in kinds {
+        let name = y.attr(y.kid(t.el, k), "table:style-name")
+        if name != "" { return name }
+    }
+    ""
+}
+
+priv fn Odp.table(q: Odp, mut o: Out, at: OdpAt, a: Spot) {
+    let x = q.p.parts[at.part].xml
+    let scope = if at.common { "s" } else { "c" }
+    o.put("<table class=tb style='left:${q.u(a.x)};top:${q.u(a.y)};width:${q.u(a.w)}'><colgroup>")
+    let columns = 0u64
+    for c in x.kids(at.el) {
+        if !x.is(c, "table-column") { continue }
+        let width = odp_length(q.says(q.chain(scope, "table-column", x.attr(c, "table:style-name"), 0), "table-column-properties", "style:column-width")) ?? 0.0
+        for i in 0..std.f64.clamp(x.num(c, "table:number-columns-repeated") ?? 1.0, 1.0, 1000.0).to_u64() {
+            if columns < 1000 { o.put("<col style='width:${q.u(std.f64.max(width, 0.0))}'>") }
+            columns += 1
+        }
+    }
+    o.put("</colgroup>")
+    let row = 0u64
+    for r in x.kids(at.el) {
+        if !x.is(r, "table-row") { continue }
+        if o.full() { break }
+        let height = odp_length(q.says(q.chain(scope, "table-row", x.attr(r, "table:style-name"), 0), "table-row-properties", "style:row-height")) ?? 0.0
+        o.put("<tr style='height:${q.u(std.f64.max(height, 0.0))}'>")
+        for c in x.kids(r) {
+            if !x.is(c, "table-cell") { continue }
+            let name = x.attr(c, "table:style-name")
+            if name == "" { name = x.attr(r, "table:default-cell-style-name") }
+            let chain = q.chain(scope, "table-cell", name, 0)
+            chain.append_copy(q.chain(scope, "table-cell", q.template(scope, x, at.el, row), 0))
+            let css = "padding:"
+            for (side, usual) in [("top", 3.6f64), ("right", 7.2), ("bottom", 3.6), ("left", 7.2)] {
+                css.push("${q.u(std.f64.clamp(odp_length(q.says(chain, "graphic-properties", "fo:padding-${side}")) ?? usual, 0.0, 1000.0))} ")
+            }
+            css.push(";")
+            let filled = q.says(chain, "graphic-properties", "draw:fill")
+            if filled != "none" { if odp_colour(q.says(chain, "graphic-properties", "draw:fill-color")) is .Some(k) { css.push("background:${k.css()};") } }
+            for side in ["top", "right", "bottom", "left"] {
+                let one = q.says(chain, "paragraph-properties", "fo:border-${side}")
+                css.push(q.border(side, if one != "" { one } else { q.says(chain, "paragraph-properties", "fo:border") }))
+            }
+            match q.says(chain, "graphic-properties", "draw:textarea-vertical-align") { "middle" => css.push("vertical-align:middle;"), "bottom" => css.push("vertical-align:bottom;"), _ => {} }
+            o.put("<td class=${o.class(css)}")
+            for (mark, from) in [("colspan", "table:number-columns-spanned"), ("rowspan", "table:number-rows-spanned")] {
+                let n = std.f64.clamp(x.num(c, from) ?? 1.0, 1.0, 1000.0).to_u64()
+                if n > 1 { o.put(" ${mark}=${n}") }
+            }
+            o.put(">")
+            let its = if name != "" { name } else { q.template(scope, x, at.el, row) }
+            let counts: Vec<u64> = Vec.filled<u64>(12, 0)
+            q.blocks(mut o, c, OdpVoice { scope: scope.clone(), part: at.part, family: "table-cell", name: its, level: 0, list: "", first: true }, mut counts)
+            o.put("</td>")
+        }
+        o.put("</tr>")
+        row += 1
+    }
+    o.put("</table>")
+}
+
+/// `0.5pt solid #ffffff`.
+priv fn Odp.border(q: Odp, side: str, v: str) -> str {
+    let bits = v.split(" ")
+    if bits.len() < 3 { return "" }
+    let (.Some(width), .Some(c)) = (odp_length(bits[0]), odp_colour(bits[2])) else { return "" }
+    "border-${side}:${q.u(std.f64.clamp(width, 0.25, 50.0))} solid ${c.css()};"
+}

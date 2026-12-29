@@ -16,13 +16,14 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 
 | Shown as | Formats |
 |---|---|
-| Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, Parquet, lists of JSON objects, JSON lines |
+| Table | CSV, TSV and other delimited text, Excel (`.xlsx`, and `.xls` from Excel 97 on), OpenDocument spreadsheets (`.ods`), SQLite, Parquet, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, EPUB, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Log | Logs with times or levels: `.log`, text and JSON lines, also with terminal colours, and web server logs |
 | Pages | PDF |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
-| Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`). Not `.ppt` |
+| Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`, and `.ppt` from PowerPoint 97 on) and OpenDocument presentations (`.odp`) |
+| The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
 | Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
@@ -51,7 +52,7 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Log** for logs, with levels, a chart and filters
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
-- **Slides** for PowerPoint, **Document** for Word, RTF and OpenDocument text
+- **Slides** for PowerPoint and OpenDocument presentations, **Document** for Word, RTF and OpenDocument text
 - **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
 
 A tree is written the way its file is: JSON with its brackets and commas, YAML with its dashes, XML with its tags. Click a row
@@ -67,12 +68,16 @@ other files open in AB+.
 
 Slides are scaled to the panel, one after another, with a strip of small ones to jump. The arrow keys go from slide to
 slide, and a button shows the speaker notes. Common charts are drawn from the values in the file; other charts are a box
-with their title. Animations are left out.
+with their title. Animations are left out. `.ppt` and `.odp` files are drawn more simply: a chart shows only when the file has
+a PNG or JPEG picture of it, and numbered lists in `.ppt` files have bullets.
 
 A Word document is one long sheet for each section, with a dashed line at a page break. Its header comes once at the top,
 and notes and footer at the end. `.doc`, RTF and `.odt` files are read by macOS, which leaves out pictures and page headers.
 Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never run code or load anything from outside the
 file, and their links open in the browser.
+
+Pages, Numbers and Keynote files show the preview that Apple's apps put in them: a PDF in older files, and a picture of the first
+page in newer ones. **Files** lists what is in them, and is all there is when they have no preview.
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
@@ -192,7 +197,8 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
   `archive.blood` lists and unpacks archives,
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
   as a flat list of keys and values (`src/data.rs` draws it), `parquet*.blood` read Parquet files page by page,
-  `office*.blood` turn Word and PowerPoint files into HTML (`src/office.rs` shows it),
+  `office*.blood` turn Word and PowerPoint files into HTML (`src/office.rs` shows it), and so do `odp.blood` and `ppt.blood`,
+  `xls.blood` and `ods.blood` read spreadsheets, and `ole.blood` the container of `.xls` and `.ppt`,
   `matroska.blood` and `avi.blood` find the frames of a film, `movie.blood` lists them as an MP4 for macOS,
   `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.

@@ -109,7 +109,9 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     }
     out.extend(office::viewer(&ext).filter(|_| office::is_whole(info)));
     match info.kind {
-        Kind::Table if info.format.contains(" archive") || info.format == "PowerPoint" => out.extend([Viewer::Archive, Viewer::Table]),
+        Kind::Table if info.format.contains(" archive") || info.format == "PowerPoint" || info.format == "OpenDocument slides" => {
+            out.extend([Viewer::Archive, Viewer::Table])
+        }
         Kind::Table if tree && matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Table, Viewer::Data]),
         Kind::Table if tree => out.extend([Viewer::Data, Viewer::Table]),
         Kind::Table => out.push(Viewer::Table),
@@ -131,8 +133,16 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     if source && tree && data::is_loose(name) {
         out.push(Viewer::Data);
     }
+    if is_preview(info) {
+        out.push(Viewer::Archive);
+    }
     out.push(Viewer::Hex);
     out
+}
+
+/// Whether the document is only the preview in a file of Apple's apps, which is a ZIP otherwise.
+pub fn is_preview(info: &Info) -> bool {
+    matches!(&*info.format, "Pages" | "Numbers" | "Keynote")
 }
 
 fn is_binary(info: &Info) -> bool {
@@ -253,6 +263,12 @@ mod tests {
         assert_eq!(of("notes.md")[0], Reader);
         assert_eq!(of("raw.bin"), [Hex]);
         assert_eq!(of("deck.pptx"), [Slides, Archive, Table, Hex]);
+        assert_eq!(of("deck.ppt"), [Slides, Hex]);
+        assert_eq!(of("deck.odp"), [Slides, Archive, Table, Hex]);
+        assert_eq!(of("book.xls"), [Table, Hex]);
+        assert_eq!(of("book.ods"), [Table, Hex]);
+        assert_eq!(of("letter.pages"), [Pages, Archive, Hex]);
+        assert_eq!(of("book.numbers"), [Picture, Archive, Hex]);
         assert_eq!(of("letter.docx"), [Document, Text, Hex]);
         assert_eq!(of("letter.rtf"), [Document, Text, Hex]);
         assert_eq!(of("list.json")[..2], [Data, Table]);

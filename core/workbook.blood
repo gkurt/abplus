@@ -104,12 +104,15 @@ priv fn date_styles(xml_part: [u8]) -> Vec<bool> fails { WorkbookError } {
             }
             if in_cells && t.named(buf, "xf") {
                 let id = whole(attribute(buf, t, "numFmtId"))
-                out.push((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || custom.contains(id))
+                out.push(is_date_id(id) || custom.contains(id))
             }
         }
     })?
     out
 }
+
+/// The numbers of the date formats that Excel knows without a code.
+priv fn is_date_id(id: u64) -> bool { (id >= 14 && id <= 22) || (id >= 45 && id <= 47) }
 
 /// Date codes outside quotes, brackets and escapes.
 priv fn is_date_format(code: str) -> bool {
@@ -189,9 +192,14 @@ priv fn sheet_table(xml_part: [u8], strings: Vec<str>, dates: Vec<bool>, from_19
         for c in 0..widest { grid.text(if from + c < end { cells[from + c] } else { "" }) }
         from = end
     }
+    sheet_doc(move grid, "Excel", widest)
+}
+
+/// A table of a sheet's cells, `widest` to a row. Its first row can be a header.
+priv fn sheet_doc(move grid: Grid, format: str, widest: u64) -> Doc {
     let names: Vec<str> = []
     for c in 0..widest { names.push(letters(c)) }
-    let d = grid.finish("Excel", names)
+    let d = grid.finish(format, names)
     let none: [u8; 0] = []
     if widest > 0 {
         d.header = looks_like_header(d, none)
@@ -232,3 +240,91 @@ pub fn date_text(serial: f64, from_1904: bool) -> str {
 }
 
 priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+// Cells by their place ---------------------------------------------------------------------------
+
+/// Cells to hold for one sheet, and those of the table made of them. A file can ask for any number with a few bytes.
+priv const MAX_CELLS: u64 = 20_000_000
+/// Cells that a file repeats instead of listing them.
+priv const MAX_COPIES: u64 = 4_000_000
+priv const MAX_TABLE: u64 = 40_000_000
+priv const MAX_TABLE_BYTES: u64 = 1_073_741_824
+
+@derive(Copy)
+priv struct PlacedCell { row: u32, column: u32, from: u64, len: u64, nth: u32 }
+
+/// The cells of a sheet that hold something, in any order.
+pub struct Placed { priv bytes: Vec<u8>, priv cells: Vec<PlacedCell>, priv sorted: bool, priv full: bool, priv copies: u64 }
+
+pub fn Placed.new() -> Placed { Placed { bytes: [], cells: [], sorted: true, full: false, copies: 0 } }
+
+/// Puts `text` in `count` cells next to each other.
+pub fn Placed.put(mut p: Placed, row: u64, column: u64, text: [u8], count: u64) {
+    if text.len == 0 { return }
+    let from = p.bytes.len()
+    if from + text.len > MAX_TABLE_BYTES { p.full = true; return }
+    p.bytes.push_bytes(text)
+    for i in 0..count {
+        if i > 0 { p.copies += 1 }
+        if p.full || p.copies > MAX_COPIES { p.full = true; return }
+        p.point(row, column + i, from, text.len)
+    }
+}
+
+priv fn Placed.point(mut p: Placed, row: u64, column: u64, from: u64, len: u64) {
+    if p.cells.len() >= MAX_CELLS || row >= 4_000_000_000 || column >= 20_000 { p.full = true; return }
+    if p.cells.len() > 0 {
+        let last = p.cells[p.cells.len() - 1]
+        if row < last.row.to_u64() || (row == last.row.to_u64() && column <= last.column.to_u64()) { p.sorted = false }
+    }
+    p.cells.push(PlacedCell { row: row.to_u32(), column: column.to_u32(), from, len, nth: p.cells.len().to_u32() })
+}
+
+/// Repeats the cells from `first` on, which are all of one row, in the `count` rows after it.
+pub fn Placed.repeat(mut p: Placed, first: u64, count: u64) {
+    let end = p.cells.len()
+    if first == end { return }
+    for i in 1..count + 1 {
+        for at in first..end {
+            p.copies += 1
+            if p.full || p.copies > MAX_COPIES { p.full = true; return }
+            let c = p.cells[at]
+            p.point(c.row.to_u64() + i, c.column.to_u64(), c.from, c.len)
+        }
+    }
+}
+
+/// The table. Of cells in the same place, the last one is taken.
+pub fn Placed.finish(move p: Placed, format: str) -> Doc {
+    if !p.sorted {
+        p.cells.sort_by({ (a: PlacedCell, b: PlacedCell) -> Ordering =>
+            if a.row != b.row { a.row.cmp(b.row) } else if a.column != b.column { a.column.cmp(b.column) } else { a.nth.cmp(b.nth) }
+        })
+    }
+    let widest = 0u64
+    let rows = 0u64
+    for c in p.cells {
+        widest = std.num.max(widest, c.column.to_u64() + 1)
+        rows = std.num.max(rows, c.row.to_u64() + 1)
+    }
+    let shown = if widest == 0 { 0u64 } else { std.num.min(rows, MAX_TABLE / widest) }
+    let grid = Grid.new()
+    let at = 0u64
+    let cut = false
+    let none: [u8; 0] = []
+    for r in 0..shown {
+        if cut { shown = r; break }
+        for c in 0..widest {
+            let cell: [u8] = none
+            while at < p.cells.len() && p.cells[at].row.to_u64() == r && p.cells[at].column.to_u64() == c {
+                cell = p.bytes.view_of()[p.cells[at].from..p.cells[at].from + p.cells[at].len]
+                at += 1
+            }
+            if grid.bytes.len() + cell.len > MAX_TABLE_BYTES { cut = true; cell = none }
+            grid.push(cell)
+        }
+    }
+    let d = sheet_doc(move grid, format, widest)
+    if shown < rows || p.full || cut { d.note = "This sheet is too large to list. Only its first ${shown} rows are here." }
+    d
+}

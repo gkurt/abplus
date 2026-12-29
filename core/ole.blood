@@ -1,0 +1,157 @@
+/// The files in a compound file (OLE2), which Office used before its ZIP files: `.xls`, `.ppt` and `.doc`.
+namespace viewcore
+
+priv const OLE_MAGIC: [u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+/// Sector numbers from here on aren't places but marks, such as the end of a chain.
+priv const OLE_MARK: u64 = 0xffff_fffa
+priv const OLE_NONE: u64 = 0xffff_ffff
+
+priv struct OleEntry { name: str, stream: bool, start: u64, size: u64, left: u64, right: u64, child: u64 }
+
+pub struct Ole {
+    priv sector: u64
+    /// The sector that follows each sector.
+    priv next: Vec<u32>
+    /// The same for the small sectors, which are cut from `small`.
+    priv next_small: Vec<u32>
+    priv small: Vec<u8>
+    priv cutoff: u64
+    priv entries: Vec<OleEntry>
+}
+
+pub fn is_ole(file: [u8]) -> bool { has_prefix(file, 0, OLE_MAGIC) }
+
+pub fn Ole.open(file: [u8]) -> Ole fails { OfficeError } {
+    if !is_ole(file) || file.len < 512 { fail OfficeError.Bad("the file is damaged or cut short") }
+    let shift = u16_at(file, 30)
+    if shift != 9 && shift != 12 { fail OfficeError.Bad("the file is damaged") }
+    let o = Ole { sector: 1u64 << shift, next: [], next_small: [], small: [], cutoff: std.num.min(u32_at(file, 56), 1_048_576), entries: [] }
+    let most = file.len / o.sector + 1
+
+    // The sectors of the table of sectors: 109 in the header, the rest in a chain of their own.
+    let tables: Vec<u64> = []
+    for i in 0..109u64 { tables.push(u32_at(file, 76 + i * 4)) }
+    let at = u32_at(file, 68)
+    let steps = 0u64
+    while at < OLE_MARK && steps <= most {
+        let s = ole_sector(file, o.sector, at)
+        if s.len < o.sector { break }
+        for i in 0..o.sector / 4 - 1 { tables.push(u32_at(s, i * 4)) }
+        at = u32_at(s, o.sector - 4)
+        steps += 1
+    }
+    for t in tables {
+        if t >= OLE_MARK { continue }
+        if o.next.len() > most + o.sector { break }
+        let s = ole_sector(file, o.sector, t)
+        for i in 0..s.len / 4 { o.next.push(std.bytes.load_u32_le(s, i * 4)) }
+    }
+
+    let list = o.chain(file, u32_at(file, 48), file.len)
+    for i in 0..list.len() / 128 {
+        let e = list.view_of()[i * 128..i * 128 + 128]
+        let size = u32_at(e, 120)
+        let units = std.num.min(u16_at(e, 64), 64) / 2
+        o.entries.push(OleEntry {
+            name: ole_text(e[0..if units == 0 { 0 } else { (units - 1) * 2 }])
+            stream: e[66] == 2, start: u32_at(e, 116), size, left: u32_at(e, 68), right: u32_at(e, 72), child: u32_at(e, 76)
+        })
+    }
+    if o.entries.len() == 0 { fail OfficeError.Bad("the file is damaged or cut short") }
+    let small = o.chain(file, o.entries[0].start, o.entries[0].size)
+    o.small = move small
+    let table = o.chain(file, u32_at(file, 60), file.len)
+    for i in 0..table.len() / 4 { o.next_small.push(std.bytes.load_u32_le(table, i * 4)) }
+    o
+}
+
+/// Empty when it lies outside of the file, and shorter than the others when the file is cut off in it.
+priv fn ole_sector(file: [u8], size: u64, n: u64) -> [u8] {
+    let from = std.num.min((n + 1) * size, file.len)
+    file[from..std.num.min(from + size, file.len)]
+}
+
+/// Up to `size` bytes from sector `start` on. A chain that goes in circles ends with the file's length.
+priv fn Ole.chain(o: Ole, file: [u8], start: u64, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let most = std.num.min(size, file.len)
+    let at = start
+    while out.len() < most && at < OLE_MARK {
+        let s = ole_sector(file, o.sector, at)
+        if s.len == 0 { break }
+        out.push_bytes(s[0..std.num.min(s.len, most - out.len())])
+        if at >= o.next.len() { break }
+        at = o.next[at].to_u64()
+    }
+    out
+}
+
+/// The stream called `name` at the top of the file. Those further down belong to embedded files.
+pub fn Ole.stream(o: Ole, file: [u8], name: str) -> Option<Vec<u8>> {
+    let .Some(i) = o.entry(name) else { return .None }
+    let e = o.entries[i]
+    if e.size >= o.cutoff { return .Some(o.chain(file, e.start, e.size)) }
+    let out: Vec<u8> = []
+    let at = e.start
+    while out.len() < e.size && at < OLE_MARK && at * 64 < o.small.len() {
+        out.push_bytes(o.small.view_of()[at * 64..std.num.min(at * 64 + std.num.min(64u64, e.size - out.len()), o.small.len())])
+        if at >= o.next_small.len() { break }
+        at = o.next_small[at].to_u64()
+    }
+    .Some(move out)
+}
+
+pub fn Ole.has(o: Ole, name: str) -> bool { o.entry(name) is .Some(_) }
+
+priv fn Ole.entry(o: Ole, name: str) -> Option<u64> {
+    // The entries of a folder are a tree. Each is looked at once, so that one in circles ends too.
+    let todo: Vec<u64> = [o.entries[0].child]
+    let seen: Vec<bool> = Vec.filled<bool>(o.entries.len(), false)
+    while todo.len() > 0 {
+        let i = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if i >= o.entries.len() || seen[i] { continue }
+        seen[i] = true
+        if o.entries[i].stream && o.entries[i].name == name { return .Some(i) }
+        todo.push(o.entries[i].left)
+        todo.push(o.entries[i].right)
+    }
+    .None
+}
+
+/// Text of two bytes for each unit.
+pub fn ole_text(b: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let high = 0u32
+    for i in 0..b.len / 2 { push_utf16(mut out, std.bytes.load_u16_le(b, i * 2).to_u32(), mut high) }
+    if high != 0 { push_scalar(mut out, 0xfffd) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Adds one unit of UTF-16. `high` holds the first half of a pair until the second comes.
+priv fn push_utf16(mut out: std.bytes.Bytes, unit: u32, mut high: u32) {
+    if high != 0 {
+        let first = high
+        high = 0
+        if unit >= 0xdc00 && unit < 0xe000 { push_scalar(mut out, 0x10000 + ((first - 0xd800) << 10) + (unit - 0xdc00)); return }
+        push_scalar(mut out, 0xfffd)
+    }
+    if unit >= 0xd800 && unit < 0xdc00 { high = unit; return }
+    push_scalar(mut out, if unit >= 0xdc00 && unit < 0xe000 { 0xfffd } else { unit })
+}
+
+priv fn push_scalar(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 { out.push_byte(c.to_u8()) } else if c < 0x800 {
+        out.push_byte((0xc0 | c >> 6).to_u8())
+        out.push_byte((0x80 | c & 63).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xe0 | c >> 12).to_u8())
+        out.push_byte((0x80 | c >> 6 & 63).to_u8())
+        out.push_byte((0x80 | c & 63).to_u8())
+    } else {
+        out.push_byte((0xf0 | c >> 18).to_u8())
+        out.push_byte((0x80 | c >> 12 & 63).to_u8())
+        out.push_byte((0x80 | c >> 6 & 63).to_u8())
+        out.push_byte((0x80 | c & 63).to_u8())
+    }
+}

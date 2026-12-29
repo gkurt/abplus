@@ -1,0 +1,1016 @@
+/// Presentations of PowerPoint 97 to 2003 (`.ppt`) as HTML, with the same boxes and classes as `office_slides.blood`.
+/// The file is a tree of records in a compound file. Drawings are in Office's own format of that time, "Escher".
+namespace viewcore
+
+priv const PPT_DAMAGED: str = "the file is damaged or cut short"
+/// Eighths of a point, which places on a slide are in.
+priv const PPT_UNIT: f64 = 0.125
+/// Slides, groups in groups and masters of masters go no deeper than this.
+priv const PPT_DEEPEST: u64 = 24
+/// Bytes of slides and masters to go through. A small file can name the same large one again and again.
+priv const PPT_MOST: u64 = 1_073_741_824
+
+/// A record's kind and where its data is.
+@derive(Copy)
+priv struct PptRecord { ty: u64, inst: u64, nest: bool, from: u64, end: u64 }
+
+/// How a paragraph looks, as far as it says so.
+@derive(Copy)
+pub struct PptPara {
+    bullet: Option<bool>
+    char: Option<u64>
+    font: Option<u64>
+    share: Option<i64>
+    colour: Option<u64>
+    tinted: Option<bool>
+    align: Option<i64>
+    line: Option<i64>
+    before: Option<i64>
+    after: Option<i64>
+    left: Option<i64>
+    indent: Option<i64>
+}
+
+@derive(Copy)
+pub struct PptRun { bold: Option<bool>, italic: Option<bool>, under: Option<bool>, font: Option<u64>, size: Option<i64>, colour: Option<u64>, raised: Option<i64> }
+
+@derive(Copy)
+priv struct PptLevel { para: PptPara, run: PptRun }
+
+/// A text and where its formatting is. `numbers` are the places of slide numbers in it.
+priv struct PptText { kind: u64, units: Vec<u16>, style: Option<PptRecord>, ruler: Option<PptRecord>, numbers: Vec<u64> }
+
+/// A slide, a master or a page of notes in the document's lists, with the texts that its boxes point to.
+priv struct PptItem { place: u64, id: u64, texts: Vec<PptText> }
+
+priv struct PptSheet { record: PptRecord, drawing: Option<PptRecord>, master: u64, notes: u64, flags: u64 }
+
+@derive(Copy)
+priv struct PptProp { id: u64, value: u64, from: u64, len: u64 }
+
+pub struct Ppt {
+    priv b: Vec<u8>
+    priv pictures: Vec<u8>
+    /// Where each picture starts in `pictures`.
+    priv blips: Vec<u64>
+    priv fonts: Vec<str>
+    priv usual: Vec<PptProp>
+    /// Text that belongs to no box of the master's.
+    priv other: Vec<PptLevel>
+    priv places: Map<u64, u64>
+    priv masters: Vec<PptItem>
+    priv notes: Vec<PptItem>
+    priv width: f64
+}
+
+/// What the shapes of one slide are drawn with.
+priv struct PptStage { number: u64, scheme: Vec<u64>, master: Option<PptRecord>, styles: Vec<Vec<PptLevel>>, own: bool, title: str, any: str, searched: u64 }
+
+pub fn open_ppt(file: [u8]) -> Out fails { OfficeError } {
+    let ole = Ole.open(file)?
+    if ole.has("EncryptedPackage") { fail OfficeError.Bad("it is locked with a password") }
+    let .Some(b) = ole.stream(file, "PowerPoint Document") else {
+        fail OfficeError.Bad(if ole.has("PP40") { "it was saved by PowerPoint 95 or older" } else { "there is no presentation in it" })
+    }
+    let .Some(user) = ole.stream(file, "Current User") else { fail OfficeError.Bad(PPT_DAMAGED) }
+    if user.len() < 20 { fail OfficeError.Bad(PPT_DAMAGED) }
+    if u32_at(user, 12) == 0xf3d1_c4df { fail OfficeError.Bad("it is locked with a password") }
+    let (places, document) = ppt_places(b, u32_at(user, 16))?
+    let .Some(doc) = ppt_record_at(b, places, document, 0x3e8) else { fail OfficeError.Bad(PPT_DAMAGED) }
+    let q = Ppt {
+        b: move b, pictures: ole.stream(file, "Pictures") ?? [], blips: [], fonts: [], usual: [], other: []
+        places: move places, masters: [], notes: [], width: 720.0
+    }
+    let o = Out.new()
+    o.width = 720.0
+    o.height = 540.0
+    let slides: Vec<PptItem> = []
+    for r in ppt_kids(q.b, doc) {
+        match r.ty {
+            0x3e9 => { if r.end - r.from >= 8 {
+                o.width = std.f64.clamp(u32_at(q.b, r.from).to_f64() * PPT_UNIT, 72.0, 5000.0)
+                o.height = std.f64.clamp(u32_at(q.b, r.from + 4).to_f64() * PPT_UNIT, 72.0, 5000.0)
+            } }
+            0x40b => q.read_art(r)
+            0x3f2 => q.read_usual(r)
+            0xff0 => {
+                let list = ppt_items(q.b, r)
+                match r.inst { 0 => slides = move list, 1 => q.masters = move list, 2 => q.notes = move list, _ => {} }
+            }
+            _ => {}
+        }
+    }
+    q.width = o.width
+    if slides.len() == 0 { fail OfficeError.Bad("it has no slides") }
+    let read = 0u64
+    for i in 0..slides.len() {
+        if i == MAX_SLIDES || o.full() || read > PPT_MOST {
+            o.note = "Only the first ${i} of ${slides.len()} slides are shown."
+            break
+        }
+        if ppt_record_at(q.b, q.places, slides[i].place, 0x3ee) is .Some(r) { read += q.slide(mut o, r, slides[i], i + 1) } else {
+            o.put("<div class=broken>This slide can't be shown: it is damaged.</div>")
+            o.end_page("", "", false)
+        }
+    }
+    o
+}
+
+// Records ----------------------------------------------------------------------------------------
+
+/// The record at `at`. One that is longer than what holds it ends there.
+priv fn ppt_record(b: [u8], at: u64, limit: u64) -> Option<PptRecord> {
+    if at + 8 > limit || limit > b.len { return .None }
+    let head = u16_at(b, at)
+    .Some(PptRecord { ty: u16_at(b, at + 2), inst: head >> 4, nest: head & 15 == 15, from: at + 8, end: std.num.min(at + 8 + u32_at(b, at + 4), limit) })
+}
+
+priv fn ppt_kids(b: [u8], r: PptRecord) -> Vec<PptRecord> { if r.nest { ppt_list(b, r.from, r.end) } else { [] } }
+
+priv fn ppt_list(b: [u8], from: u64, end: u64) -> Vec<PptRecord> {
+    let out: Vec<PptRecord> = []
+    let at = from
+    while ppt_record(b, at, end) is .Some(r) { out.push(r); at = r.end }
+    out
+}
+
+priv fn ppt_kid(b: [u8], r: PptRecord, ty: u64) -> Option<PptRecord> {
+    if !r.nest { return .None }
+    let at = r.from
+    while ppt_record(b, at, r.end) is .Some(k) {
+        if k.ty == ty { return .Some(k) }
+        at = k.end
+    }
+    .None
+}
+
+priv fn ppt_i16(b: [u8], at: u64) -> i64 { let v = u16_at(b, at).to_i64(); if v >= 32_768 { v - 65_536 } else { v } }
+priv fn ppt_i32(b: [u8], at: u64) -> i64 { let v = u32_at(b, at).to_i64(); if v >= 2_147_483_648 { v - 4_294_967_296 } else { v } }
+
+/// Where the document's parts are, by their numbers, and the number of the document itself. Every save adds a list of what
+/// changed, which points to the one before it.
+priv fn ppt_places(b: [u8], last: u64) -> (Map<u64, u64>, u64) fails { OfficeError } {
+    let places: Map<u64, u64> = Map.new()
+    let document = 0u64
+    let at = last
+    let seen: Vec<u64> = []
+    let read = 0u64
+    while read <= b.len && seen.len() < 10_000 && !seen.contains(at) {
+        let .Some(edit) = ppt_record(b, at, b.len) else { break }
+        if edit.ty != 0xff5 || edit.end - edit.from < 28 { break }
+        if edit.end - edit.from >= 32 && u32_at(b, edit.from + 28) != 0 { fail OfficeError.Bad("it is locked with a password") }
+        seen.push(at)
+        if document == 0 { document = u32_at(b, edit.from + 16) }
+        if ppt_record(b, u32_at(b, edit.from + 12), b.len) is .Some(list) { if list.ty == 0x1772 {
+            let p = list.from
+            read += list.end - list.from
+            while p + 4 <= list.end {
+                let head = u32_at(b, p)
+                p += 4
+                for i in 0..head >> 20 {
+                    if p + 4 > list.end { break }
+                    let id = (head & 0xf_ffff) + i
+                    if !places.contains(id) { places.insert(id, u32_at(b, p)) }
+                    p += 4
+                }
+            }
+        } }
+        at = u32_at(b, edit.from + 8)
+        if at == 0 { break }
+    }
+    if seen.len() == 0 { fail OfficeError.Bad(PPT_DAMAGED) }
+    (move places, document)
+}
+
+priv fn ppt_record_at(b: [u8], places: Map<u64, u64>, id: u64, ty: u64) -> Option<PptRecord> {
+    let .Some(at) = places.lookup(id) else { return .None }
+    let .Some(r) = ppt_record(b, at, b.len) else { return .None }
+    if r.ty == ty { .Some(r) } else { .None }
+}
+
+/// A list of slides, masters or notes. Texts of a slide's boxes follow its entry.
+priv fn ppt_items(b: [u8], list: PptRecord) -> Vec<PptItem> {
+    let out: Vec<PptItem> = []
+    let texts: Vec<PptRecord> = []
+    for r in ppt_kids(b, list) {
+        if r.ty != 0x3f3 { texts.push(r); continue }
+        if out.len() > 0 { let n = out.len() - 1; out[n].texts = ppt_texts(b, texts) }
+        texts.clear()
+        if r.end - r.from >= 16 { out.push(PptItem { place: u32_at(b, r.from), id: u32_at(b, r.from + 12), texts: [] }) }
+    }
+    if out.len() > 0 { let n = out.len() - 1; out[n].texts = ppt_texts(b, texts) }
+    out
+}
+
+/// The texts among `records`, each of which starts with its kind.
+priv fn ppt_texts(b: [u8], records: Vec<PptRecord>) -> Vec<PptText> {
+    let out: Vec<PptText> = []
+    for r in records {
+        let len = r.end - r.from
+        if r.ty == 0xf9f {
+            out.push(PptText { kind: if len >= 4 { u32_at(b, r.from) } else { 4 }, units: [], style: .None, ruler: .None, numbers: [] })
+            continue
+        }
+        if out.len() == 0 { continue }
+        let n = out.len() - 1
+        match r.ty {
+            0xfa0 => { for i in 0..len / 2 { out[n].units.push(std.bytes.load_u16_le(b, r.from + i * 2)) } }
+            0xfa8 => { for i in r.from..r.end { out[n].units.push(b[i].to_u16()) } }
+            0xfa1 => out[n].style = .Some(r)
+            0xfa6 => out[n].ruler = .Some(r)
+            0xfd8 => { if len >= 4 { out[n].numbers.push(u32_at(b, r.from)) } }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The pictures and the defaults that all drawings share.
+priv fn Ppt.read_art(mut q: Ppt, group: PptRecord) {
+    let .Some(all) = ppt_kid(q.b, group, 0xf000) else { return }
+    let props = ppt_props(q.b, all)
+    q.usual = move props
+    let .Some(store) = ppt_kid(q.b, all, 0xf001) else { return }
+    for e in ppt_kids(q.b, store) { q.blips.push(if e.ty == 0xf007 && e.end - e.from >= 32 { u32_at(q.b, e.from + 28) } else { std.u32.MAX.to_u64() }) }
+}
+
+/// The names of the fonts, and how text outside of the master's boxes looks.
+priv fn Ppt.read_usual(mut q: Ppt, r: PptRecord) {
+    if ppt_kid(q.b, r, 0x7d5) is .Some(list) {
+        for f in ppt_kids(q.b, list) {
+            if f.ty != 0xfb7 || f.end - f.from < 64 { continue }
+            let end = f.from
+            while end < f.from + 64 && u16_at(q.b, end) != 0 { end += 2 }
+            let name = ole_text(q.b.view_of()[f.from..end])
+            q.fonts.push(name)
+        }
+    }
+    for s in ppt_kids(q.b, r) { if s.ty == 0xfa3 && s.inst == 4 { let levels = ppt_levels(q.b, s); q.other = move levels } }
+}
+
+// Text properties --------------------------------------------------------------------------------
+
+/// Reads numbers one after another. Those past the end are 0.
+@derive(Copy)
+pub struct PptReader { at: u64, end: u64 }
+
+priv fn PptReader.short(mut r: PptReader, b: [u8]) -> u64 {
+    r.at += 2
+    if r.at > r.end { return 0 }
+    u16_at(b, r.at - 2)
+}
+
+priv fn PptReader.signed(mut r: PptReader, b: [u8]) -> i64 { let v = r.short(b).to_i64(); if v >= 32_768 { v - 65_536 } else { v } }
+
+pub fn PptReader.long(mut r: PptReader, b: [u8]) -> u64 {
+    r.at += 4
+    if r.at > r.end { return 0 }
+    u32_at(b, r.at - 4)
+}
+
+priv fn PptPara.none() -> PptPara {
+    PptPara { bullet: .None, char: .None, font: .None, share: .None, colour: .None, tinted: .None, align: .None, line: .None, before: .None, after: .None, left: .None, indent: .None }
+}
+
+priv fn PptRun.none() -> PptRun { PptRun { bold: .None, italic: .None, under: .None, font: .None, size: .None, colour: .None, raised: .None } }
+
+/// The first of two that says something.
+priv fn ppt_either<T: Copy>(a: Option<T>, b: Option<T>) -> Option<T> { if a is .Some(_) { a } else { b } }
+
+priv fn PptPara.over(a: PptPara, b: PptPara) -> PptPara {
+    PptPara {
+        bullet: ppt_either(a.bullet, b.bullet), char: ppt_either(a.char, b.char), font: ppt_either(a.font, b.font), share: ppt_either(a.share, b.share)
+        colour: ppt_either(a.colour, b.colour), tinted: ppt_either(a.tinted, b.tinted), align: ppt_either(a.align, b.align), line: ppt_either(a.line, b.line)
+        before: ppt_either(a.before, b.before), after: ppt_either(a.after, b.after), left: ppt_either(a.left, b.left), indent: ppt_either(a.indent, b.indent)
+    }
+}
+
+priv fn PptRun.over(a: PptRun, b: PptRun) -> PptRun {
+    PptRun {
+        bold: ppt_either(a.bold, b.bold), italic: ppt_either(a.italic, b.italic), under: ppt_either(a.under, b.under), font: ppt_either(a.font, b.font)
+        size: ppt_either(a.size, b.size), colour: ppt_either(a.colour, b.colour), raised: ppt_either(a.raised, b.raised)
+    }
+}
+
+/// A mask says which of the values follow, in this order.
+pub fn PptReader.para(mut r: PptReader, b: [u8]) -> PptPara {
+    let m = r.long(b)
+    let p = PptPara.none()
+    if m & 0xf != 0 {
+        let flags = r.short(b)
+        if m & 1 != 0 { p.bullet = .Some(flags & 1 != 0) }
+        if m & 4 != 0 { p.tinted = .Some(flags & 4 != 0) }
+    }
+    if m & 0x80 != 0 { p.char = .Some(r.short(b)) }
+    if m & 0x10 != 0 { p.font = .Some(r.short(b)) }
+    if m & 0x40 != 0 { p.share = .Some(r.signed(b)) }
+    if m & 0x20 != 0 { p.colour = .Some(r.long(b)) }
+    if m & 0x800 != 0 { p.align = .Some(r.signed(b)) }
+    if m & 0x1000 != 0 { p.line = .Some(r.signed(b)) }
+    if m & 0x2000 != 0 { p.before = .Some(r.signed(b)) }
+    if m & 0x4000 != 0 { p.after = .Some(r.signed(b)) }
+    if m & 0x100 != 0 { p.left = .Some(r.signed(b)) }
+    if m & 0x400 != 0 { p.indent = .Some(r.signed(b)) }
+    if m & 0x8000 != 0 { let _ = r.short(b) }
+    if m & 0x10_0000 != 0 { let tabs = r.short(b); r.at += tabs * 4 }
+    if m & 0x1_0000 != 0 { let _ = r.short(b) }
+    if m & 0xe_0000 != 0 { let _ = r.short(b) }
+    if m & 0x20_0000 != 0 { let _ = r.short(b) }
+    p
+}
+
+pub fn PptReader.run(mut r: PptReader, b: [u8]) -> PptRun {
+    let m = r.long(b)
+    let c = PptRun.none()
+    if m & 0xffff != 0 {
+        let flags = r.short(b)
+        if m & 1 != 0 { c.bold = .Some(flags & 1 != 0) }
+        if m & 2 != 0 { c.italic = .Some(flags & 2 != 0) }
+        if m & 4 != 0 { c.under = .Some(flags & 4 != 0) }
+    }
+    if m & 0x1_0000 != 0 { c.font = .Some(r.short(b)) }
+    // Fonts for other scripts.
+    for bit in [0x20_0000u64, 0x40_0000, 0x80_0000] { if m & bit != 0 { let _ = r.short(b) } }
+    if m & 0x2_0000 != 0 { c.size = .Some(r.signed(b)) }
+    if m & 0x4_0000 != 0 { c.colour = .Some(r.long(b)) }
+    if m & 0x8_0000 != 0 { c.raised = .Some(r.signed(b)) }
+    c
+}
+
+/// The master's look for one kind of text, by level. A level goes by the one above it for what it leaves out.
+priv fn ppt_levels(b: [u8], record: PptRecord) -> Vec<PptLevel> {
+    let out: Vec<PptLevel> = []
+    let r = PptReader { at: record.from, end: record.end }
+    for i in 0..std.num.min(r.short(b), 9) {
+        if r.at >= r.end { break }
+        if record.inst >= 5 { let _ = r.short(b) }
+        let para = r.para(b)
+        let run = r.run(b)
+        if i > 0 { para = para.over(out[i - 1].para); run = run.over(out[i - 1].run) }
+        out.push(PptLevel { para, run })
+    }
+    out
+}
+
+priv fn ppt_level(levels: Vec<PptLevel>, at: u64) -> PptLevel {
+    if levels.len() == 0 { return PptLevel { para: PptPara.none(), run: PptRun.none() } }
+    levels[std.num.min(at, levels.len() - 1)]
+}
+
+// Slides -----------------------------------------------------------------------------------------
+
+priv fn Ppt.sheet(q: Ppt, r: PptRecord) -> PptSheet {
+    let out = PptSheet { record: r, drawing: .None, master: 0, notes: 0, flags: 0 }
+    if ppt_kid(q.b, r, 0x3ef) is .Some(a) { if a.end - a.from >= 22 {
+        out.master = u32_at(q.b, a.from + 12)
+        out.notes = u32_at(q.b, a.from + 16)
+        out.flags = u16_at(q.b, a.from + 20)
+    } }
+    if ppt_kid(q.b, r, 0x40c) is .Some(d) { out.drawing = ppt_kid(q.b, d, 0xf002) }
+    out
+}
+
+/// The master with this id: a title master is a slide too, and has a master of its own.
+priv fn Ppt.master(q: Ppt, id: u64) -> Option<PptSheet> {
+    for m in q.masters {
+        if m.id != id { continue }
+        if ppt_record_at(q.b, q.places, m.place, 0x3f8) is .Some(r) { return .Some(q.sheet(r)) }
+        if ppt_record_at(q.b, q.places, m.place, 0x3ee) is .Some(r) { return .Some(q.sheet(r)) }
+    }
+    .None
+}
+
+/// The eight colours that a slide's shapes and texts can name.
+priv fn Ppt.scheme(q: Ppt, r: PptRecord) -> Vec<u64> {
+    for k in ppt_kids(q.b, r) {
+        if k.ty == 0x7f0 && k.inst == 1 && k.end - k.from >= 32 { return [u32_at(q.b, k.from + i * 4) & 0xff_ffff for i in 0..8u64] }
+    }
+    []
+}
+
+/// Draws a slide, and returns how many bytes that took.
+priv fn Ppt.slide(q: Ppt, mut o: Out, r: PptRecord, item: PptItem, number: u64) -> u64 {
+    let s = q.sheet(r)
+    // From the nearest master to the last one.
+    let masters: Vec<PptSheet> = []
+    let id = s.master
+    while masters.len() < 3 {
+        let .Some(m) = q.master(id) else { break }
+        id = m.master
+        masters.push(move m)
+    }
+    let stage = PptStage { number, scheme: q.scheme(r), master: .None, styles: [], own: false, title: "", any: "", searched: 0 }
+    if (s.flags & 2 != 0 || stage.scheme.len() == 0) && masters.len() > 0 { stage.scheme = q.scheme(masters[0].record) }
+    for kind in 0..9u64 {
+        let levels: Vec<PptLevel> = []
+        for m in masters {
+            if levels.len() > 0 { break }
+            for k in ppt_kids(q.b, m.record) { if k.ty == 0xfa3 && k.inst == kind { levels = ppt_levels(q.b, k) } }
+        }
+        // Kinds from 5 on say only how they differ from a title or a body.
+        if kind >= 5 {
+            let base = stage.styles[if kind == 6 { 0 } else { 1 }].clone()
+            for i in 0..levels.len() { let up = ppt_level(base, i); levels[i] = PptLevel { para: levels[i].para.over(up.para), run: levels[i].run.over(up.run) } }
+            if levels.len() == 0 { levels = move base }
+        }
+        if kind == 4 && levels.len() == 0 { levels = q.other.clone() }
+        stage.styles.push(move levels)
+    }
+
+    // The background is its own, or that of the first master that doesn't pass it on.
+    let sheets: Vec<PptSheet> = [q.sheet(r)]
+    for m in masters { sheets.push(q.sheet(m.record)) }
+    for i in 0..sheets.len() {
+        if sheets[i].flags & 4 != 0 && i + 1 < sheets.len() { continue }
+        q.background(mut o, sheets[i], stage)
+        break
+    }
+    let shown = s.flags & 1 != 0
+    let layers: Vec<u64> = []
+    for i in 0..masters.len() {
+        if !shown { break }
+        layers.push(i)
+        shown = masters[i].flags & 1 != 0
+    }
+    let none: Vec<PptText> = []
+    for i in 0..layers.len() {
+        if masters[layers[layers.len() - 1 - i]].drawing is .Some(d) { q.drawing(mut o, d, mut stage, none) }
+    }
+    stage.own = true
+    if masters.len() > 0 { stage.master = masters[0].drawing }
+    if s.drawing is .Some(d) { q.drawing(mut o, d, mut stage, item.texts) }
+
+    let title = if stage.title != "" { stage.title.clone() } else { stage.any.clone() }
+    if title.len() > 80 { title = "${title[0..title.floor_char_boundary(80)]}…" }
+    let hidden = if ppt_kid(q.b, r, 0x3f9) is .Some(i) { i.end - i.from >= 12 && u16_at(q.b, i.from + 10) & 4 != 0 } else { false }
+    o.end_page(title, q.notes_of(s.notes), hidden)
+    let read = r.end - r.from + stage.searched
+    for m in masters { read += m.record.end - m.record.from }
+    read
+}
+
+priv fn Ppt.notes_of(q: Ppt, id: u64) -> str {
+    for n in q.notes {
+        if id == 0 || n.id != id { continue }
+        let .Some(r) = ppt_record_at(q.b, q.places, n.place, 0x3f0) else { continue }
+        let .Some(d) = q.sheet(r).drawing else { continue }
+        let out = ""
+        q.notes_in(d, n.texts, 0, mut out)
+        return out.trim()
+    }
+    ""
+}
+
+/// Adds the texts of kind 2, which are the notes themselves.
+priv fn Ppt.notes_in(q: Ppt, r: PptRecord, texts: Vec<PptText>, depth: u64, mut out: str) {
+    if depth > PPT_DEEPEST { return }
+    for k in ppt_kids(q.b, r) {
+        if k.ty == 0xf00d {
+            for t in q.box_texts(k, texts) { if t.kind == 2 { out.push(ppt_plain(t)); out.push("\n") } }
+        } else { q.notes_in(k, texts, depth + 1, mut out) }
+    }
+}
+
+/// The texts in a box: its own, or one of the slide's list.
+priv fn Ppt.box_texts(q: Ppt, frame: PptRecord, texts: Vec<PptText>) -> Vec<PptText> {
+    let records = ppt_list(q.b, frame.from, frame.end)
+    for r in records {
+        if r.ty == 0xf9e && r.end - r.from >= 4 {
+            let n = u32_at(q.b, r.from)
+            return if n < texts.len() { [texts[n].clone()] } else { [] }
+        }
+    }
+    ppt_texts(q.b, records)
+}
+
+priv fn ppt_plain(t: PptText) -> str {
+    let out = std.bytes.Bytes.new()
+    let high = 0u32
+    for u in t.units { push_utf16(mut out, if u == 13 || u == 11 { 10 } else { u.to_u32() }, mut high) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+// Colours and shape properties -------------------------------------------------------------------
+
+priv fn ppt_rgb(v: u64) -> Rgba { Rgba { r: (v & 255).to_f64() / 255.0, g: (v >> 8 & 255).to_f64() / 255.0, b: (v >> 16 & 255).to_f64() / 255.0, a: 1.0 } }
+
+/// A colour of a text: its last byte is a place in the scheme, or says that the others are the colour.
+priv fn PptStage.text_colour(s: PptStage, v: u64) -> Option<Rgba> {
+    let at = v >> 24
+    if at == 0xfe { return .Some(ppt_rgb(v)) }
+    if at < s.scheme.len() { .Some(ppt_rgb(s.scheme[at])) } else { .None }
+}
+
+/// A colour of a shape, which marks the scheme in another way.
+priv fn PptStage.shape_colour(s: PptStage, v: u64) -> Option<Rgba> {
+    let how = v >> 24
+    if how & 8 != 0 { return if v & 255 < s.scheme.len() { .Some(ppt_rgb(s.scheme[v & 255])) } else { .None } }
+    if how & 0x10 != 0 { .None } else { .Some(ppt_rgb(v)) }
+}
+
+/// The properties of a shape. The longer ones keep their data after the list.
+priv fn ppt_props(b: [u8], shape: PptRecord) -> Vec<PptProp> {
+    let out: Vec<PptProp> = []
+    for r in ppt_kids(b, shape) {
+        if r.ty != 0xf00b && r.ty != 0xf122 { continue }
+        let after = r.from + r.inst * 6
+        for i in 0..r.inst {
+            let at = r.from + i * 6
+            if at + 6 > r.end { break }
+            let id = u16_at(b, at)
+            let value = u32_at(b, at + 2)
+            let len = if id & 0x8000 != 0 && after < r.end { std.num.min(value, r.end - after) } else { 0 }
+            out.push(PptProp { id: id & 0x3fff, value, from: std.num.min(after, r.end), len })
+            after += len
+        }
+    }
+    out
+}
+
+/// A shape's own properties, those of the master's shape that it goes by, and the ones for all shapes.
+priv struct PptLook { own: Vec<PptProp>, base: Vec<PptProp>, usual: Vec<PptProp> }
+
+priv fn PptLook.find(k: PptLook, id: u64) -> Option<PptProp> {
+    for list in [k.own.view_of(), k.base.view_of(), k.usual.view_of()] { for p in list { if p.id == id { return .Some(p) } } }
+    .None
+}
+
+priv fn PptLook.value(k: PptLook, id: u64) -> Option<u64> { if k.find(id) is .Some(p) { .Some(p.value) } else { .None } }
+
+/// A switch, one bit of a property whose upper half says which of its bits count.
+priv fn PptLook.on(k: PptLook, id: u64, bit: u64, usual: bool) -> bool {
+    for list in [k.own.view_of(), k.base.view_of(), k.usual.view_of()] {
+        for p in list { if p.id == id && p.value & (bit << 16) != 0 { return p.value & bit != 0 } }
+    }
+    usual
+}
+
+/// A number with 16 bits after its point.
+priv fn ppt_fixed(v: u64) -> f64 { (if v >= 0x8000_0000 { v.to_f64() - 4_294_967_296.0 } else { v.to_f64() }) / 65_536.0 }
+
+/// The name of picture `n`, counted from 1, for the page, or an error that starts with `!`.
+priv fn Ppt.picture(q: Ppt, mut o: Out, n: u64) -> str {
+    if n == 0 || n > q.blips.len() { return "!Missing picture" }
+    let key = "blip ${n}"
+    if o.known.lookup(key) is .Some(name) { return name }
+    let name = q.new_picture(mut o, q.blips[n - 1])
+    o.known.insert(key, name.clone())
+    name
+}
+
+priv fn Ppt.new_picture(q: Ppt, mut o: Out, at: u64) -> str {
+    let b = q.pictures.view_of()
+    let .Some(r) = ppt_record(b, at, b.len) else { return "!Missing picture" }
+    match r.ty { 0xf01a => return "!EMF picture", 0xf01b => return "!WMF picture", 0xf01c => return "!PICT picture", _ => {} }
+    // One or two sums of the picture and a byte come before it.
+    for skip in [17u64, 33] {
+        if r.from + skip >= r.end { break }
+        let bytes = b[r.from + skip..r.end]
+        let mime = picture_type(bytes)
+        if mime == "" || mime == "image/svg+xml" { continue }
+        o.picture_bytes += bytes.len
+        if o.picture_bytes > MAX_PICTURES { return "!Picture left out, the file has too many" }
+        o.pieces.push(Attachment { mime, bytes: bytes.to_vec() })
+        return "p${o.pieces.len() - 1}"
+    }
+    "!Picture"
+}
+
+/// How a shape is filled, ready for an SVG. Writes the gradient or the picture that it needs.
+priv fn Ppt.fill(q: Ppt, mut o: Out, s: PptStage, k: PptLook, usual: bool, d: str, w: f64, h: f64) -> str {
+    if !k.on(447, 0x10, usual) { return "none" }
+    let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let first = s.shape_colour(k.value(385) ?? 0xff_ffff) ?? white
+    first.a = std.f64.clamp(ppt_fixed(k.value(386) ?? 65_536), 0.0, 1.0)
+    let second = s.shape_colour(k.value(387) ?? 0xff_ffff) ?? white
+    second.a = std.f64.clamp(ppt_fixed(k.value(388) ?? 65_536), 0.0, 1.0)
+    match k.value(384) ?? 0 {
+        0 => first.css()
+        2 | 3 => {
+            let name = q.picture(mut o, k.value(390) ?? 0)
+            if name.starts_with("!") { return "none" }
+            let id = o.next_id()
+            o.put("<clipPath id=${id}><path d='${d}'/></clipPath><image href=${name} width=${dec(w)} height=${dec(h)} preserveAspectRatio=none clip-path='url(#${id})'/>")
+            "none"
+        }
+        4 | 5 | 6 | 7 | 8 => {
+            let a = ppt_fixed(k.value(395) ?? 0) * std.f64.PI / 180.0
+            let (c, e) = (std.f64.sin(a), std.f64.cos(a))
+            let half = (w * magnitude(c) + h * magnitude(e)) / 2.0
+            let id = o.next_id()
+            o.put("<linearGradient id=${id} gradientUnits=userSpaceOnUse x1=${dec(w / 2.0 + c * half)} y1=${dec(h / 2.0 + e * half)} x2=${dec(w / 2.0 - c * half)} y2=${dec(h / 2.0 - e * half)}>")
+            // The place of the second colour, from the end when it is below 0.
+            let focus = std.f64.clamp(ppt_whole(k.value(396) ?? 0), -100.0, 100.0)
+            if focus < 0.0 { focus += 100.0 }
+            if focus == 0.0 { o.put("<stop offset='0%' stop-color='${first.css()}'/><stop offset='100%' stop-color='${second.css()}'/>") } else if focus == 100.0 {
+                o.put("<stop offset='0%' stop-color='${second.css()}'/><stop offset='100%' stop-color='${first.css()}'/>")
+            } else {
+                o.put("<stop offset='0%' stop-color='${first.css()}'/><stop offset='${dec(focus)}%' stop-color='${second.css()}'/><stop offset='100%' stop-color='${first.css()}'/>")
+            }
+            o.put("</linearGradient>")
+            "url(#${id})"
+        }
+        1 => Rgba { r: (first.r + second.r) / 2.0, g: (first.g + second.g) / 2.0, b: (first.b + second.b) / 2.0, a: first.a }.css()
+        _ => "none"
+    }
+}
+
+/// A whole number that can be below 0.
+priv fn ppt_whole(v: u64) -> f64 { if v >= 0x8000_0000 { v.to_f64() - 4_294_967_296.0 } else { v.to_f64() } }
+
+priv fn Ppt.background(q: Ppt, mut o: Out, sheet: PptSheet, s: PptStage) {
+    let .Some(d) = sheet.drawing else { return }
+    let .Some(shape) = ppt_kid(q.b, d, 0xf004) else { return }
+    let k = PptLook { own: ppt_props(q.b, shape), base: [], usual: [] }
+    let whole = polygon([0.0, 0.0, o.width, 0.0, o.width, o.height, 0.0, o.height])
+    o.put("<div class=bg>")
+    svg_start(mut o, o.width, o.height, "")
+    let how = q.fill(mut o, s, k, true, whole, o.width, o.height)
+    if how != "none" { o.put("<path d='${whole}' fill='${how}'/>") }
+    o.put("</svg></div>")
+}
+
+// Shapes -----------------------------------------------------------------------------------------
+
+priv fn Ppt.u(q: Ppt, points: f64) -> str { "${dec(points * 100.0 / q.width)}cqw" }
+
+priv fn Ppt.drawing(q: Ppt, mut o: Out, d: PptRecord, mut s: PptStage, texts: Vec<PptText>) {
+    let .Some(all) = ppt_kid(q.b, d, 0xf003) else { return }
+    q.group(mut o, all, mut s, texts, Frame { dx: 0.0, dy: 0.0, sx: PPT_UNIT, sy: PPT_UNIT }, 0)
+}
+
+/// Draws the shapes of a group. The first one is the group itself.
+priv fn Ppt.group(q: Ppt, mut o: Out, r: PptRecord, mut s: PptStage, texts: Vec<PptText>, f: Frame, depth: u64) {
+    if depth > PPT_DEEPEST { return }
+    let kids = ppt_kids(q.b, r)
+    let inner = f
+    let turned = false
+    if depth > 0 && kids.len() > 0 {
+        let me = kids[0]
+        let place = q.place(me, f)
+        if ppt_kid(q.b, me, 0xf009) is .Some(c) { if place is .Some(a) { if c.end - c.from >= 16 {
+            let (l, t) = (ppt_i32(q.b, c.from).to_f64(), ppt_i32(q.b, c.from + 4).to_f64())
+            let (w, h) = (ppt_i32(q.b, c.from + 8).to_f64() - l, ppt_i32(q.b, c.from + 12).to_f64() - t)
+            let sx = if w > 0.0 { a.w / w } else { f.sx }
+            let sy = if h > 0.0 { a.h / h } else { f.sy }
+            inner = Frame { dx: a.x - l * sx, dy: a.y - t * sy, sx, sy }
+            let turn = PptLook { own: ppt_props(q.b, me), base: [], usual: [] }.value(4) ?? 0
+            if turn != 0 {
+                turned = true
+                o.put("<div class=g style='transform-origin:${q.u(a.x + a.w / 2.0)} ${q.u(a.y + a.h / 2.0)};transform:rotate(${dec(ppt_fixed(turn))}deg)'>")
+            }
+        } } }
+    }
+    for i in 0..kids.len() {
+        if o.full() { break }
+        if kids[i].ty == 0xf003 { q.group(mut o, kids[i], mut s, texts, inner, depth + 1) }
+        if kids[i].ty == 0xf004 && i > 0 { q.shape(mut o, kids[i], mut s, texts, inner) }
+    }
+    if turned { o.put("</div>") }
+}
+
+/// Where a shape is, in points.
+priv fn Ppt.place(q: Ppt, r: PptRecord, f: Frame) -> Option<Spot> {
+    let b = q.b.view_of()
+    let (l, t, right, bottom) = (0i64, 0i64, 0i64, 0i64)
+    if ppt_kid(b, r, 0xf010) is .Some(a) {
+        if a.end - a.from >= 16 {
+            t = ppt_i32(b, a.from); l = ppt_i32(b, a.from + 4); right = ppt_i32(b, a.from + 8); bottom = ppt_i32(b, a.from + 12)
+        } else if a.end - a.from >= 8 {
+            t = ppt_i16(b, a.from); l = ppt_i16(b, a.from + 2); right = ppt_i16(b, a.from + 4); bottom = ppt_i16(b, a.from + 6)
+        } else { return .None }
+    } else if ppt_kid(b, r, 0xf00f) is .Some(a) {
+        if a.end - a.from < 16 { return .None }
+        l = ppt_i32(b, a.from); t = ppt_i32(b, a.from + 4); right = ppt_i32(b, a.from + 8); bottom = ppt_i32(b, a.from + 12)
+    } else { return .None }
+    .Some(Spot {
+        x: f.dx + l.to_f64() * f.sx, y: f.dy + t.to_f64() * f.sy
+        w: std.f64.max((right - l).to_f64() * f.sx, 0.0), h: std.f64.max((bottom - t).to_f64() * f.sy, 0.0)
+        turn: 0.0, flip_h: false, flip_v: false
+    })
+}
+
+/// The shape with this number, anywhere in a drawing.
+priv fn Ppt.find(q: Ppt, r: PptRecord, id: u64, depth: u64) -> Option<PptRecord> {
+    if depth > PPT_DEEPEST { return .None }
+    for k in ppt_kids(q.b, r) {
+        if k.ty == 0xf004 { if ppt_kid(q.b, k, 0xf00a) is .Some(a) { if a.end - a.from >= 8 && u32_at(q.b, a.from) == id { return .Some(k) } } }
+        if k.ty == 0xf003 { if q.find(k, id, depth + 1) is .Some(found) { return .Some(found) } }
+    }
+    .None
+}
+
+priv fn Ppt.shape(q: Ppt, mut o: Out, r: PptRecord, mut s: PptStage, texts: Vec<PptText>, f: Frame) {
+    let .Some(head) = ppt_kid(q.b, r, 0xf00a) else { return }
+    if head.end - head.from < 8 { return }
+    let flags = u32_at(q.b, head.from + 4)
+    if flags & 0x408 != 0 { return }
+    let holder = if ppt_kid(q.b, r, 0xf011) is .Some(d) { ppt_kid(q.b, d, 0xbc3) is .Some(_) } else { false }
+    // The master's boxes only say how the slide's own should look.
+    if holder && !s.own { return }
+    let k = PptLook { own: ppt_props(q.b, r), base: [], usual: q.usual.clone() }
+    if k.on(959, 2, false) { return }
+    if k.value(769) is .Some(id) {
+        if s.master is .Some(m) { s.searched += m.end - m.from; if s.searched <= PPT_MOST / 10 { if q.find(m, id, 0) is .Some(b) { k.base = ppt_props(q.b, b) } } }
+    }
+    let .Some(a) = q.place(r, f) else { return }
+    a.turn = std.f64.rem_euclid(ppt_fixed(k.value(4) ?? 0), 360.0)
+    a.flip_h = flags & 0x40 != 0
+    a.flip_v = flags & 0x80 != 0
+    // The place of a shape on its side is that of the turned box.
+    if (a.turn >= 45.0 && a.turn < 135.0) || (a.turn >= 225.0 && a.turn < 315.0) {
+        a = Spot { x: a.x + (a.w - a.h) / 2.0, y: a.y + (a.h - a.w) / 2.0, w: a.h, h: a.w, turn: a.turn, flip_h: a.flip_h, flip_v: a.flip_v }
+    }
+
+    let form = head.inst
+    let image = k.value(260) ?? 0
+    let none: Map<str, f64> = Map.new()
+    if form == 2 { if k.value(327) is .Some(n) { none.insert("adj", std.num.min(n, 10_800).to_f64() / 0.216) } }
+    let drawn = if form == 0 { q.freeform(k, a.w, a.h) } else { "" }
+    let shape = if drawn != "" { Outline { d: drawn, over: "", open: false, inset: [0.0, 0.0, 0.0, 0.0] } } else { outline(ppt_form(form), a.w, a.h, none) }
+    let plain_box = image != 0 || form == 202 || holder
+
+    o.put("<div class=o style='left:${q.u(a.x)};top:${q.u(a.y)};width:${q.u(a.w)};height:${q.u(a.h)}")
+    if a.turn != 0.0 { o.put(";transform:rotate(${dec(a.turn)}deg)") }
+    o.put("'>")
+    svg_start(mut o, a.w, a.h, if a.flip_h || a.flip_v { "transform:scale(${if a.flip_h { "-1" } else { "1" }},${if a.flip_v { "-1" } else { "1" }})" } else { "" })
+    // WordArt fills its letters, not its box.
+    let art = k.find(192)
+    let how = if shape.open || art is .Some(_) { "none" } else { q.fill(mut o, s, k, !plain_box, shape.d, a.w, a.h) }
+    let around = if art is .None && k.on(511, 8, !plain_box) { q.stroke(mut o, s, k) } else { "" }
+    if how != "none" { o.put("<path d='${shape.d}' fill='${how}' fill-rule=evenodd />") }
+    let failed = ""
+    if image != 0 {
+        let name = q.picture(mut o, image)
+        if name.starts_with("!") { failed = name[1..].clone() } else {
+            let side = [std.f64.clamp(ppt_fixed(k.value(258) ?? 0), -10.0, 0.99), std.f64.clamp(ppt_fixed(k.value(256) ?? 0), -10.0, 0.99), std.f64.clamp(ppt_fixed(k.value(259) ?? 0), -10.0, 0.99), std.f64.clamp(ppt_fixed(k.value(257) ?? 0), -10.0, 0.99)]
+            let iw = a.w / std.f64.max(1.0 - side[0] - side[2], 0.001)
+            let ih = a.h / std.f64.max(1.0 - side[1] - side[3], 0.001)
+            let id = o.next_id()
+            o.put("<clipPath id=${id}><path d='${shape.d}'/></clipPath><image href=${name} x=${dec(-side[0] * iw)} y=${dec(-side[1] * ih)} width=${dec(iw)} height=${dec(ih)} preserveAspectRatio=none clip-path='url(#${id})'/>")
+        }
+    }
+    if around != "" { o.put("<path d='${shape.d}' fill=none ${around}/>") }
+    if shape.over != "" && around != "" { o.put("<path d='${shape.over}' fill=none ${around}/>") }
+    o.put("</svg>")
+    if failed != "" { o.put("<div class='x box'>${failed}</div>") }
+    if art is .Some(p) {
+        let end = p.from + p.len
+        while end >= p.from + 2 && u16_at(q.b, end - 2) == 0 { end -= 2 }
+        let says = ole_text(q.b.view_of()[p.from..end]).replace("\r", "\n")
+        let lines = std.num.max(says.split("\n").len(), 1).to_f64()
+        let tint = s.shape_colour(k.value(385) ?? 0) ?? ppt_rgb(0)
+        o.put("<div class='x ${o.class("justify-content:center;text-align:center;white-space:pre;align-items:center;line-height:1;${font_css("Arial")}color:${tint.css()};font-size:${q.u(std.f64.min(a.h / lines, a.w * 1.8 * lines / std.f64.max(says.len().to_f64(), 1.0)))};")}'>")
+        o.text(says)
+        o.put("</div>")
+        if s.own && s.any == "" { s.any = says.replace("\n", " ") }
+    }
+    if ppt_kid(q.b, r, 0xf00d) is .Some(frame) {
+        for t in q.box_texts(frame, texts) {
+            if t.units.len() == 0 { continue }
+            if s.own {
+                let said = ppt_plain(t).replace("\n", " ").trim()
+                if (t.kind == 0 || t.kind == 6) && s.title == "" { s.title = said } else if s.any == "" { s.any = said }
+            }
+            q.text_box(mut o, s, k, shape.inset, a, t)
+        }
+    }
+    o.put("</div>")
+}
+
+/// The attributes that draw the line around a shape. Writes the arrows first.
+priv fn Ppt.stroke(q: Ppt, mut o: Out, s: PptStage, k: PptLook) -> str {
+    let c = (s.shape_colour(k.value(448) ?? 0) ?? ppt_rgb(0)).css()
+    let width = std.f64.clamp((k.value(459) ?? 9525).to_f64() / EMU, 0.25, 500.0)
+    let out = "stroke='${c}' stroke-width=${dec(width)} stroke-linejoin=round"
+    match k.value(462) ?? 0 {
+        0 => {}
+        2 | 5 => out.push(" stroke-dasharray='${dec(width)} ${dec(width * 1.5)}'")
+        _ => out.push(" stroke-dasharray='${dec(width * 4.0)} ${dec(width * 2.5)}'")
+    }
+    let (start, end) = (k.value(464) ?? 0, k.value(465) ?? 0)
+    if start != 0 || end != 0 {
+        let id = o.next_id()
+        let size = if width < 2.0 { 5.0 } else { 3.5 }
+        o.put("<marker id=${id} viewBox='0 0 10 10' refX=8 refY=5 markerWidth=${dec(size)} markerHeight=${dec(size)} orient=auto-start-reverse><path d='M0 0L10 5L0 10Z' fill='${c}'/></marker>")
+        if start != 0 { out.push(" marker-start='url(#${id})'") }
+        if end != 0 { out.push(" marker-end='url(#${id})'") }
+    }
+    out
+}
+
+/// A shape drawn by hand: a list of points, and one of what to do with them.
+priv fn Ppt.freeform(q: Ppt, k: PptLook, w: f64, h: f64) -> str {
+    let .Some(points) = k.find(325) else { return "" }
+    if points.len < 6 { return "" }
+    let b = q.b.view_of()
+    let small = u16_at(b, points.from + 4) != 8
+    let each = if small { 4u64 } else { 8 }
+    let count = std.num.min(u16_at(b, points.from), (points.len - 6) / each)
+    let (left, top) = (ppt_whole(k.value(320) ?? 0), ppt_whole(k.value(321) ?? 0))
+    let (sx, sy) = (w / std.f64.max(ppt_whole(k.value(322) ?? 21_600) - left, 1.0), h / std.f64.max(ppt_whole(k.value(323) ?? 21_600) - top, 1.0))
+    let xy: Vec<(f64, f64)> = []
+    for i in 0..count {
+        let at = points.from + 6 + i * each
+        let (x, y) = if small { (ppt_i16(b, at), ppt_i16(b, at + 2)) } else { (ppt_i32(b, at), ppt_i32(b, at + 4)) }
+        xy.push(((x.to_f64() - left) * sx, (y.to_f64() - top) * sy))
+    }
+    if xy.len() == 0 { return "" }
+    let pen = Pen.new()
+    let next = 0u64
+    if k.find(326) is .Some(steps) { if steps.len >= 8 {
+        for i in 0..std.num.min(u16_at(b, steps.from), (steps.len - 6) / 2) {
+            let step = u16_at(b, steps.from + 6 + i * 2)
+            let times = step & 0x1fff
+            match step >> 13 {
+                0 => { for j in 0..std.num.max(times, 1) { if next < xy.len() && next > 0 { pen.go("L", xy[next].0, xy[next].1); next += 1 } } }
+                1 => { for j in 0..std.num.max(times, 1) { if next + 2 < xy.len() && next > 0 {
+                    pen.go("C", xy[next].0, xy[next].1)
+                    pen.go(" ", xy[next + 1].0, xy[next + 1].1)
+                    pen.go(" ", xy[next + 2].0, xy[next + 2].1)
+                    next += 3
+                } } }
+                2 => { if next < xy.len() { pen.go("M", xy[next].0, xy[next].1); next += 1 } }
+                3 => { if next > 0 { pen.close() } }
+                _ => {}
+            }
+        }
+        return pen.out.clone()
+    } }
+    for i in 0..xy.len() { pen.go(if i == 0 { "M" } else { "L" }, xy[i].0, xy[i].1) }
+    pen.out.clone()
+}
+
+/// The newer name of a shape, by its old number.
+priv fn ppt_form(n: u64) -> str {
+    match n {
+        2 => "roundRect", 3 => "ellipse", 4 => "diamond", 5 => "triangle", 6 => "rtTriangle", 7 => "parallelogram", 8 => "flowChartManualOperation", 9 => "hexagon", 10 => "octagon"
+        11 => "plus", 12 => "star5", 13 => "rightArrow", 15 => "homePlate", 16 => "cube", 20 => "line", 21 => "plaque", 22 => "can", 23 => "donut"
+        32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40 => "straightConnector1"
+        55 => "chevron", 56 => "pentagon", 57 => "noSmoking", 58 => "star8", 59 => "star16", 60 => "star32"
+        61 => "wedgeRectCallout", 62 => "wedgeRoundRectCallout", 63 => "wedgeEllipseCallout", 65 => "foldedCorner"
+        66 => "leftArrow", 67 => "downArrow", 68 => "upArrow", 69 => "leftRightArrow", 70 => "upDownArrow", 71 => "irregularSeal1", 72 => "irregularSeal2"
+        73 => "lightningBolt", 74 => "heart", 76 => "quadArrow", 84 => "bevel", 85 => "leftBracket", 86 => "rightBracket", 87 => "leftBrace", 88 => "rightBrace"
+        92 => "star24", 94 => "notchedRightArrow", 96 => "ellipse", 106 => "cloudCallout"
+        109 => "rect", 110 => "diamond", 111 => "parallelogram", 114 => "flowChartDocument", 116 => "flowChartTerminator", 117 => "hexagon", 120 => "ellipse"
+        127 => "triangle", 128 => "flowChartMerge", 132 => "can", 176 => "roundRect", 183 => "sun", 184 => "moon", 185 => "bracketPair", 186 => "bracePair", 187 => "star4", 188 => "wave"
+        _ => "rect"
+    }
+}
+
+// Text -------------------------------------------------------------------------------------------
+
+priv fn Ppt.text_box(q: Ppt, mut o: Out, s: PptStage, k: PptLook, cut: [f64; 4], a: Spot, t: PptText) {
+    let css = "padding:"
+    for (id, usual, more) in [(130u64, 45_720u64, cut[1] * a.h), (131, 91_440, cut[2] * a.w), (132, 45_720, cut[3] * a.h), (129, 91_440, cut[0] * a.w)] {
+        css.push("${q.u(std.f64.clamp(ppt_whole(k.value(id) ?? usual) / EMU, 0.0, 5000.0) + more)} ")
+    }
+    css.push(";")
+    match k.value(135) ?? 0 { 1 | 4 => css.push("justify-content:center;"), 2 | 5 | 7 | 9 => css.push("justify-content:end;"), _ => {} }
+    if (k.value(133) ?? 0) == 2 { css.push("white-space:pre;") }
+    match k.value(136) ?? 0 { 1 | 3 | 5 => css.push("writing-mode:vertical-rl;"), 2 => css.push("writing-mode:vertical-rl;transform:rotate(180deg);"), _ => {} }
+    o.put("<div class='x ${o.class(css)}'><div class=t>")
+    q.paragraphs(mut o, s, t)
+    o.put("</div></div>")
+}
+
+/// How far the text and the first line of each level are in, when a box has its own.
+priv fn ppt_ruler(b: [u8], r: PptRecord) -> Vec<PptPara> {
+    let out: Vec<PptPara> = []
+    let v = PptReader { at: r.from, end: r.end }
+    let m = v.long(b)
+    if m & 2 != 0 { let _ = v.short(b) }
+    if m & 1 != 0 { let _ = v.short(b) }
+    if m & 4 != 0 { let tabs = v.short(b); v.at += tabs * 4 }
+    for i in 0..5u64 {
+        let p = PptPara.none()
+        if m & (8u64 << i) != 0 { p.left = .Some(v.signed(b)) }
+        if m & (256u64 << i) != 0 { p.indent = .Some(v.signed(b)) }
+        out.push(p)
+    }
+    out
+}
+
+priv fn Ppt.paragraphs(q: Ppt, mut o: Out, s: PptStage, t: PptText) {
+    let n = t.units.len()
+    let styles: Vec<PptLevel> = if t.kind < s.styles.len() { s.styles[t.kind].clone() } else { [] }
+    if styles.len() == 0 { styles = q.other.clone() }
+    let rulers: Vec<PptPara> = if t.ruler is .Some(r) { ppt_ruler(q.b, r) } else { [] }
+    // Where each stretch of the same look ends, for paragraphs and then for letters. They count one more than there are.
+    let paras: Vec<(u64, u64, PptPara)> = []
+    let runs: Vec<(u64, PptRun)> = []
+    if t.style is .Some(record) {
+        let r = PptReader { at: record.from, end: record.end }
+        let at = 0u64
+        while at <= n && r.at < r.end {
+            at += std.num.max(r.long(q.b), 1)
+            let level = r.short(q.b)
+            paras.push((at, std.num.min(level, 4), r.para(q.b)))
+        }
+        at = 0
+        while at <= n && r.at < r.end {
+            at += std.num.max(r.long(q.b), 1)
+            runs.push((at, r.run(q.b)))
+        }
+    }
+    let (pi, ri) = (0u64, 0u64)
+    let from = 0u64
+    while from <= n && !o.full() {
+        let end = from
+        while end < n && t.units[end] != 13 { end += 1 }
+        // Nothing follows the mark at the end of the last paragraph.
+        if from == n && n > 0 { break }
+        while pi < paras.len() && paras[pi].0 <= from { pi += 1 }
+        while ri < runs.len() && runs[ri].0 <= from { ri += 1 }
+        let level = if pi < paras.len() { paras[pi].1 } else { 0 }
+        let base = ppt_level(styles, level)
+        let own = if pi < paras.len() { paras[pi].2 } else { PptPara.none() }
+        if level < rulers.len() { own = own.over(rulers[level]) }
+        let p = own.over(base.para)
+        let lead = (if ri < runs.len() { runs[ri].1 } else { PptRun.none() }).over(base.run)
+        let size = ppt_size(lead)
+
+        let css = "font-size:${q.u(size)};"
+        match p.align ?? 0 { 1 => css.push("text-align:center;"), 2 => css.push("text-align:right;"), 3 | 4 => css.push("text-align:justify;"), _ => {} }
+        let left = std.f64.clamp((p.left ?? 0).to_f64() * PPT_UNIT, 0.0, 2000.0)
+        let first = std.f64.clamp((p.indent ?? 0).to_f64() * PPT_UNIT, 0.0, 2000.0)
+        if left != 0.0 { css.push("padding-inline-start:${q.u(left)};") }
+        if first != left { css.push("text-indent:${q.u(first - left)};") }
+        let line = (p.line ?? 100).to_f64()
+        css.push(if line >= 0.0 { "line-height:${dec(1.2 * std.f64.clamp(line, 10.0, 2000.0) / 100.0)};" } else { "line-height:${q.u(-line * PPT_UNIT)};" })
+        for (side, gap) in [("top", if from == 0 { Option.None<i64> } else { p.before }), ("bottom", p.after)] {
+            let g = (gap ?? 0).to_f64()
+            if g != 0.0 { css.push("margin-${side}:${q.u(std.f64.clamp(if g > 0.0 { g / 100.0 * size * 1.2 } else { -g * PPT_UNIT }, 0.0, 2000.0))};") }
+        }
+        o.open("p", css)
+        if end > from && (p.bullet ?? false) { q.bullet_mark(mut o, s, p, lead, size, left - first) }
+        let at = from
+        while at < end {
+            while ri < runs.len() && runs[ri].0 <= at { ri += 1 }
+            let stop = if ri < runs.len() { std.num.min(runs[ri].0, end) } else { end }
+            let look = (if ri < runs.len() { runs[ri].1 } else { PptRun.none() }).over(base.run)
+            q.run(mut o, s, t, at, stop, look)
+            at = stop
+        }
+        if end == from { o.put("<br>") }
+        o.put("</p>")
+        from = end + 1
+    }
+}
+
+priv fn ppt_size(r: PptRun) -> f64 { std.f64.clamp((r.size ?? 18).to_f64(), 1.0, 4000.0) }
+
+priv fn Ppt.font(q: Ppt, n: Option<u64>) -> str {
+    let at = n ?? 0
+    if at < q.fonts.len() { font_css(q.fonts[at]) } else { font_css("Arial") }
+}
+
+priv fn Ppt.run(q: Ppt, mut o: Out, s: PptStage, t: PptText, from: u64, end: u64, r: PptRun) {
+    let size = ppt_size(r)
+    let raised = std.f64.clamp((r.raised ?? 0).to_f64() / 100.0, -2.0, 2.0)
+    let css = "font-size:${q.u(if raised == 0.0 { size } else { size * 0.66 })};"
+    if raised != 0.0 { css.push("line-height:0;vertical-align:${dec(raised * 1.5)}em;") }
+    css.push(q.font(r.font))
+    let tint: Option<Rgba> = if r.colour is .Some(v) { s.text_colour(v) } else { .None }
+    if tint is .None && s.scheme.len() > 1 { tint = .Some(ppt_rgb(s.scheme[1])) }
+    if tint is .Some(c) { css.push("color:${c.css()};") }
+    if r.bold ?? false { css.push("font-weight:700;") }
+    if r.italic ?? false { css.push("font-style:italic;") }
+    if r.under ?? false { css.push("text-decoration:underline;") }
+    let look = o.class(css)
+    let said = std.bytes.Bytes.new()
+    let high = 0u32
+    for i in from..end + 1 {
+        if i == end || t.units[i] == 11 {
+            if said.len() > 0 {
+                o.put("<span class=${look}>")
+                o.text(std.text.from_utf8_lossy(said.view_of()))
+                o.put("</span>")
+            }
+            said.clear()
+            if i < end { o.put("<br>") }
+            continue
+        }
+        if t.numbers.contains(i) { said.push_str("${s.number}"); continue }
+        let u = t.units[i].to_u32()
+        if u >= 32 || u == 9 { push_utf16(mut said, u, mut high) }
+    }
+}
+
+priv fn Ppt.bullet_mark(q: Ppt, mut o: Out, s: PptStage, p: PptPara, lead: PptRun, size: f64, room: f64) {
+    let c = (p.char ?? 0x2022).to_u32()
+    let at = p.font ?? 0
+    let font = if at < q.fonts.len() { std.text.ascii_lower_str(q.fonts[at]) } else { "" }
+    let symbol = (font.starts_with("wingdings") || font == "symbol") && c < 0x100
+    let mark = bullet(std.text.from_scalar(if symbol { 0xf000 + c } else if c >= 0xd800 && c < 0xe000 || c < 32 { 0x2022 } else { c }))
+    // A share of the text's size, or below 0 a size of its own.
+    let share = (p.share ?? 100).to_f64()
+    let css = "font-size:${q.u(std.f64.clamp(if share < 0.0 { -share } else { size * std.f64.clamp(share, 25.0, 400.0) / 100.0 }, 1.0, 4000.0))};min-width:${q.u(std.f64.max(room, 0.0))};${q.font(lead.font)}"
+    let own: Option<u64> = if p.tinted ?? false { p.colour } else { .None }
+    let tint: Option<Rgba> = if ppt_either(own, lead.colour) is .Some(v) { s.text_colour(v) } else { .None }
+    if tint is .None && s.scheme.len() > 1 { tint = .Some(ppt_rgb(s.scheme[1])) }
+    if tint is .Some(c2) { css.push("color:${c2.css()};") }
+    o.put("<span class='b ${o.class(css)}'>")
+    o.text(mark)
+    o.put("</span>")
+}

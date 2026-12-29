@@ -56,8 +56,11 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   `Movie::copy` serves the two as one file to AVFoundation. What it accepts is not documented, so compare with ffmpeg after a change.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.
 - A file opened from an archive is unpacked to `$TMPDIR/abplus-open-<pid>-<n>/<number>/`. Names in an archive never pick the place.
-- `core/office*.blood` write Word and PowerPoint files as HTML for `src/web.m`. The page has no scripts; `src/office/page.js` runs
+- `core/office*.blood`, `core/odp.blood` and `core/ppt.blood` write documents and slides as HTML for `src/web.m`. The page has no scripts; `src/office/page.js` runs
   in a world of its own beside it. Everything from a file has to go through `Out.text`, `dec`, `font_css` or a colour.
+- `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a
+  lie, so loops end with the bytes, not with the count. `Placed` in `workbook.blood` holds cells by their place and limits the table.
+- `samples/deck.ppt` was made from Microsoft's description of the format, not by PowerPoint.
 - A repository is untrusted too, and its settings can name programs. Every `git` call goes through `command` in `git.rs`, which
   turns those off. A new kind of call needs a line in the test `a_repository_cannot_run_its_own_programs`.
 - A viewer with workers of its own waits for them in `poll` in headless runs. `Body::busy` is for viewers that wait for `State`.
