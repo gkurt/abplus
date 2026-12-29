@@ -3,6 +3,7 @@
 mod fold;
 mod text;
 
+use std::any::Any;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -106,6 +107,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             at: 0,
             search: 0,
             searching: false,
+            kept: None,
             go: None,
             send,
             receive,
@@ -176,6 +178,8 @@ struct Code {
     at: usize,
     search: u64,
     searching: bool,
+    /// The match that was in use before the file changed.
+    kept: Option<usize>,
     /// The number of a request to scroll to the match in use.
     go: Option<u64>,
     send: Sender<Done>,
@@ -257,7 +261,11 @@ impl Code {
         self.matches = matches;
         self.searching = false;
         self.at = 0;
-        self.show_match();
+        // After a change on disk the reader stays where they are.
+        match self.kept.take() {
+            Some(at) => self.at = at.min(self.matches.len().saturating_sub(1)),
+            None => self.show_match(),
+        }
     }
 
     fn step(&mut self, by: isize) -> bool {
@@ -514,6 +522,26 @@ impl Body for Code {
         });
     }
 
+    fn resume(&mut self, old: &mut dyn Any) {
+        let Some(old) = old.downcast_mut::<Code>() else { return };
+        self.sized(old.width, old.advance);
+        self.kept = (!old.needle.is_empty()).then_some(old.at);
+        // Folds stay closed above and below the lines that changed.
+        let (was, is) = (old.text.count(), self.text.count());
+        let line = |t: &Text, i: usize| t.all[t.range(i)].to_owned();
+        let same = |a: usize, b: usize| line(&old.text, a) == line(&self.text, b);
+        let most = was.min(is);
+        let head = (0..most).take_while(|&i| same(i, i)).count();
+        let tail = (0..most - head).take_while(|&i| same(was - 1 - i, is - 1 - i)).count();
+        let moved = |l: u32| match l as usize {
+            l if l < head => Some(l as u32),
+            l if l >= was - tail => Some((l + is - was) as u32),
+            _ => None,
+        };
+        self.closed = old.closed.iter().filter_map(|l| moved(*l)).collect();
+        self.list();
+    }
+
     fn on_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
         match ev.key {
             Key::Enter | Key::Command('g') => self.step(if ev.mods.shift { -1 } else { 1 }),
@@ -529,6 +557,9 @@ impl Body for Code {
                 Done::Folds(f) => {
                     self.folds = f.into();
                     self.working = false;
+                    if !self.closed.is_empty() {
+                        self.list();
+                    }
                 }
                 Done::Found { search, matches } if search == self.search => self.found(matches),
                 Done::Found { .. } => continue,
@@ -628,6 +659,7 @@ mod tests {
             at: 0,
             search: 0,
             searching: false,
+            kept: None,
             go: None,
             waker: Arc::new(|| {}),
         };
@@ -713,6 +745,20 @@ mod tests {
         assert_eq!(shown(&c), [0, 1, 2, 3, 4, 5]);
         c.fold_all(true);
         assert_eq!(shown(&c), [0, 4, 5]);
+    }
+
+    #[test]
+    fn folds_stay_closed_when_the_file_changes() {
+        let mut old = read("a.rs", "fn a() {\n  1;\n}\nfn b() {\n  2;\n}\nfn c() {\n  3;\n}\n");
+        old.toggle(0);
+        old.toggle(6);
+        old.search("fn");
+        old.step(1);
+        let mut new = read("a.rs", "fn a() {\n  1;\n}\nfn b() {\n  2;\n  more();\n}\nfn c() {\n  3;\n}\n");
+        new.resume(&mut old);
+        assert_eq!(new.closed.iter().copied().collect::<Vec<_>>(), [0, 7]);
+        new.search("fn");
+        assert!(new.summary().starts_with("2 of 3") && new.go.is_none(), "it doesn't scroll away");
     }
 
     #[test]

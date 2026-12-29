@@ -17,7 +17,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, openin, preferences, side, tabs};
+use crate::{Dragged, State, finder, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -61,6 +61,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         main
     };
+    layer.extend(finder::view(s, w, &k));
     root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer)
 }
 
@@ -121,14 +122,14 @@ fn target_at(s: &State, w: WinId, at: PointerEvent) -> Option<DockDropTarget<Pan
 fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
     let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, width, full, k, layer));
-    if let Some(e) = &p.error {
+    if let Some(e) = p.error.as_ref().or(p.stale.as_ref()) {
         out = out.child(notice(e, k));
     } else if let Some(o) = p.open.as_ref().filter(|o| !o.info.note.is_empty()) {
         out = out.child(notice(&o.info.note, k));
     }
     let body = match &p.open {
         None if p.loading.is_some() => message("Opening…", k),
-        None => message("Pick a file in the side panel, or drop one here.", k),
+        None => message("Pick a file in the side panel, or drop one here. Cmd-P finds one by name.", k),
         Some(o) => match (&o.body, o.viewer) {
             (Some(b), _) => b.view(s, p, k),
             (_, Viewer::Table) if o.info.columns.is_empty() => message("This file is empty.", k),
@@ -136,7 +137,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             (_, Viewer::Picture) => picture(o, k),
             (_, Viewer::Pages) => pages(id, o, k),
             (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(o, k),
-            _ => lines(id, o, k),
+            _ => lines(p, o, k),
         },
     };
     out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
@@ -459,35 +460,50 @@ fn record(o: &Open, r: &crate::core::Row, k: &Kit) -> El {
     col().key("record").w(300.0).h_full().min_h(0.0).fill(k.c.page).scroll(ScrollSpec::default()).child(list)
 }
 
-fn lines(id: PaneId, o: &Open, k: &Kit) -> El {
+fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
+    let id = p.id;
     if o.shown == 0 {
         return message(if o.info.total == 0 { "This file is empty." } else { "No lines match." }, k);
     }
     let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 20.0;
     let hex = o.viewer == Viewer::Hex;
     let (mono, ink, faint) = (k.ty.mono, k.c.text_base, k.c.text_faint);
-    col().key("lines").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
-        col()
-            .key("rows")
-            .w_full()
-            .py(8.0)
-            .selection_group(true)
-            .virtual_rows(
-                o.shown,
-                LINE,
-                |_: &State, i| Cow::Owned(i.to_string()),
-                move |s: &State, i| {
-                    let r = open(s, id).and_then(|o| o.row(i));
-                    let (n, line) = r.map_or((0, String::new()), |r| (r.source + 1, r.cells.into_iter().next().unwrap_or_default()));
-                    let mut out = row().w_full().px(8.0).gap(12.0);
-                    if !hex {
-                        out = out.child(text(thousands(n as usize)).font(mono).color(faint).align(Align::End).w(gutter));
-                    }
-                    out.child(text(line).font(mono).color(ink).selectable(true).wrap_anywhere().grow(1.0).min_w(0.0))
-                },
-            )
-            .virtual_rows_version(o.version),
-    )
+    // Someone who is at the end of a log that grows stays at the end.
+    let follow = ScrollSpec { stick_bottom: p.at_end };
+    col()
+        .key("lines")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .scroll(follow)
+        .on_scroll_offset_state(move |s: &mut State, at, _| {
+            if let Some(p) = s.pane_mut(id) {
+                p.at_end = at.offset[1] > 0.0 && at.offset[1] >= at.max[1] - 2.0;
+            }
+        })
+        .child(
+            col()
+                .key("rows")
+                .w_full()
+                .py(8.0)
+                .selection_group(true)
+                .virtual_rows(
+                    o.shown,
+                    LINE,
+                    |_: &State, i| Cow::Owned(i.to_string()),
+                    move |s: &State, i| {
+                        let r = open(s, id).and_then(|o| o.row(i));
+                        let (n, line) = r.map_or((0, String::new()), |r| (r.source + 1, r.cells.into_iter().next().unwrap_or_default()));
+                        let mut out = row().w_full().px(8.0).gap(12.0);
+                        if !hex {
+                            out = out.child(text(thousands(n as usize)).font(mono).color(faint).align(Align::End).w(gutter));
+                        }
+                        out.child(text(line).font(mono).color(ink).selectable(true).wrap_anywhere().grow(1.0).min_w(0.0))
+                    },
+                )
+                .virtual_rows_version(o.version),
+        )
 }
 
 fn picture(o: &Open, k: &Kit) -> El {

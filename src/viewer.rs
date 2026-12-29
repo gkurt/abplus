@@ -182,6 +182,14 @@ pub trait Body: Any {
         false
     }
 
+    /// The file changed on disk. Returns whether the viewer reads it again by itself; otherwise a new one is made.
+    fn reload(&mut self) -> bool {
+        false
+    }
+
+    /// Takes over what the reader did in `old`, which showed the file before it changed.
+    fn resume(&mut self, _old: &mut dyn Any) {}
+
     /// The panel came on screen, or left it because its tab did.
     fn shown(&mut self, _on: bool) {}
 }

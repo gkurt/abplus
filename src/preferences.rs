@@ -135,4 +135,14 @@ fn looks(s: &State, w: WinId, k: &Kit) -> El {
                 })
                 .build(k),
         )
+        .child(
+            Switch::new(s.settings.reopen)
+                .key("reopen")
+                .label("Reopen tabs and windows at the next start")
+                .on_toggle(|s: &mut State| {
+                    s.settings.reopen = !s.settings.reopen;
+                    s.save_settings();
+                })
+                .build(k),
+        )
 }

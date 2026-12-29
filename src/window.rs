@@ -7,6 +7,7 @@ use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
 use crate::files::{self, Files};
+use crate::finder::Finder;
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
@@ -30,6 +31,8 @@ pub enum Place {
     /// Under a point on the screen, in pixels or in points.
     Pixels((i32, i32)),
     Points((f64, f64)),
+    /// A place and a size, in points.
+    Frame([f64; 4]),
 }
 
 /// Panels side by side.
@@ -70,8 +73,9 @@ pub struct Win {
     pub full: bool,
     /// Where a dragged tab or file would go in the strip of tabs.
     pub strip_drop: Option<usize>,
-    /// Its place on the screen, in points.
-    place: (f64, f64),
+    pub finder: Option<Finder>,
+    /// Its place and size on the screen, in points.
+    pub at: [f64; 4],
     /// Its last tab is gone, so it closes.
     closing: bool,
     handle: Option<WindowHandle>,
@@ -92,7 +96,8 @@ impl Win {
             settings_open: false,
             full: false,
             strip_drop: None,
-            place: (120.0, 80.0),
+            finder: None,
+            at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
             closing: false,
             handle: None,
             title: String::new(),
@@ -273,16 +278,17 @@ impl State {
     }
 
     /// Opens a window with `tab`, or with an empty one.
-    pub fn open_window(&mut self, tab: Option<TabId>, at: Place, tx: &mut Tx) {
-        let (x, y) = self.win(self.window_of(tx.window_key())).place;
+    pub fn open_window(&mut self, tab: Option<TabId>, at: Place, tx: &mut Tx) -> WinId {
+        let [x, y, ..] = self.win(self.window_of(tx.window_key())).at;
         let w = self.add_window(tab);
+        let size = if let Place::Frame([_, _, w, h]) = at { size_of([w, h]) } else { SIZE };
         let mut options = WindowOptions::default();
         options.min_size = Some(MIN_SIZE);
         // The pointer ends up on the tab.
         if let Place::Pixels((x, y)) = at {
             options.position = Some((x - 160, y - 40));
         }
-        let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", SIZE, crate::view::view)
+        let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", size, crate::view::view)
             .options(options)
             .titlebar(Titlebar::new(STRIP))
             .poll(crate::poll)
@@ -293,11 +299,13 @@ impl State {
         match at {
             Place::Beside => spec = spec.logical_position((x + 28.0, y + 28.0)),
             Place::Points((x, y)) => spec = spec.logical_position((x - 80.0, y - 20.0)),
+            Place::Frame([x, y, ..]) => spec = spec.logical_position((x, y)),
             Place::Pixels(_) => {}
         }
         self.win_mut(w).handle = Some(tx.open_shared_window(spec));
         self.refresh(w);
         self.follow(w);
+        w
     }
 
     fn add_window(&mut self, tab: Option<TabId>) -> WinId {
@@ -360,6 +368,11 @@ impl State {
             .filter_map(Win::tab)
             .flat_map(|t| t.shown().panes().into_iter().copied().collect::<Vec<_>>())
             .collect();
+        let due: Vec<_> =
+            self.panes.iter_mut().filter(|p| on.contains(&p.id)).filter_map(|p| Some((p.id, p.later.take()?, p.loading.clone()?))).collect();
+        for (id, later, path) in due {
+            self.load_as(id, &path, later.sheet, later.viewer);
+        }
         for p in &mut self.panes {
             let now = on.contains(&p.id);
             if let Some(body) = p.open.as_mut().filter(|o| o.on_screen != now).map(|o| {
@@ -386,14 +399,27 @@ impl State {
 
 pub fn on_placement(s: &mut State, at: WindowPlacement, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
-    s.win_mut(w).place = at.logical_position();
+    // Full screen is not a size to come back to.
+    if !at.full_screen && !at.minimized {
+        let ((x, y), (width, height)) = (at.logical_position(), at.content_size);
+        s.win_mut(w).at = [x, y, (width as f64 / at.scale).round(), (height as f64 / at.scale).round()];
+    }
     false
+}
+
+/// A saved size that a window can have.
+pub fn size_of([w, h]: [f64; 2]) -> (f32, f32) {
+    ((w as f32).clamp(MIN_SIZE.0, 8000.0), (h as f32).clamp(MIN_SIZE.1, 8000.0))
 }
 
 /// A window has closed: its files go with it, and the app after the last one.
 pub fn on_close(s: &mut State, tx: &mut Tx) {
     let key = tx.window_key().unwrap_or(MAIN).to_owned();
     let Some(at) = s.windows.iter().position(|w| w.key == key) else { return };
+    // The last window comes back at the next start, so it is saved while it is still here.
+    if s.windows.len() == 1 {
+        s.quit();
+    }
     let win = s.windows.remove(at);
     s.panes.retain(|p| !win.tabs.iter().any(|t| t.layout.contains(&p.id)));
     match s.windows.first() {

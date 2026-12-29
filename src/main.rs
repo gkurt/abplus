@@ -5,12 +5,15 @@ mod core;
 mod data;
 mod drag;
 mod files;
+mod finder;
 mod icons;
+mod live;
 mod load;
 mod media;
 mod openin;
 mod pane;
 mod preferences;
+mod session;
 mod settings;
 mod side;
 mod tabs;
@@ -28,12 +31,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
 use rune_kit::{DockDropTarget, DockEdge, SortDir};
 
-use crate::core::Sort;
+use crate::core::{Kind, Sort};
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Pdf, next_version};
 use crate::settings::{Defaults, Settings};
@@ -46,7 +49,17 @@ pub enum Done {
         pane: PaneId,
         ticket: u64,
         path: PathBuf,
+        again: bool,
         result: Result<Loaded, String>,
+    },
+    Indexed {
+        win: WinId,
+        index: Arc<finder::Index>,
+    },
+    FoundFiles {
+        win: WinId,
+        ticket: u64,
+        hits: Vec<finder::Hit>,
     },
     Arranged {
         pane: PaneId,
@@ -107,12 +120,26 @@ pub struct State {
     pub changing: bool,
     pub change_result: Option<String>,
     pub apps: openin::Apps,
+    /// The files opened last, newest first.
+    pub recent: Vec<PathBuf>,
+    /// The session as it was last written. `None` keeps it from being written.
+    saved: Option<String>,
+    /// Windows of the last session that are yet to open.
+    to_restore: Vec<session::SavedWindow>,
+    quitting: bool,
+    /// Searches for files under way.
+    finding: usize,
+    #[cfg(test)]
+    workers: Arc<AtomicU64>,
     /// The tab being dragged, also while other apps see it as its files.
     dragged_tab: Option<window::TabId>,
 }
 
 /// The file named on the command line, for `setup`, which can't capture anything.
 static FIRST: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+
+/// The last session, for `setup`.
+static SESSION: Mutex<Option<session::Session>> = Mutex::new(None);
 
 static APP: OnceLock<AppHandle<State>> = OnceLock::new();
 
@@ -137,6 +164,13 @@ impl State {
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
+            recent: Vec::new(),
+            saved: None,
+            to_restore: Vec::new(),
+            quitting: false,
+            finding: 0,
+            #[cfg(test)]
+            workers: Arc::default(),
             dragged_tab: None,
         }
     }
@@ -144,8 +178,14 @@ impl State {
     /// Runs `f` on a worker and hands its answer to `finish`.
     fn work(&self, f: impl FnOnce() -> Done + Send + 'static) {
         let (send, waker) = (self.send.clone(), self.waker.clone());
+        #[cfg(test)]
+        let workers = self.workers.clone();
+        #[cfg(test)]
+        workers.fetch_add(1, Ordering::Relaxed);
         thread::spawn(move || {
             let _ = send.send(f());
+            #[cfg(test)]
+            workers.fetch_sub(1, Ordering::Relaxed);
             waker();
         });
     }
@@ -286,16 +326,25 @@ impl State {
     }
 
     pub fn load_as(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>) {
+        self.load_with(id, path, sheet, viewer, false);
+    }
+
+    /// `again` is for a file that is open already and has changed.
+    fn load_with(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>, again: bool) {
         let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
         let ticket = pane.next_ticket();
-        pane.loading = Some(path.to_owned());
+        // What is on screen stays there while a file is read again.
+        pane.later = None;
+        pane.loading = (!again).then(|| path.to_owned());
         pane.error = None;
         pane.arranging = false;
         let path = path.to_owned();
         self.work(move || {
+            let (start, stamp) = (Instant::now(), live::stamp(&path));
             let result = load::load(&path, sheet, viewer, &saved);
-            Done::Loaded { pane: id, ticket, path, result }
+            live::watch_file(id, &path, stamp, start.elapsed());
+            Done::Loaded { pane: id, ticket, path, again, result }
         });
     }
 
@@ -341,7 +390,9 @@ impl State {
 
     fn finish(&mut self, done: Done) {
         match done {
-            Done::Loaded { pane, ticket, path, result } => self.loaded(pane, ticket, path, result),
+            Done::Loaded { pane, ticket, path, again, result } => self.loaded(pane, ticket, path, again, result),
+            Done::Indexed { win, index } => self.indexed(win, index),
+            Done::FoundFiles { win, ticket, hits } => self.found_files(win, ticket, hits),
             Done::Arranged { pane, ticket, shown } => {
                 let Some(pane) = self.pane_mut(pane).filter(|p| p.ticket == ticket) else { return };
                 pane.arranging = false;
@@ -387,18 +438,26 @@ impl State {
         }
     }
 
-    fn loaded(&mut self, id: PaneId, ticket: u64, path: PathBuf, result: Result<Loaded, String>) {
+    fn loaded(&mut self, id: PaneId, ticket: u64, path: PathBuf, again: bool, result: Result<Loaded, String>) {
         let (send, waker) = (self.send.clone(), self.waker.clone());
         let image = result.as_ref().ok().and_then(|l| l.image(&self.images));
         let Some(pane) = self.pane_mut(id).filter(|p| p.ticket == ticket) else { return };
         pane.loading = None;
         let l = match result {
             Ok(l) => l,
+            Err(e) if again => {
+                pane.stale = Some(format!("This file has changed, but AB+ can't read it now: {e}. This is what was in it before."));
+                return;
+            }
             Err(e) => {
                 pane.error = Some(format!("Can't open {}: {e}", load::file_name(&path)));
                 return;
             }
         };
+        if !again {
+            self.note_recent(&path);
+        }
+        let Some(pane) = self.pane_mut(id) else { return };
         let version = next_version();
         let body = l.make.map(|m| m(waker.clone()));
         // Laying out more than this at once would be slow, so it is shown as text.
@@ -421,12 +480,40 @@ impl State {
             blocks: RefCell::default(),
             version,
         };
+        pane.stale = None;
+        if again && let Some(old) = pane.open.take() {
+            return self.reopen(id, old, open);
+        }
+        pane.at_end = false;
         pane.table = view::table_state(&open);
         pane.open = Some(open);
         pane.filter = TextEdit::new("");
         pane.applied.clear();
         pane.sort = Sort::None;
         pane.picked = None;
+    }
+
+    /// Puts a file that has changed in place of what was in it before.
+    fn reopen(&mut self, id: PaneId, mut old: Open, mut new: Open) {
+        if new.info.kind == Kind::Table && new.info.header != old.info.header && new.doc.set_header(old.info.header).is_ok() {
+            new.info = new.doc.info().unwrap_or(new.info);
+            new.relist(new.info.total);
+        }
+        if let (Some(body), Some(before)) = (&mut new.body, &mut old.body) {
+            body.resume(before.as_mut());
+        }
+        let Some(pane) = self.pane_mut(id) else { return };
+        let same = new.info.columns.iter().map(|c| &c.name).eq(old.info.columns.iter().map(|c| &c.name));
+        if !same {
+            pane.table = view::table_state(&new);
+            pane.sort = Sort::None;
+        }
+        pane.picked = pane.picked.filter(|i| same && *i < new.shown);
+        pane.open = Some(new);
+        pane.applied.clear();
+        if !pane.filter.text.is_empty() || pane.sort != Sort::None {
+            self.arrange(id);
+        }
     }
 
     pub fn choose(&mut self, w: WinId, tx: &mut Tx) {
@@ -456,6 +543,7 @@ impl State {
         let hidden = self.settings.hidden;
         self.work(move || {
             let result = files::list(&dir, hidden);
+            live::watch_folder(win, &dir);
             Done::Listed { win, dir, hidden, result }
         });
     }
@@ -557,10 +645,18 @@ impl State {
         self.work(move || Done::DefaultsSet { failed: settings::set_defaults(&changes), now: settings::defaults() });
     }
 
+    /// No worker of a test is still at it.
+    #[cfg(test)]
+    pub fn settled(&self) -> bool {
+        self.workers.load(Ordering::Relaxed) == 0
+    }
+
     fn next_done(&self) -> Option<Done> {
         // Headless frames don't take real time, so there the window waits for its workers.
         let settings = self.windows.iter().any(|w| w.settings_open) && self.defaults.is_none();
-        if cfg!(feature = "tooling") && (self.listing > 0 || self.changing || settings || self.apps.waiting() || self.panes.iter().any(Pane::busy)) {
+        if cfg!(feature = "tooling")
+            && (self.listing > 0 || self.finding > 0 || self.changing || settings || self.apps.waiting() || self.panes.iter().any(Pane::busy))
+        {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
         }
         self.receive.try_recv().ok()
@@ -600,6 +696,8 @@ impl State {
             changed = true;
         }
         self.name_window(w, tx);
+        self.restore_windows(tx);
+        self.keep_session();
         changed
     }
 
@@ -617,6 +715,11 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let focus = s.focused(w);
     if ev.key == Key::Escape && s.win(w).settings_open {
         s.toggle_settings(w);
+        return true;
+    }
+    // The menu takes this first, except in headless runs.
+    if ev.key == Key::Command('p') {
+        s.open_finder(w);
         return true;
     }
     let Some(p) = s.pane_mut(focus) else { return false };
@@ -669,6 +772,9 @@ fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
     *FIRST.lock().unwrap() = args.get(at).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from);
+    let last = session::Session::load();
+    let place = session::first_place(&last);
+    *SESSION.lock().unwrap() = Some(last);
     let spec = AppSpec {
         min_size: Some(window::MIN_SIZE),
         setup: Some(|s: &mut State, waker: Waker| {
@@ -684,23 +790,29 @@ fn main() {
             s.images = ImageCache::new(waker.clone());
             s.waker = waker;
             let w = s.windows[0].id;
+            if let Some(last) = SESSION.lock().unwrap().take() {
+                s.restore(last);
+            }
             match FIRST.lock().unwrap().take() {
                 Some(p) => {
                     s.check_favorites();
-                    s.load(w, &p);
+                    s.go_to(w, &std::path::absolute(&p).unwrap_or(p));
                 }
                 None => s.refresh(w),
             }
         }),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("AB+", window::SIZE, State::new, view::view)
+        ..AppSpec::new("AB+", place.map_or(window::SIZE, |[_, _, w, h]| window::size_of([w, h])), State::new, view::view)
     };
-    let app = App::new(spec);
+    let mut app = App::new(spec);
+    if let Some([x, y, ..]) = place {
+        app = app.logical_position((x, y));
+    }
     let _ = APP.set(app.handle());
     app.on_open_files(|s, files, _| {
         for f in files {
-            s.load_in_tab(s.front, f);
+            s.go_to(s.front, f);
         }
         s.raise(s.front);
     })
@@ -709,6 +821,7 @@ fn main() {
     .on_focus(on_focus)
     // The app goes on while another window is open.
     .keep_running()
+    .on_quit(session::on_quit)
     .on_close(window::on_close)
     .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
     .on_placement(window::on_placement)
@@ -716,12 +829,15 @@ fn main() {
         let w = here(s, tx);
         s.toggle_settings(w);
     }))
-    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, window::Place::Beside, tx)))
+    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
+        s.open_window(None, window::Place::Beside, tx);
+    }))
     .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
     .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
         let w = here(s, tx);
         s.choose(w, tx);
     }))
+    .menu_item(menu("File", "Go to File…", "cmd+p", |s, tx| s.open_finder(here(s, tx))))
     .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
         let w = here(s, tx);
         s.choose_folder(w, tx);

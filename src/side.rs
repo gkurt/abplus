@@ -316,6 +316,16 @@ fn line(key: String, depth: u32, chosen: bool, pointed: bool, look: Look) -> El 
     out.child(el().key("guides").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hover_group_shared("files").a11y_hidden().children(guides))
 }
 
+/// The colour of the row in use, outside the tree.
+pub fn chosen(k: &Kit) -> Color {
+    Look::new(k).chosen
+}
+
+/// The icon of a file outside the tree.
+pub fn file_icon(art: &'static icons::Art, k: &Kit) -> El {
+    Look::new(k).art(art)
+}
+
 fn chevron(open: bool, size: f32, look: Look) -> El {
     icon(&icons::CHEVRON, size).key("chevron").color(look.muted).icon_rotation(if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }).a11y_hidden()
 }

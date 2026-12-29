@@ -131,12 +131,22 @@ impl Open {
     }
 }
 
+/// How to open a file that is read once it is on screen.
+pub struct Later {
+    pub viewer: Option<Viewer>,
+    pub sheet: usize,
+}
+
 pub struct Pane {
     pub id: PaneId,
     pub open: Option<Open>,
     pub error: Option<String>,
+    /// Why what is shown is older than the file.
+    pub stale: Option<String>,
     /// The file being read.
     pub loading: Option<PathBuf>,
+    /// `loading` has not been started.
+    pub later: Option<Later>,
     pub arranging: bool,
     /// Work started later has a higher ticket. Older results are dropped.
     pub ticket: u64,
@@ -145,6 +155,8 @@ pub struct Pane {
     pub sort: Sort,
     pub table: TableState,
     pub picked: Option<usize>,
+    /// The lines are scrolled down to their end.
+    pub at_end: bool,
     /// The viewer picker is open.
     pub picking: bool,
 }
@@ -155,7 +167,9 @@ impl Pane {
             id,
             open: None,
             error: None,
+            stale: None,
             loading: None,
+            later: None,
             arranging: false,
             ticket: 0,
             filter: TextEdit::new(""),
@@ -163,6 +177,7 @@ impl Pane {
             sort: Sort::None,
             table: TableState::new(),
             picked: None,
+            at_end: false,
             picking: false,
         }
     }
@@ -180,7 +195,7 @@ impl Pane {
     /// Waits for a worker.
     pub fn busy(&self) -> bool {
         let body = self.open.as_ref().and_then(|o| o.body.as_ref());
-        self.loading.is_some()
+        (self.loading.is_some() && self.later.is_none())
             || self.arranging
             || body.is_some_and(|b| b.busy())
             || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)

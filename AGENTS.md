@@ -32,6 +32,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files.
 - `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
 - `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
+- `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
+- `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.

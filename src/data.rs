@@ -1,7 +1,9 @@
 //! JSON, YAML and other data and config files as a tree of keys and values that folds.
 //! The Blood core reads the file (`core/tree.blood`), this keeps what is open and draws it.
 
+use std::any::Any;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +26,8 @@ const ROW: f32 = 22.0;
 const INDENT: f32 = 16.0;
 /// Deeper rows aren't indented further.
 const MAX_INDENT: usize = 24;
+/// Larger trees go back to how they open when the file changes, because comparing them would hold up the window.
+const MAX_CARRY: usize = 500_000;
 /// More rows than this take the window too long to lay out.
 const MAX_ROWS: usize = 1_000_000;
 /// How many rows are open at the start, and how many children a part can have to be one of them.
@@ -159,6 +163,11 @@ impl Data {
             Some(n) => (self.top, n.end as usize),
             None => (0, 0),
         }
+    }
+
+    /// What tells a node from those beside it: its key, or its place in a list.
+    fn name(&self, n: &Node) -> (Option<u32>, &[u8]) {
+        if n.in_list() { (Some(n.key_at), &[]) } else { (None, self.key(n)) }
     }
 
     /// What `node` is in, from the outside, without the top.
@@ -530,6 +539,44 @@ impl TreeView {
         }
     }
 
+    /// Opens and closes rows as they were in `old`, which showed the file before it changed.
+    fn carry(&mut self, old: &TreeView) {
+        if self.mistake.is_some() || old.mistake.is_some() || self.data.nodes().len().max(old.data.nodes().len()) > MAX_CARRY {
+            return;
+        }
+        let (now, was) = (self.data.clone(), old.data.clone());
+        let flags = old.before.as_ref().unwrap_or(&old.flags);
+        let mut picked = None;
+        let mut todo = vec![(was.range(), now.range())];
+        while let Some(((from, to), (start, end))) = todo.pop() {
+            let mut before = HashMap::new();
+            let mut i = from;
+            while i < to {
+                let n = &was.nodes()[i];
+                before.entry(was.name(n)).or_insert(i);
+                i = n.end as usize;
+            }
+            let mut i = start;
+            while i < end {
+                let n = &now.nodes()[i];
+                if let Some(&b) = before.get(&now.name(n)) {
+                    if old.picked == Some(b) {
+                        picked = Some(i);
+                    }
+                    if n.count() > 0 && was.nodes()[b].count() > 0 {
+                        self.flags[i] = self.flags[i] & !OPEN | flags[b] & OPEN;
+                        todo.push(((b + 1, was.nodes()[b].end as usize), (i + 1, n.end as usize)));
+                    }
+                }
+                i = n.end as usize;
+            }
+        }
+        if let Some(p) = picked {
+            self.pick(p);
+        }
+        self.relist();
+    }
+
     fn is_open(&self, node: usize) -> bool {
         self.flags[node] & OPEN != 0
     }
@@ -648,6 +695,12 @@ impl TreeView {
 }
 
 impl Body for TreeView {
+    fn resume(&mut self, old: &mut dyn Any) {
+        if let Some(old) = old.downcast_ref::<TreeView>() {
+            self.carry(old);
+        }
+    }
+
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
         if let Some(m) = &self.mistake {
@@ -1207,6 +1260,21 @@ mod tests {
             v.poll();
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn rows_stay_open_when_the_file_changes() {
+        let mut old = view(r#"{"a": {"x": {"y": 1}}, "b": [{"c": 1}, {"d": 2}]}"#, "a.json");
+        old.fold_all(false);
+        for p in ["b", "b[1]"] {
+            let at = (0..old.data.nodes().len()).find(|&i| old.data.path(i) == p).unwrap();
+            old.press(at, false);
+        }
+        let mut new = view(r#"{"new": {"z": 1}, "a": {"x": {"y": 1}}, "b": [{"c": 1}, {"d": 3, "e": 4}]}"#, "a.json");
+        new.fold_all(false);
+        new.resume(&mut old);
+        assert_eq!(paths(&new), "new a b b[0] b[1] b[1].d b[1].e");
+        assert_eq!(new.place, "b[1]");
     }
 
     const SERVERS: &str = r#"{"servers": [{"host": "a", "tags": ["x"]}, {"host": "B1", "dev-ip": null}], "n": 1}"#;

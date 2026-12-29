@@ -25,6 +25,8 @@ pub struct Settings {
     pub panel: bool,
     pub panel_width: f32,
     pub root: Option<PathBuf>,
+    /// Tabs and windows come back at the next start.
+    pub reopen: bool,
     /// The viewer picked last for each extension.
     pub viewers: BTreeMap<String, Viewer>,
     /// The app that opened each extension last from "Open in".
@@ -43,6 +45,7 @@ impl Default for Settings {
             panel: true,
             panel_width: 240.0,
             root: None,
+            reopen: true,
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
@@ -57,6 +60,11 @@ fn file() -> Option<PathBuf> {
         return Some(f.into());
     }
     (!cfg!(any(test, feature = "tooling"))).then(|| home().join("Library/Application Support/AB+/settings.txt"))
+}
+
+/// Another file in the settings' folder.
+pub fn side_file(name: &str) -> Option<PathBuf> {
+    file().map(|f| f.with_file_name(name))
 }
 
 impl Settings {
@@ -77,7 +85,8 @@ impl Settings {
             Theme::Light => "light",
             Theme::Dark => "dark",
         };
-        let mut out = format!("theme={theme}\nhidden={}\npanel={}\npanel_width={}\n", self.hidden, self.panel, self.panel_width);
+        let mut out =
+            format!("theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\n", self.hidden, self.panel, self.panel_width, self.reopen);
         if let Some(r) = &self.root {
             out += &format!("root={}\n", r.display());
         }
@@ -107,6 +116,7 @@ impl Settings {
                         _ => Theme::System,
                     }
                 }
+                "reopen" => s.reopen = value == "true",
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(160.0, 600.0),

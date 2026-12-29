@@ -1,11 +1,13 @@
 //! The Blood core: works out what a file is and serves its rows. See `core/abi.blood`.
 
 use std::borrow::Cow;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, CString, c_char};
 use std::ops::Deref;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::{fs, io};
+use std::{env, fs, io, process};
 
 unsafe extern "C" {
     fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64, mode: u32) -> u64;
@@ -47,12 +49,32 @@ impl Bytes {
         const MAP_FROM: u64 = 64 << 20;
         let file = fs::File::open(path)?;
         if file.metadata()?.len() >= MAP_FROM {
-            // SAFETY: the map is read-only. Truncating a mapped file while it is open can still
-            // fault, which is the price of opening files larger than memory.
+            // Reading past the new end of a mapped file that was cut short ends the app, so a copy is mapped instead.
+            // The copy shares the file's blocks, which takes no time or space. Volumes that can't do it are rare, and
+            // there the file itself is mapped.
+            let file = snapshot(path).unwrap_or(file);
+            // SAFETY: the map is read-only, and nothing else can reach the copy.
             return Ok(Bytes::Mapped(unsafe { memmap2::Mmap::map(&file)? }));
         }
         Ok(Bytes::Owned(to_utf8(fs::read(path)?)))
     }
+}
+
+/// A copy of a file that nothing else can change. It has no name, so it goes when it is closed.
+fn snapshot(path: &Path) -> Option<fs::File> {
+    unsafe extern "C" {
+        fn clonefile(from: *const c_char, to: *const c_char, flags: u32) -> i32;
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let to = env::temp_dir().join(format!("abplus-map-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let (from, name) = (CString::new(path.as_os_str().as_bytes()).ok()?, CString::new(to.as_os_str().as_bytes()).ok()?);
+    // SAFETY: both are paths that end in a zero byte.
+    if unsafe { clonefile(from.as_ptr(), name.as_ptr(), 0) } != 0 {
+        return None;
+    }
+    let file = fs::File::open(&to);
+    let _ = fs::remove_file(&to);
+    file.ok()
 }
 
 /// UTF-16 files, which Excel exports as "Unicode text", become UTF-8. The rest stay as they are.

@@ -5,6 +5,7 @@
 //! the page, one click away. Content from other sites stays off because a mail or a saved page can use it to report
 //! that it was opened.
 
+use std::any::Any;
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -390,6 +391,21 @@ impl Body for Page {
 
     fn search_hint(&self) -> Option<&'static str> {
         Some(if self.mail.is_some() { "Find in mail" } else { "Find in page" })
+    }
+
+    fn reload(&mut self) -> bool {
+        if self.in_place {
+            self.command('r');
+        }
+        self.in_place
+    }
+
+    fn resume(&mut self, old: &mut dyn Any) {
+        let Some(old) = old.downcast_mut::<Page>() else { return };
+        self.quiet = old.quiet;
+        if old.scripts || old.remote {
+            self.allow(old.scripts, old.remote);
+        }
     }
 
     fn search(&mut self, needle: &str) {

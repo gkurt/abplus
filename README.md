@@ -67,6 +67,13 @@ same way. Dropped on the desktop, or where nothing takes files, a tab gets a win
 The buttons at the right of a file let it fill the window (Shift-Cmd-M) or the whole screen (Shift-Cmd-F). Escape goes
 back.
 
+Tabs, splits and windows come back at the next start, unless Settings says otherwise. Cmd-P finds a file in the side panel's
+folder by a few letters of its name or path, and shows the last files opened first. It leaves out what builds make, such as
+`node_modules`.
+
+When a file changes on disk, AB+ reads it again and keeps the search, order, folds and place. At the end of a log it stays at
+the end. Playing media are left alone.
+
 ## Side panel
 
 Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.
