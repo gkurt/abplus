@@ -357,7 +357,7 @@ mod tests {
     fn every_kind_is_recognised() {
         use Kind::*;
         for (name, kind) in [
-            ("dot.png", Image), ("page.pdf", Pdf), ("notes.md", Markdown), ("dot.tiff", ForeignImage),
+            ("dot.png", Image), ("text.svg", Image), ("page.pdf", Pdf), ("notes.md", Markdown), ("dot.tiff", ForeignImage),
             ("dot.heic", ForeignImage), ("letter.docx", ForeignText), ("letter.rtf", ForeignText), ("raw.bin", Text),
         ] {
             assert_eq!(sample(name, 0).1.kind, kind, "{name}");
