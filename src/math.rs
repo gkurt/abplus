@@ -103,7 +103,12 @@ struct Atom {
     tall: bool,
 }
 
+/// With the TeX beside it, which is what other types of documents get.
 pub fn mathml(tex: &str, display: bool) -> String {
+    drawn(tex, display).replacen("<math", &format!("<math alttext=\"{}\"", crate::html::escape(tex)), 1)
+}
+
+fn drawn(tex: &str, display: bool) -> String {
     let mut t = Tex { s: tex.chars().collect(), i: 0, deep: 0, display, style: String::new() };
     let mut inside = String::new();
     while t.i < t.s.len() {
@@ -586,12 +591,12 @@ mod tests {
     use super::*;
 
     fn inside(tex: &str) -> String {
-        let all = mathml(tex, true);
+        let all = drawn(tex, true);
         all.trim_start_matches("<math display=block><mrow>").trim_end_matches("</mrow></math>").to_owned()
     }
 
     #[test]
-    fn formulas_become_mathml() {
+    fn formulas_become_drawn() {
         assert_eq!(inside("x^2"), "<msup><mi>x</mi><mn>2</mn></msup>");
         assert_eq!(inside(r"\frac{a}{2}"), "<mfrac><mrow><mi>a</mi></mrow><mrow><mn>2</mn></mrow></mfrac>");
         assert!(inside(r"\sum_{i=0}^n i").starts_with("<munderover><mo largeop"));
@@ -630,11 +635,11 @@ mod tests {
             "x^{",
             r"\\[",
         ] {
-            assert!(mathml(tex, false).ends_with("</math>"), "{tex}");
+            assert!(drawn(tex, false).ends_with("</math>"), "{tex}");
         }
-        mathml(&"{".repeat(50_000), true);
-        mathml(&r"\frac".repeat(20_000), true);
-        mathml(&r"\left(".repeat(20_000), true);
-        mathml(&"x^".repeat(20_000), true);
+        drawn(&"{".repeat(50_000), true);
+        drawn(&r"\frac".repeat(20_000), true);
+        drawn(&r"\left(".repeat(20_000), true);
+        drawn(&"x^".repeat(20_000), true);
     }
 }

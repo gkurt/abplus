@@ -251,7 +251,7 @@ fn formatted(text: &str, pictures: &mut Pictures) -> String {
 }
 
 /// A notebook's page and what the toolbar says of it.
-fn build(text: &[u8], folder: Option<&Path>) -> Result<Read, String> {
+pub fn build(text: &[u8], folder: Option<&Path>) -> Result<Read, String> {
     let tree = Tree::read(text, "a.json")?;
     let whole = Json { tree: &tree, text, at: 0 };
     let root = if whole.kind() == NodeKind::List { whole.items().next().unwrap_or(whole) } else { whole };
@@ -328,6 +328,91 @@ fn build(text: &[u8], folder: Option<&Path>) -> Result<Read, String> {
     let mut parts = vec![page(html)];
     parts.append(&mut pictures.parts);
     Ok(Read { parts, slides: Vec::new(), note: String::new(), about })
+}
+
+/// What the address of a picture in `export`'s Markdown starts with, before its number.
+pub const PICTURE: &str = "abplus-picture-";
+
+pub struct Export {
+    pub text: String,
+    /// The ending and the bytes of each picture in the outputs.
+    pub pictures: Vec<(&'static str, Vec<u8>)>,
+    /// What a script in the notebook's language ends in.
+    pub ending: &'static str,
+}
+
+/// A notebook as Markdown, or as a script with the text in comments.
+pub fn export(text: &[u8], script: bool) -> Result<Export, String> {
+    let tree = Tree::read(text, "a.json")?;
+    let whole = Json { tree: &tree, text, at: 0 };
+    let whole = if whole.kind() == NodeKind::List { whole.items().next().unwrap_or(whole) } else { whole };
+    if tree.error.is_some() {
+        return Err("This notebook is damaged".into());
+    }
+    let sheets = whole.get("worksheets").into_iter().flat_map(Json::items).filter_map(|w| w.get("cells"));
+    let cells: Vec<Json> = whole.get("cells").into_iter().chain(sheets).flat_map(Json::items).collect();
+    let inside = |group: &str, key: &str| whole.get("metadata").and_then(|m| m.get(group)).map(|g| g.string(key)).filter(|s| !s.is_empty());
+    let lang = inside("language_info", "name").or_else(|| inside("kernelspec", "language")).unwrap_or("python".into()).to_lowercase();
+    if cells.is_empty() {
+        return Err("This notebook has no cells".into());
+    }
+    let mark = if matches!(&*lang, "javascript" | "typescript" | "rust" | "go" | "scala" | "java" | "kotlin" | "c++") { "//" } else { "#" };
+    let (mut out, mut pictures) = (String::new(), Vec::new());
+    for cell in cells {
+        let source = cell.get("source").or_else(|| cell.get("input")).map(|s| s.text()).unwrap_or_default();
+        let source = source.trim_end();
+        let code = cell.string("cell_type") == "code";
+        if script {
+            let _ = writeln!(out, "{mark} %%{}", if code { "" } else { " [markdown]" });
+            for l in source.lines() {
+                // Commands for Jupyter itself are no code.
+                if code && !l.trim_start().starts_with(['%', '!']) {
+                    _ = writeln!(out, "{l}")
+                } else {
+                    _ = writeln!(out, "{}", format!("{mark} {l}").trim_end())
+                }
+            }
+            out.push('\n');
+            continue;
+        }
+        if !code {
+            let head = if cell.string("cell_type") == "heading" { "## " } else { "" };
+            let _ = write!(out, "{head}{source}\n\n");
+            continue;
+        }
+        let fence = |out: &mut String, lang: &str, body: &str| _ = write!(out, "````{lang}\n{}\n````\n\n", body.trim_end());
+        fence(&mut out, &lang, source);
+        for one in cell.get("outputs").into_iter().flat_map(Json::items) {
+            let data = one.get("data").unwrap_or(one);
+            let picture = [("image/png", "png", "png"), ("image/jpeg", "jpeg", "jpg"), ("image/gif", "gif", "gif")]
+                .into_iter()
+                .find_map(|(long, short, ending)| Some((ending, base64(&data.get(long).or_else(|| data.get(short))?.text())?)));
+            if let Some(p) = picture {
+                pictures.push(p);
+                let _ = write!(out, "![]({PICTURE}{})\n\n", pictures.len() - 1);
+                continue;
+            }
+            let said = match &*one.string("output_type") {
+                "error" | "pyerr" => format!("{}: {}", one.string("ename"), one.string("evalue")),
+                _ => data.get("text/plain").or_else(|| data.get("text")).map(|t| t.text()).unwrap_or_default(),
+            };
+            if !said.trim().is_empty() {
+                fence(&mut out, "", &crate::logs::plain(&said).0);
+            }
+        }
+    }
+    let ending = match &*lang {
+        "python" => "py",
+        "r" => "r",
+        "julia" => "jl",
+        "javascript" => "js",
+        "typescript" => "ts",
+        "rust" => "rs",
+        "scala" => "scala",
+        "bash" => "sh",
+        _ => "txt",
+    };
+    Ok(Export { text: out.trim_end().to_owned() + "\n", pictures, ending })
 }
 
 /// For `viewer::tests::try_files`.

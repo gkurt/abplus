@@ -20,7 +20,7 @@ use crate::pane::{Pane, PaneId};
 use crate::view::message;
 use crate::viewer::{Body, Make, Source, extension};
 
-mod archive;
+pub mod archive;
 
 use archive::Mail;
 pub use archive::Part;
@@ -54,6 +54,19 @@ pub struct Now {
 }
 
 unsafe extern "C" {
+    #[allow(clippy::too_many_arguments)]
+    fn web_print(
+        file: *const c_char,
+        parts: *const RawPart,
+        count: usize,
+        css: *const c_char,
+        width: f64,
+        height: f64,
+        edges: *const f64,
+        slides: bool,
+        out: *const c_char,
+    ) -> *mut c_char;
+    fn free(what: *mut c_void);
     fn web_new(
         holder: *mut c_void,
         file: *const c_char,
@@ -144,6 +157,39 @@ impl Web {
         let mut now = NOTHING;
         unsafe { web_state(self.raw, &mut now) };
         now
+    }
+}
+
+/// Writes a page as a PDF. Only for a process that has its main thread for this. See `web.m`.
+pub fn print(file: Option<&Path>, parts: &[Part], css: &str, paper: [f64; 2], edges: [f64; 4], slides: bool, out: &Path) -> Result<(), String> {
+    let c = |b: &[u8]| CString::new(b).map_err(|e| e.to_string());
+    let file = file.map(|f| c(f.as_os_str().as_bytes())).transpose()?;
+    let names = parts.iter().map(|p| Ok((c(p.url.as_bytes())?, c(p.mime.as_bytes())?))).collect::<Result<Vec<_>, String>>()?;
+    let raw: Vec<RawPart> = names
+        .iter()
+        .zip(parts)
+        .map(|((url, mime), p)| RawPart { url: url.as_ptr(), mime: mime.as_ptr(), bytes: p.bytes.as_ptr(), length: p.bytes.len() })
+        .collect();
+    let (css, out) = (c(css.as_bytes())?, c(out.as_os_str().as_bytes())?);
+    // SAFETY: everything outlives the call, and its answer is null or a text that is ours to free.
+    unsafe {
+        let said = web_print(
+            file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
+            raw.as_ptr(),
+            raw.len(),
+            css.as_ptr(),
+            paper[0],
+            paper[1],
+            edges.as_ptr(),
+            slides,
+            out.as_ptr(),
+        );
+        if said.is_null() {
+            return Ok(());
+        }
+        let why = CStr::from_ptr(said).to_string_lossy().into_owned();
+        free(said.cast());
+        Err(why)
     }
 }
 

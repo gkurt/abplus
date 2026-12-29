@@ -77,7 +77,7 @@ impl Line {
 pub struct Limit<'a> {
     pub most: usize,
     /// A long value shows the part around this.
-    pub needle: &'a Needle,
+    pub(super) needle: &'a Needle,
 }
 
 /// Up to `limit` characters, and whether something is missing before and after them.
@@ -121,7 +121,7 @@ fn escaped(text: &str, attribute: bool) -> String {
 }
 
 /// YAML would read this text back as the same text without quotes.
-fn is_plain(v: &str) -> bool {
+pub fn is_plain(v: &str) -> bool {
     let odd = |c: char| "-?:,[]{}#&*!|>'\"%@`".contains(c);
     let word = matches!(&*v.to_ascii_lowercase(), "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "~");
     // `-` and the like are fine when a letter follows.
@@ -138,7 +138,7 @@ fn is_plain(v: &str) -> bool {
 }
 
 /// A key of TOML, with quotes when it needs them.
-fn toml_key(key: &str) -> String {
+pub fn toml_key(key: &str) -> String {
     let bare = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if bare { key.to_owned() } else { quoted(key) }
 }

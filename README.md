@@ -101,6 +101,43 @@ A font shows a sample that you can type over, or all its characters, which you c
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
+## Converting
+
+Press the button with two arrows at the end of the toolbar, or Shift-Cmd-S, and pick a type. Files in the side panel have "Convert…"
+in their menu, and files in Finder "Convert with AB+…" once [its menu](#quick-look) is on. "Add files…" converts many at once.
+
+| From | To |
+|---|---|
+| Tables, lists of JSON objects, logs | Excel, OpenDocument, CSV, TSV, Parquet, SQLite, SQL, JSON, JSON lines, YAML, TOML, XML, property lists, Markdown, HTML, PDF |
+| Data and config files | JSON, YAML, TOML, XML, property lists |
+| Pictures, SVG | PNG, JPEG, HEIC, AVIF, WebP, GIF, TIFF, BMP, JPEG 2000, Photoshop, OpenEXR, TGA, Windows and Mac icons, PDF |
+| PDF | a picture of each page, Word, RTF, text |
+| Word, RTF, OpenDocument, books, notebooks, web pages, mail, Markdown, code and text | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text. Notebooks also become scripts |
+| Slides | PDF, a picture of each slide, HTML, Markdown and Word with the notes, text |
+| Video | MP4 (H.264 or HEVC), QuickTime, GIF, or only its sound |
+| Sound | AAC, Apple Lossless, WAV, AIFF, FLAC |
+| 3D models | glTF, USDZ, OBJ, STL, 3MF, PLY, Collada |
+| Fonts | TrueType or OpenType, WOFF, WOFF2 |
+| Archives | ZIP, 7-Zip, TAR, and TAR with gzip, xz or bzip2 |
+| Subtitles | SubRip, WebVTT, text |
+
+A new file never replaces another: it gets a number when its name is taken. It goes beside the original unless you choose a folder,
+and it appears only once it is whole. When something could not be kept, the window says what. A table can be converted with only the rows
+that its filter shows, in their order. Pictures and videos can be made smaller and lose their place and camera. Many files can
+become one PDF.
+
+A video is copied as it is when the new file can hold it, so nothing is lost. MP3, Opus, Matroska and WebM show up when
+`ffmpeg` is installed, which also takes over videos that macOS can't read. WebP pictures keep every pixel, or get smaller when
+Google's `cwebp` is installed. Everything stays on this Mac.
+
+```sh
+abp --convert pdf report.docx slides.pptx
+abp --convert webp --size 1600 --quality 80 --strip --to small photos/*.heic
+abp --convert csv --sheet People book.xlsx
+abp --convert pdf --join scan-*.png          # one PDF
+abp --convert types page.html                # what it can become
+```
+
 ## Logs
 
 Each entry has its line number, time, level and message. Lines that belong to it, such as a stack trace, open with a click,
@@ -151,7 +188,7 @@ listed.
 
 ## Quick Look
 
-Right-click files or folders in Finder and pick "Open in AB+". A file in a Git repository also has "Show Repository in AB+". macOS
+Right-click files or folders in Finder and pick "Open in AB+" or "Convert with AB+…". A file in a Git repository also has "Show Repository in AB+". macOS
 leaves this off at first: press "Turn on…" under "Menu bar and Finder" in Settings, and turn on AB+ in the list that opens.
 
 Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once
@@ -243,7 +280,7 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
   viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs` and `files.rs` are the side
-  panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+  panel, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
@@ -256,6 +293,7 @@ For a preview in Finder, add its type to `quicklook/Info.plist`.
 ```sh
 (cd core && blood test)
 cargo test --release
+./convert.sh          # every sample to every type
 ```
 
 The `tooling` feature turns on Rune's headless flags:

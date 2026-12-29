@@ -17,7 +17,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, finder, keys, links, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, convert, finder, keys, links, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -67,6 +67,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         main
     };
     layer.extend(finder::view(s, w, &k));
+    convert::dialog::view(s, w, &k, &mut layer);
     root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer)
 }
 
@@ -266,6 +267,17 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         let full = full && s.win(w).full;
         let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
         let mut size = row().key("size").shrink_by(0.0).gap(2.0);
+        if width >= 420.0 && p.open.as_ref().is_some_and(|o| o.viewer != Viewer::Repo) {
+            size = size.child(
+                button(&CONVERT, "Convert", keys::CONVERT)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.use_pane(w, id);
+                        s.convert_open(w, tx);
+                    })
+                    .build(k)
+                    .key("convert"),
+            );
+        }
         if !full {
             size = size.child(
                 button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" }, keys::MAXIMIZE)
@@ -297,6 +309,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     col().w_full().child(bar).children(below)
 }
 
+static CONVERT: Icon = Icon {
+    name: "ab-convert",
+    view: 16.0,
+    body: r#"<path d="M2.5 6.5V6A2 2 0 0 1 4.5 4H13M10.5 1.5L13 4L10.5 6.5M13.5 9.5V10A2 2 0 0 1 11.5 12H3M5.5 9.5L3 12L5.5 14.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 static MAXIMIZE: Icon = Icon {
     name: "ab-maximize",
     view: 16.0,

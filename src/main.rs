@@ -4,6 +4,7 @@ mod access;
 mod archive;
 mod book;
 mod code;
+mod convert;
 mod core;
 mod data;
 mod drag;
@@ -112,6 +113,11 @@ pub enum Done {
     OpenedIn {
         pane: PaneId,
         result: Result<(), String>,
+    },
+    Convert {
+        win: WinId,
+        ticket: u64,
+        step: convert::dialog::Step,
     },
     /// A file of an archive.
     Unpacked(archive::Opened),
@@ -473,6 +479,7 @@ impl State {
                 self.repo_read(root, result);
             }
             Done::Apps { key, found } => self.apps.arrived(key, found),
+            Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults { now, icons } => {
@@ -768,6 +775,7 @@ impl State {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.absorb();
         self.keep_menu_bar();
+        changed |= self.windows.iter().any(|w| w.convert.as_ref().is_some_and(convert::dialog::Convert::busy));
         for body in self.panes.iter_mut().filter_map(|p| p.open.as_mut()?.body.as_mut()) {
             changed |= body.frame(now, tx);
         }
@@ -797,6 +805,9 @@ impl State {
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
     let focus = s.focused(w);
+    if s.win(w).convert.is_some() {
+        return false;
+    }
     if ev.key == Key::Escape && s.win(w).settings_open {
         s.toggle_settings(w);
         return true;
@@ -862,8 +873,15 @@ fn here_or_new(s: &mut State, tx: &mut Tx) -> WinId {
 }
 
 fn main() {
+    let rest = || env::args_os().skip(2).collect::<Vec<_>>();
     if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
-        std::process::exit(model::help(&env::args_os().skip(2).collect::<Vec<_>>()));
+        std::process::exit(model::help(&rest()));
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == convert::PRINTER) {
+        std::process::exit(convert::print(&rest()));
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == convert::COMMAND) {
+        std::process::exit(convert::command(&rest()));
     }
     // `abp data.csv`, or `abp --snap out.png -- data.csv` with Rune's own flags first.
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -909,6 +927,10 @@ fn main() {
     }
     let _ = APP.set(app.handle());
     app.on_open_files(|s, files, tx| s.open_files(files, tx))
+        .on_open_url(|s, url, tx| {
+            let w = s.some_window(tx);
+            s.ask_convert(w, convert::dialog::files_in(url));
+        })
         // Someone clicks the icon in the Dock, and every window may be closed.
         .on_reopen(|s, _, tx| {
             let none = s.windows.is_empty();
@@ -946,6 +968,10 @@ fn main() {
         .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
             let w = here_or_new(s, tx);
             s.choose_folder(w, tx);
+        }))
+        .menu_item(menu("File", "Convert…", keys::CONVERT, |s, tx| {
+            let w = here_or_new(s, tx);
+            s.convert_open(w, tx);
         }))
         .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
         .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))

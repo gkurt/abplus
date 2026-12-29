@@ -5,8 +5,9 @@ This file provides guidance to AI agents when working with code in this reposito
 ## Commands
 
 ```bash
-./checks.sh         # Everything: format check, lints, Blood tests, Rust tests, preview pages
+./checks.sh         # Everything: format check, lints, Blood tests, Rust tests, preview pages, conversions
 ./checks.sh fix     # The same, after formatting and applying lint fixes
+./convert.sh        # Converts every sample to every type, after `cargo build --release`
 ./bundle.sh         # Builds dist/AB+.app
 gh workflow run build.yml   # Builds and signs it on GitHub, from main
 (cd core && blood test)
@@ -39,6 +40,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/html.rs`, `src/math.rs`: Markdown, code, terminal output and TeX as HTML for the web view. `src/web/find.js` searches in it.
 - `src/git.rs`: runs `git` and keeps an eye on the repositories on screen. `src/git/ops.rs` changes them.
 - `src/repo.rs` draws one, `src/repo/graph.rs` the lines of its history, `src/repo/act.rs` its buttons, menus and questions.
+- `src/convert.rs`: what a file can become, the command line, and where new files go. `src/convert/`: `dialog.rs` is its window,
+  `table.rs` writes tables, `tree.rs` data, `page.rs` documents (as blocks read from HTML), `paper.rs` picks what a document goes through,
+  `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
@@ -56,7 +60,7 @@ A worker reads a file through the core and picks a viewer (`load.rs`). The resul
 message. Tables and lines stay in the core, and the window asks for the rows it shows.
 
 - Blood is a static library behind a C ABI because its Rune bindings were Linux only.
-- MKV, WebM and AVI are never converted: `core/movie.blood` writes an MP4 header for the frames where they are, and
+- MKV, WebM and AVI are never converted to play: `core/movie.blood` writes an MP4 header for the frames where they are, and
   `Movie::copy` serves the two as one file to AVFoundation. What it accepts is not documented, so compare with ffmpeg after a change.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.
 - A file opened from an archive is unpacked to `$TMPDIR/abplus-open-<pid>-<n>/<number>/`. Names in an archive never pick the place.
@@ -64,6 +68,11 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   in a world of its own beside it. Everything from a file has to go through `Out.text`, `dec`, `font_css` or a colour.
 - A 3D model is read by `abp --read-model` in a sandbox (`model.rs`), because Apple's importers can crash. It hands back a
   SceneKit scene. glTF, 3MF and STL have readers of our own in `model.m`; `src/meshopt.h` unpacks glTF's packed shapes.
+- A conversion reads files as the viewers do, and writes in a hidden folder beside the new file's place, from which only whole files
+  move. `settle` never writes over a file. A new type goes in `FORMATS`, `Source::formats` and `make`.
+- PDFs of pages are printed by `abp --print-page`, because WebKit prints only from a main thread. Tests can't start it, so
+  `convert.sh` covers it. macOS's writer of USDZ needs scratch files outside its folder, which `run` in `model.rs` allows by name.
+- The address `abplus:convert?file=…`, which Finder's menu uses, can come from anywhere, so it only opens the window.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a
   lie, so loops end with the bytes, not with the count. `Placed` in `workbook.blood` holds cells by their place and limits the table.

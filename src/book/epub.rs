@@ -74,6 +74,11 @@ fn address(path: &str) -> String {
     out
 }
 
+/// The address that a link in the page at `from` means.
+pub fn beside(from: &str, link: &str) -> String {
+    address(&resolve(&crate::links::decoded(from.strip_prefix(HOME).unwrap_or(from)), link))
+}
+
 fn mime(path: &str) -> &'static str {
     match path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
         Some("xhtml" | "html" | "htm" | "xml") => "application/xhtml+xml",

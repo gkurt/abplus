@@ -74,6 +74,7 @@ pub struct Win {
     /// Where a dragged tab or file would go in the strip of tabs.
     pub strip_drop: Option<usize>,
     pub finder: Option<Finder>,
+    pub convert: Option<crate::convert::dialog::Convert>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
     /// Its last tab is gone, so it closes.
@@ -97,6 +98,7 @@ impl Win {
             full: false,
             strip_drop: None,
             finder: None,
+            convert: None,
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
             closing: false,
             handle: None,

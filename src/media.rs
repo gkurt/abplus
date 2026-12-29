@@ -39,6 +39,28 @@ pub fn plays(ext: &str) -> bool {
     VIDEO.contains(&ext) || SOUND.contains(&ext)
 }
 
+/// Whether a file has sound and no picture. Its name doesn't always say.
+pub fn sound_only(path: &Path, ext: &str) -> bool {
+    let tracks = tracks(path);
+    SOUND.contains(&ext) || (tracks.audio != 0 && tracks.video == 0)
+}
+
+fn tracks(path: &Path) -> Tracks {
+    let mut tracks = Tracks::default();
+    if let Ok(p) = CString::new(path.as_os_str().as_bytes()) {
+        // SAFETY: the path ends with a zero byte, and `Tracks` has the layout of the struct in media.m.
+        unsafe { media_tracks(p.as_ptr(), &mut tracks) };
+    }
+    tracks
+}
+
+/// Whether macOS can decode Vorbis.
+pub fn vorbis() -> bool {
+    static VORBIS: OnceLock<bool> = OnceLock::new();
+    // SAFETY: takes nothing, and any thread may call it.
+    *VORBIS.get_or_init(|| unsafe { media_decoders() })
+}
+
 /// Pieces of the waveform. More than a wide panel has room for.
 const PEAKS: usize = 1200;
 /// Pictures for the preview over the scrub bar.
@@ -147,9 +169,7 @@ const ELSEWHERE: &str = "Hex shows its bytes, and “Open in” can hand it to a
 
 /// Works out whether macOS can play the file. The error is a whole message for the panel.
 fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
-    static VORBIS: OnceLock<bool> = OnceLock::new();
-    // SAFETY: takes nothing, and any thread may call it.
-    let vorbis = *VORBIS.get_or_init(|| unsafe { media_decoders() });
+    let vorbis = vorbis();
     let file = doc.file();
     let container = match ext {
         "mkv" | "mka" => Some("Matroska"),
@@ -173,11 +193,7 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
     if matches!(ext, "ogg" | "oga" | "opus") {
         return decoded_by_rune(path, &kind, file);
     }
-    let mut tracks = Tracks::default();
-    if let Ok(p) = CString::new(path.as_os_str().as_bytes()) {
-        // SAFETY: the path ends with a zero byte, and `Tracks` has the layout of the struct in media.m.
-        unsafe { media_tracks(p.as_ptr(), &mut tracks) };
-    }
+    let tracks = tracks(path);
     let source = MediaSource::from(path);
     match MediaInfo::probe(source.clone()) {
         Ok(info) if tracks.playable => {

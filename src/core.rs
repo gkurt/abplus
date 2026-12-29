@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn ev_own(doc: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_close(doc: u64);
     fn ev_info(doc: u64, file: *const u8, file_len: usize, out: *mut u8, out_len: usize) -> u64;
-    fn ev_rows(doc: u64, file: *const u8, file_len: usize, first: u64, count: u64, out: *mut u8, out_len: usize) -> u64;
+    fn ev_rows(doc: u64, file: *const u8, file_len: usize, first: u64, count: u64, whole: u32, out: *mut u8, out_len: usize) -> u64;
     fn ev_cell(doc: u64, file: *const u8, file_len: usize, row: u64, column: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_arrange(doc: u64, file: *const u8, file_len: usize, needle: *const u8, needle_len: usize, by: u64, dir: u32) -> u64;
     fn ev_header(doc: u64, file: *const u8, file_len: usize, on: u32);
@@ -210,15 +210,24 @@ impl Doc {
         Ok(Info { kind, header, total, format, note, columns, sheets, sheet })
     }
 
-    /// Listed rows from `first`, or `None` while a worker holds the document.
+    /// Listed rows from `first` with long cells cut, or `None` while a worker holds the document.
     pub fn rows(&self, first: usize, count: usize) -> Option<Vec<Row>> {
         let doc = match self.handle.try_lock() {
             Ok(d) => d,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
             Err(TryLockError::WouldBlock) => return None,
         };
+        Some(self.read_rows(*doc, first, count, false).unwrap_or_default())
+    }
+
+    /// Listed rows with their whole cells, for a worker.
+    pub fn whole_rows(&self, first: usize, count: usize) -> Result<Vec<Row>, String> {
+        self.read_rows(*self.lock(), first, count, true)
+    }
+
+    fn read_rows(&self, doc: u64, first: usize, count: usize, whole: bool) -> Result<Vec<Row>, String> {
         let (f, n) = (self.file.as_ptr(), self.file.len());
-        let packed = fill(|out, len| unsafe { ev_rows(*doc, f, n, first as u64, count as u64, out, len) }).unwrap_or_default();
+        let packed = fill(|out, len| unsafe { ev_rows(doc, f, n, first as u64, count as u64, whole as u32, out, len) })?;
         let mut r = Reader(&packed);
         let mut rows = Vec::with_capacity(count);
         while !r.0.is_empty() {
@@ -226,7 +235,7 @@ impl Doc {
             let cells = (0..r.u32()).map(|_| r.text()).collect();
             rows.push(Row { source, cells });
         }
-        Some(rows)
+        Ok(rows)
     }
 
     /// The whole of one cell, however long.

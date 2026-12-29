@@ -1,7 +1,7 @@
 //! Logs: the time, the level and the message of each entry, with a chart of when they were written.
 //! An entry can go on over more lines, such as a stack trace, and those open with it.
 
-mod parse;
+pub mod parse;
 
 use std::any::Any;
 use std::borrow::Cow;

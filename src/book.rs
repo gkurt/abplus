@@ -19,8 +19,8 @@ use crate::view::{count, message};
 use crate::viewer::{Body, Make, Source};
 use crate::web::{Broken, NOTHING, Now, Web, ZOOM_IN, ZOOM_OUT};
 
-mod epub;
-mod markup;
+pub mod epub;
+pub mod markup;
 
 use epub::{Chapter, Entry, Epub};
 

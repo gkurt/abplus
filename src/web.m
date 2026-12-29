@@ -3,6 +3,7 @@
 // other sites load only when asked for. Everything here runs on the main thread.
 #import <AppKit/AppKit.h>
 #import <Network/Network.h>
+#import <PDFKit/PDFKit.h>
 #import <WebKit/WebKit.h>
 
 /// A file inside a mail or a web archive. `url` is where the page looks for it, in our own scheme.
@@ -487,5 +488,115 @@ void web_archive(const uint8_t *bytes, size_t length, void (*each)(void *, const
     @autoreleasepool {
         NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO];
         walk([NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil], each, to, 0);
+    }
+}
+
+// Printing, in a process of its own: it needs the main thread for itself.
+
+@interface AbPrinted : NSObject {
+@public
+    BOOL over, good;
+}
+@end
+
+@implementation AbPrinted
+- (void)printed:(NSPrintOperation *)operation good:(BOOL)yes context:(void *)context {
+    over = YES;
+    good = yes;
+}
+@end
+
+/// Runs what is due until `over` says that it is enough, or for too long.
+static BOOL until(NSTimeInterval seconds, BOOL (^over)(void)) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!over() && end.timeIntervalSinceNow > 0) {
+        @autoreleasepool { [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; }
+    }
+    return over();
+}
+
+/// Writes a page as a PDF on paper of `width` and `height` points, with `edges` at the top, right, bottom and left. With
+/// `slides`, each element of the class `slide` is a page. No width is the paper of this Mac, and -1 the same on its side. A document of Office says its own paper. Returns nothing, or why
+/// not, which the caller frees.
+char *web_print(const char *file, const Part *parts, size_t count, const char *css, double width, double height, const double *edges, bool slides, const char *out) {
+    @autoreleasepool {
+        [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        if (!width) {
+            // The paper that people use here.
+            NSSize paper = NSPrintInfo.sharedPrintInfo.paperSize;
+            width = MIN(paper.width, paper.height), height = MAX(paper.width, paper.height);
+        } else if (width < 0) {
+            NSSize paper = NSPrintInfo.sharedPrintInfo.paperSize;
+            width = MAX(paper.width, paper.height), height = MIN(paper.width, paper.height);
+        }
+        AbWeb *web = (__bridge_transfer AbWeb *)web_new(NULL, file, parts, count, NULL, NULL);
+        WKWebView *view = web->view;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        view.frame = NSMakeRect(0, 0, width, height);
+        [window.contentView addSubview:view];
+        [web load];
+        if (!until(90, ^{ return (BOOL)!web->loading; })) return strdup("The page took too long to lay out");
+        if (web->error) return strdup(web->error.UTF8String);
+        __block NSDictionary *said = nil;
+        __block BOOL asked = NO;
+        NSString *script = @"const s = new CSSStyleSheet(); s.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];"
+            " for (const i of document.images) i.loading = 'eager';"
+            " await Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]);"
+            " const sheet = document.querySelector('.sheet'), root = getComputedStyle(document.documentElement), out = { slides: document.querySelectorAll('main .slide').length };"
+            " if (sheet && !sheet.classList.contains('old')) { const c = getComputedStyle(sheet); out.w = parseFloat(root.getPropertyValue('--w')); out.h = parseFloat(root.getPropertyValue('--h'));"
+            " out.edges = [c.paddingTop, c.paddingRight, c.paddingBottom, c.paddingLeft].map((v) => parseFloat(v) * 0.75); }"
+            " if (sheet) for (const e of document.querySelectorAll('.sheet')) e.style.cssText += ';padding:0!important;margin:0!important;width:auto!important;max-width:none!important;min-height:0!important;box-shadow:none!important';"
+            " return out;";
+        [view callAsyncJavaScript:script arguments:@{ @"css" : @(css) } inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id result, NSError *why) {
+            said = [result isKindOfClass:NSDictionary.class] ? result : nil;
+            asked = YES;
+        }];
+        until(60, ^{ return asked; });
+        NSURL *to = [NSURL fileURLWithFileSystemRepresentation:out isDirectory:NO relativeToURL:nil];
+        if (slides) {
+            NSInteger all = [said[@"slides"] integerValue];
+            PDFDocument *pdf = [PDFDocument new];
+            view.frame = NSMakeRect(0, 0, width, height * MAX(all, 1));
+            [window setContentSize:view.frame.size];
+            for (NSInteger i = 0; i < all; i++) {
+                @autoreleasepool {
+                    WKPDFConfiguration *one = [WKPDFConfiguration new];
+                    one.rect = CGRectMake(0, height * i, width, height);
+                    __block NSData *data = nil;
+                    __block BOOL over = NO;
+                    [view createPDFWithConfiguration:one completionHandler:^(NSData *d, NSError *why) {
+                        data = d;
+                        over = YES;
+                    }];
+                    until(60, ^{ return over; });
+                    PDFPage *page = data ? [[[PDFDocument alloc] initWithData:data] pageAtIndex:0] : nil;
+                    if (!page) return strdup("macOS can't draw one of the slides");
+                    [pdf insertPage:page atIndex:pdf.pageCount];
+                }
+            }
+            return all && [pdf writeToURL:to] ? NULL : strdup("There are no slides to write");
+        }
+        NSPrintInfo *info = [[NSPrintInfo alloc] initWithDictionary:@{ NSPrintJobDisposition : NSPrintSaveJob, NSPrintJobSavingURL : to, NSPrintHeaderAndFooter : @NO }];
+        double w = [said[@"w"] doubleValue], h = [said[@"h"] doubleValue];
+        NSArray *own = said[@"edges"];
+        bool has = w > 100 && h > 100 && w < 5000 && h < 5000 && own.count == 4;
+        info.paperSize = has ? NSMakeSize(w, h) : NSMakeSize(width, height);
+        // Printers don't matter here, but text at the very edge looks broken.
+        double (^edge)(int) = ^(int i) { return has ? MAX(0, MIN([own[(NSUInteger)i] doubleValue], w / 3)) : edges[i]; };
+        info.topMargin = edge(0);
+        info.rightMargin = edge(1);
+        info.bottomMargin = edge(2);
+        info.leftMargin = edge(3);
+        info.horizontalPagination = NSPrintingPaginationModeFit;
+        info.verticalPagination = NSPrintingPaginationModeAutomatic;
+        info.horizontallyCentered = info.verticallyCentered = NO;
+        NSPrintOperation *operation = [view printOperationWithPrintInfo:info];
+        operation.showsPrintPanel = operation.showsProgressPanel = NO;
+        operation.view.frame = NSMakeRect(0, 0, info.paperSize.width, info.paperSize.height);
+        AbPrinted *end = [AbPrinted new];
+        [operation runOperationModalForWindow:window delegate:end didRunSelector:@selector(printed:good:context:) contextInfo:NULL];
+        until(300, ^{ return end->over; });
+        return end->good ? NULL : strdup("macOS can't print this page");
     }
 }

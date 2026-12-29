@@ -53,13 +53,15 @@ pub fn ev_info(doc: u64, file: [u8], mut out: [u8]) -> u64 {
     give(packed, mut out)
 }
 
-/// Listed rows `first..first + count`: for each, its source row, its field count and its fields.
+/// Listed rows `first..first + count`: for each, its source row, its field count and its fields. Long fields are cut,
+/// unless `whole` is set.
 @export("ev_rows")
-pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, mut out: [u8]) -> u64 {
+pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, whole: u32, mut out: [u8]) -> u64 {
+    let limit = if whole != 0 { 1 << 40 } else { PREVIEW }
     let packed = std.hot.with_box_mut<Doc, Vec<u8>>(doc, { mut d =>
         let b = std.bytes.Bytes.new()
         let rec = Record.new()
-        rec.enough = PREVIEW
+        rec.enough = limit
         if d.order is .None { provide { std.tasks.PoolTasks } { d.load(file, first, std.num.min(first + count, d.shown(file))) } }
         let end = std.num.min(first + count, d.shown(file))
         for i in first..std.num.max(first, end) {
@@ -70,7 +72,7 @@ pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, mut out: [u8]) -> u
             b.push_u32_le(rec.len().to_u32())
             for c in 0..rec.len() {
                 let f = rec.field(c)
-                put(mut b, f[0..std.num.min(f.len, if d.kind == Kind.Table { PREVIEW } else { PREVIEW * 8 })])
+                put(mut b, f[0..std.num.min(f.len, if d.kind == Kind.Table { limit } else { limit * 8 })])
             }
         }
         std.bytes.Bytes.into_vec(move b)

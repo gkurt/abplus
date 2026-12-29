@@ -208,6 +208,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
       <dict><key>public.filename-extension</key><array><string>cjs</string><string>scss</string><string>sass</string><string>less</string><string>cs</string><string>dart</string><string>ex</string><string>exs</string><string>vue</string><string>svelte</string><string>graphql</string><string>gql</string><string>tf</string><string>hcl</string><string>nix</string><string>cmake</string><string>gradle</string><string>zig</string><string>elm</string><string>clj</string><string>cljs</string><string>hs</string><string>scala</string><string>ps1</string><string>blood</string></array></dict>
     </dict>
   </array>
+  <!-- Finder's menu asks for the Convert window with an address like abplus:convert?file=… -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>local.lab.abplus.convert</string>
+      <key>CFBundleURLSchemes</key><array><string>abplus</string></array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

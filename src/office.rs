@@ -46,8 +46,8 @@ pub fn is_whole(info: &Info) -> bool {
 }
 
 pub struct Slide {
-    title: String,
-    notes: String,
+    pub title: String,
+    pub notes: String,
 }
 
 /// What the web view is to show.
@@ -96,7 +96,7 @@ pub fn shown(read: Result<Read, String>) -> Make {
     })
 }
 
-fn read(source: &Source) -> Result<Read, String> {
+pub fn read(source: &Source) -> Result<Read, String> {
     let ext = extension(&source.name);
     if matches!(&*ext, "doc" | "odt" | "rtf") {
         return old(&source.path, &ext);

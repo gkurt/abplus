@@ -42,6 +42,7 @@ static NSURL *repository(NSURL *url) {
     if (!targets.count) return nil;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     [self add:background ? @"Open Folder in AB+" : @"Open in AB+" action:background ? @selector(openFolder:) : @selector(openFiles:) to:menu];
+    if (!background && [self files].count) [self add:@"Convert with AB+…" action:@selector(convert:) to:menu];
     NSURL *root = targets.count == 1 ? repository(targets[0]) : nil;
     // Opening the repository's own folder shows it already.
     if (root && ![root.path isEqual:targets[0].URLByStandardizingPath.path]) {
@@ -56,6 +57,19 @@ static NSURL *repository(NSURL *url) {
 }
 
 - (void)openFiles:(id)sender { [self open:self.targets]; }
+
+/// The targets that are not folders.
+- (NSArray<NSURL *> *)files {
+    return [self.targets filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSURL *url, NSDictionary *with) { return !url.hasDirectoryPath; }]];
+}
+
+- (void)convert:(id)sender {
+    NSMutableArray *all = [NSMutableArray new];
+    NSCharacterSet *plain = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/"];
+    for (NSURL *file in self.files) [all addObject:[@"file=" stringByAppendingString:[file.path stringByAddingPercentEncodingWithAllowedCharacters:plain]]];
+    NSURL *url = [NSURL URLWithString:[@"abplus:convert?" stringByAppendingString:[all componentsJoinedByString:@"&"]]];
+    if (url) [self open:@[url]];
+}
 
 - (void)openFolder:(id)sender {
     NSURL *folder = FIFinderSyncController.defaultController.targetedURL;

@@ -71,6 +71,7 @@ struct Facts {
 
 unsafe extern "C" {
     fn model_convert(path: *const c_char, extension: *const c_char, files: *const File, count: usize, out: *const c_char) -> *mut c_char;
+    fn model_write(from: *const c_char, kind: *const c_char, out: *const c_char) -> *mut c_char;
     fn model_read(path: *const c_char) -> *mut c_void;
     fn model_drop(scene: *mut c_void);
     fn model_about(scene: *mut c_void, out: *mut Facts) -> *mut c_char;
@@ -121,10 +122,47 @@ fn convert(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     taken(unsafe { model_convert(path.as_ptr(), ext.as_ptr(), files.as_ptr(), files.len(), out.as_ptr()) }).map_or(Ok(()), Err)
 }
 
-/// What the process that reads a model does: `--read-model EXTENSION FILE OUT`. Says on its output why it can't.
+/// Writes the model at `path` as `out`, whose ending says the type. The scene between them is beside `out`.
+fn rewrite(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
+    let scene = out.with_extension("scene");
+    convert(path, ext, &scene)?;
+    let c = |s: &OsStr| CString::new(s.as_bytes()).map_err(|e| e.to_string());
+    let (from, kind, to) = (c(scene.as_os_str())?, c(out.extension().unwrap_or_default())?, c(out.as_os_str())?);
+    // SAFETY: all of these outlive the call.
+    let done = taken(unsafe { model_write(from.as_ptr(), kind.as_ptr(), to.as_ptr()) }).map_or(Ok(()), Err);
+    let _ = fs::remove_file(scene);
+    done
+}
+
+/// Writes a model as another type, in a folder that holds nothing else.
+pub fn write(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
+    if fs::metadata(path).is_ok_and(|m| m.len() > LARGEST) {
+        return Err("This model is larger than 1 GB, which is too much to convert".into());
+    }
+    if cfg!(test) {
+        return rewrite(path, ext, out);
+    }
+    if out.extension().is_none_or(|e| e != "usdz") {
+        return run(path, ext, out, true);
+    }
+    // macOS names a file for its own use after this one, in a folder that all programs share.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = format!("abplus-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let own = out.with_file_name(format!("{name}.usdz"));
+    let done = run(path, ext, &own, true);
+    let _ = fs::remove_file(env::temp_dir().join(format!("{name}.usdc")));
+    done.and_then(|()| fs::rename(own, out).map_err(|e| e.to_string()))
+}
+
+/// What the process that reads a model does: `--read-model EXTENSION FILE OUT`, with `write` at the end to make another type
+/// of model instead of a scene. Says on its output why it can't.
 pub fn help(args: &[OsString]) -> i32 {
-    let [ext, path, out] = args else { return 2 };
-    match convert(path.as_ref(), &ext.to_string_lossy(), out.as_ref()) {
+    let done = match args {
+        [ext, path, out] => convert(path.as_ref(), &ext.to_string_lossy(), out.as_ref()),
+        [ext, path, out, _] => rewrite(path.as_ref(), &ext.to_string_lossy(), out.as_ref()),
+        _ => return 2,
+    };
+    match done {
         Ok(()) => 0,
         Err(why) => {
             print!("{why}");
@@ -145,20 +183,36 @@ fn converted(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     if cfg!(test) {
         return convert(path, ext, out);
     }
+    run(path, ext, out, false)
+}
+
+/// The process may write only the file `out`, or with `folder` what is in its folder.
+fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
     let rules = "(version 1)(allow default)(deny network*)(deny file-write* (subpath \"/\"))(allow file-write* (literal (param \"OUT\")))\
-                 (allow file-write* (subpath \"/dev\"))";
+                 (allow file-write* (subpath (param \"FOLDER\")))(allow file-write* (subpath \"/dev\"))";
+    // Where macOS puts a USDZ together, whatever `TMPDIR` says.
+    let more = if folder {
+        "(allow file-write* (regex #\"^/private/var/folders/[^/]+/[^/]+/T/(TemporaryItems($|/NSIRD_)|abplus-[0-9]+-[0-9]+[.]usd))\"))"
+    } else {
+        ""
+    };
     // macOS knows the folder for temporary files under a longer name.
     let real = out.parent().and_then(|p| p.canonicalize().ok()).zip(out.file_name()).map_or(out.to_owned(), |(p, n)| p.join(n));
     let mut param = OsString::from("OUT=");
     param.push(&real);
+    let mut around = OsString::from("FOLDER=");
+    around.push(if folder { real.parent().unwrap_or(&real) } else { &real });
     let mut child = Command::new("/usr/bin/sandbox-exec")
         .arg("-D")
         .arg(param)
-        .args(["-p", rules])
+        .arg("-D")
+        .arg(around)
+        .args(["-p", &format!("{rules}{more}")])
         .arg(me)
         .args([HELPER, ext])
         .args([path, &real])
+        .args(folder.then_some("write"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

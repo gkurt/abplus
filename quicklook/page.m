@@ -10,7 +10,7 @@
 uint64_t ev_open(const uint8_t *file, size_t len, const uint8_t *name, size_t name_len, uint64_t sheet, uint32_t mode);
 void ev_close(uint64_t doc);
 uint64_t ev_info(uint64_t doc, const uint8_t *file, size_t len, uint8_t *out, size_t out_len);
-uint64_t ev_rows(uint64_t doc, const uint8_t *file, size_t len, uint64_t first, uint64_t count, uint8_t *out, size_t out_len);
+uint64_t ev_rows(uint64_t doc, const uint8_t *file, size_t len, uint64_t first, uint64_t count, uint32_t whole, uint8_t *out, size_t out_len);
 uint64_t ev_unpack_start(const uint8_t *file, size_t len, uint8_t *out, size_t out_len);
 uint64_t ev_tree(const uint8_t *text, size_t len, const uint8_t *name, size_t name_len);
 void ev_tree_close(uint64_t tree);
@@ -243,7 +243,7 @@ static NSData *table(Input *in, NSData *data, BOOL cut) {
     uint64_t doc = ev_open(file, len, name, strlen((const char *)name), 0, 0);
     if (blood_last_trap_code() != 0) return nil;
     NSData *info = fill(^(uint8_t *out, size_t n) { return ev_info(doc, file, len, out, n); });
-    NSData *rows = fill(^(uint8_t *out, size_t n) { return ev_rows(doc, file, len, 0, MAX_ROWS, out, n); });
+    NSData *rows = fill(^(uint8_t *out, size_t n) { return ev_rows(doc, file, len, 0, MAX_ROWS, 0, out, n); });
     ev_close(doc);
     Reader r = {info.bytes, (const uint8_t *)info.bytes + info.length};
     if (!info || !rows || take(&r, 1) != 0) return nil;
@@ -459,7 +459,7 @@ static NSData *dump(Input *in, NSString *format, NSString *why) {
     NSData *head = [in.data subdataWithRange:NSMakeRange(0, MIN(in.data.length, HEX_HEAD))];
     const uint8_t *file = head.bytes;
     uint64_t doc = ev_open(file, head.length, (const uint8_t *)"", 0, 0, 2);
-    NSData *rows = fill(^(uint8_t *out, size_t n) { return ev_rows(doc, file, head.length, 0, HEX_HEAD / 16, out, n); });
+    NSData *rows = fill(^(uint8_t *out, size_t n) { return ev_rows(doc, file, head.length, 0, HEX_HEAD / 16, 0, out, n); });
     ev_close(doc);
     NSString *size = size_text(in.size);
     BOOL cut = in.cut || head.length < in.data.length;

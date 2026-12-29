@@ -1,7 +1,7 @@
 //! JSON, YAML and other data and config files as a tree of keys and values that folds.
 //! The Blood core reads the file (`core/tree.blood`), this keeps what is open and draws it.
 
-mod syntax;
+pub mod syntax;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -304,14 +304,14 @@ impl Data {
     }
 }
 
-fn is_json_number(v: &str) -> bool {
+pub fn is_json_number(v: &str) -> bool {
     let u = v.strip_prefix('-').unwrap_or(v).as_bytes();
     let whole = u.iter().take_while(|b| b.is_ascii_digit()).count();
     // Rust reads more than JSON does, but not the other way round.
     whole > 0 && (whole == 1 || u[0] != b'0') && u.get(whole) != Some(&b'_') && !v.ends_with('.') && !v.contains(".e") && v.parse::<f64>().is_ok()
 }
 
-fn quote(v: &str, out: &mut String) {
+pub fn quote(v: &str, out: &mut String) {
     out.push('"');
     for c in v.chars() {
         match c {

@@ -1058,3 +1058,304 @@ void model_close(void *model) {
         [m->view removeFromSuperview];
     }
 }
+
+// Writing a model as another type
+
+/// Triangles of one material: places, directions and colour.
+@interface AbPiece : NSObject {
+@public
+    NSMutableData *places, *turns;
+    float colour[4];
+}
+@end
+
+@implementation AbPiece
+@end
+
+/// All the triangles of a scene, sorted by their colour. `moved` turns the third axis up or down as the new file wants it.
+static NSArray<AbPiece *> *pieces_of(SCNScene *scene, SCNMatrix4 moved) {
+    NSMutableDictionary<NSString *, AbPiece *> *all = [NSMutableDictionary new];
+    NSMutableArray<AbPiece *> *order = [NSMutableArray new];
+    every(scene.rootNode, ^(SCNNode *node) {
+        SCNGeometry *g = node.geometry;
+        SCNGeometrySource *v = [g geometrySourcesForSemantic:SCNGeometrySourceSemanticVertex].firstObject;
+        if (!v || node.hidden || v.bytesPerComponent != 4 || !v.floatComponents || v.componentsPerVector < 3) return;
+        SCNMatrix4 m = SCNMatrix4Mult(node.worldTransform, moved);
+        // A mirrored part has its triangles the wrong way round.
+        double turned = m.m11 * (m.m22 * m.m33 - m.m23 * m.m32) - m.m12 * (m.m21 * m.m33 - m.m23 * m.m31) + m.m13 * (m.m21 * m.m32 - m.m22 * m.m31);
+        const uint8_t *from = v.data.bytes;
+        for (NSUInteger e = 0; e < g.geometryElements.count; e++) {
+            SCNGeometryElement *element = g.geometryElements[e];
+            SCNMaterial *material = g.materials.count ? g.materials[e % g.materials.count] : nil;
+            float c[4] = { 0.8f, 0.8f, 0.8f, 1 };
+            NSColor *colour = [material.diffuse.contents isKindOfClass:NSColor.class] ? [material.diffuse.contents colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+            if (colour) for (int i = 0; i < 3; i++) c[i] = (float)(i == 0 ? colour.redComponent : i == 1 ? colour.greenComponent : colour.blueComponent);
+            if (material && material.transparency < 1) c[3] = (float)material.transparency;
+            NSString *key = [NSString stringWithFormat:@"%.3f %.3f %.3f %.3f", c[0], c[1], c[2], c[3]];
+            AbPiece *piece = all[key];
+            if (!piece) {
+                piece = all[key] = [AbPiece new];
+                piece->places = [NSMutableData new];
+                piece->turns = [NSMutableData new];
+                memcpy(piece->colour, c, sizeof c);
+                [order addObject:piece];
+            }
+            const uint8_t *index = element.data.bytes;
+            NSInteger each = element.bytesPerIndex, length = (NSInteger)element.data.length / MAX(each, 1), count = element.primitiveCount;
+            uint32_t (^at)(NSInteger) = ^uint32_t(NSInteger i) {
+                if (i < 0 || i >= length) return UINT32_MAX;
+                return each == 1 ? index[i] : each == 2 ? ((const uint16_t *)index)[i] : ((const uint32_t *)index)[i];
+            };
+            void (^put)(uint32_t, uint32_t, uint32_t) = ^(uint32_t a, uint32_t b, uint32_t d) {
+                uint32_t corners[3] = { a, turned < 0 ? d : b, turned < 0 ? b : d };
+                float p[9];
+                for (int i = 0; i < 3; i++) {
+                    if (corners[i] >= (NSUInteger)v.vectorCount) return;
+                    size_t place = (size_t)(v.dataOffset + v.dataStride * (NSInteger)corners[i]);
+                    if (place + 12 > v.data.length) return;
+                    float q[3];
+                    memcpy(q, from + place, 12);
+                    p[i * 3] = (float)(q[0] * m.m11 + q[1] * m.m21 + q[2] * m.m31 + m.m41);
+                    p[i * 3 + 1] = (float)(q[0] * m.m12 + q[1] * m.m22 + q[2] * m.m32 + m.m42);
+                    p[i * 3 + 2] = (float)(q[0] * m.m13 + q[1] * m.m23 + q[2] * m.m33 + m.m43);
+                }
+                for (int i = 0; i < 9; i++) if (!isfinite(p[i])) return;
+                float x[3] = { p[3] - p[0], p[4] - p[1], p[5] - p[2] }, y[3] = { p[6] - p[0], p[7] - p[1], p[8] - p[2] };
+                float n[3] = { x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0] };
+                float size = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (!(size > 0)) return;
+                for (int i = 0; i < 3; i++) n[i] /= size;
+                [piece->places appendBytes:p length:36];
+                [piece->turns appendBytes:n length:12];
+            };
+            if (element.primitiveType == SCNGeometryPrimitiveTypeTriangles) {
+                for (NSInteger i = 0; i < count; i++) put(at(i * 3), at(i * 3 + 1), at(i * 3 + 2));
+            } else if (element.primitiveType == SCNGeometryPrimitiveTypeTriangleStrip) {
+                for (NSInteger i = 0; i < count; i++) put(at(i), at(i + 1 + (i & 1)), at(i + 2 - (i & 1)));
+            } else if (element.primitiveType == SCNGeometryPrimitiveTypePolygon) {
+                for (NSInteger i = 0, from = count; i < count; from += at(i), i++) {
+                    if (at(i) == UINT32_MAX) break;
+                    for (NSInteger k = 1; k + 1 < (NSInteger)at(i); k++) put(at(from), at(from + k), at(from + k + 1));
+                }
+            }
+        }
+    });
+    NSMutableArray *full = [NSMutableArray new];
+    for (AbPiece *p in order) if (p->places.length) [full addObject:p];
+    return full;
+}
+
+static void line(NSMutableData *out, NSString *format, ...) {
+    va_list all;
+    va_start(all, format);
+    [out appendData:[[[NSString alloc] initWithFormat:format arguments:all] dataUsingEncoding:NSUTF8StringEncoding]];
+    va_end(all);
+}
+
+/// Corners that are in the same place, as one. Returns the places, and the corner of each triangle in `order`.
+static NSData *shared(NSData *places, NSMutableData *order) {
+    NSMutableData *out = [NSMutableData new];
+    NSMutableDictionary<NSData *, NSNumber *> *seen = [NSMutableDictionary new];
+    for (NSUInteger i = 0; i < places.length / 12; i++) {
+        @autoreleasepool {
+            NSData *key = [NSData dataWithBytes:(const char *)places.bytes + i * 12 length:12];
+            NSNumber *had = seen[key];
+            if (!had) {
+                had = seen[key] = @(out.length / 12);
+                [out appendData:key];
+            }
+            uint32_t n = had.unsignedIntValue;
+            [order appendBytes:&n length:4];
+        }
+    }
+    return out;
+}
+
+static float bright(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
+
+static NSData *write_glb(NSArray<AbPiece *> *pieces) {
+    NSMutableData *body = [NSMutableData new];
+    NSMutableArray *views = [NSMutableArray new], *lists = [NSMutableArray new], *materials = [NSMutableArray new], *parts = [NSMutableArray new];
+    for (AbPiece *p in pieces) {
+        NSUInteger count = p->places.length / 12;
+        float low[3] = { INFINITY, INFINITY, INFINITY }, high[3] = { -INFINITY, -INFINITY, -INFINITY };
+        const float *f = p->places.bytes;
+        for (NSUInteger i = 0; i < count * 3; i++) low[i % 3] = fminf(low[i % 3], f[i]), high[i % 3] = fmaxf(high[i % 3], f[i]);
+        [views addObject:@{ @"buffer" : @0, @"byteOffset" : @(body.length), @"byteLength" : @(p->places.length), @"target" : @34962 }];
+        [body appendData:p->places];
+        [views addObject:@{ @"buffer" : @0, @"byteOffset" : @(body.length), @"byteLength" : @(p->places.length), @"target" : @34962 }];
+        for (NSUInteger i = 0; i < count; i++) [body appendBytes:(const char *)p->turns.bytes + i / 3 * 12 length:12];
+        [lists addObject:@{ @"bufferView" : @(views.count - 2), @"componentType" : @5126, @"count" : @(count), @"type" : @"VEC3", @"min" : @[ @(low[0]), @(low[1]), @(low[2]) ], @"max" : @[ @(high[0]), @(high[1]), @(high[2]) ] }];
+        [lists addObject:@{ @"bufferView" : @(views.count - 1), @"componentType" : @5126, @"count" : @(count), @"type" : @"VEC3" }];
+        NSMutableDictionary *m = [@{ @"doubleSided" : @YES, @"pbrMetallicRoughness" : @{ @"baseColorFactor" : @[ @(bright(p->colour[0])), @(bright(p->colour[1])), @(bright(p->colour[2])), @(p->colour[3]) ], @"metallicFactor" : @0, @"roughnessFactor" : @0.7 } } mutableCopy];
+        if (p->colour[3] < 1) m[@"alphaMode"] = @"BLEND";
+        [parts addObject:@{ @"attributes" : @{ @"POSITION" : @(lists.count - 2), @"NORMAL" : @(lists.count - 1) }, @"material" : @(materials.count) }];
+        [materials addObject:m];
+    }
+    NSMutableData *json = [[NSJSONSerialization dataWithJSONObject:@{
+        @"asset" : @{ @"version" : @"2.0", @"generator" : @"AB+" }, @"scene" : @0, @"scenes" : @[ @{ @"nodes" : @[ @0 ] } ], @"nodes" : @[ @{ @"mesh" : @0 } ],
+        @"meshes" : @[ @{ @"primitives" : parts } ], @"materials" : materials, @"accessors" : lists, @"bufferViews" : views, @"buffers" : @[ @{ @"byteLength" : @(body.length) } ],
+    } options:0 error:nil] mutableCopy];
+    while (json.length % 4) [json appendBytes:" " length:1];
+    NSMutableData *out = [NSMutableData new];
+    uint32_t head[5] = { 0x46546C67, 2, (uint32_t)(28 + json.length + body.length), (uint32_t)json.length, 0x4E4F534A }, next[2] = { (uint32_t)body.length, 0x004E4942 };
+    [out appendBytes:head length:20];
+    [out appendData:json];
+    [out appendBytes:next length:8];
+    [out appendData:body];
+    return out;
+}
+
+static NSData *write_stl(NSArray<AbPiece *> *pieces) {
+    NSMutableData *out = [NSMutableData dataWithLength:84];
+    uint32_t count = 0;
+    for (AbPiece *p in pieces) {
+        NSUInteger n = p->places.length / 36;
+        for (NSUInteger i = 0; i < n; i++) {
+            [out appendBytes:(const char *)p->turns.bytes + i * 12 length:12];
+            [out appendBytes:(const char *)p->places.bytes + i * 36 length:36];
+            [out appendBytes:"\0" length:2];
+        }
+        count += n;
+    }
+    memcpy(out.mutableBytes, "Written by AB+", 14);
+    memcpy((char *)out.mutableBytes + 80, &count, 4);
+    return out;
+}
+
+static NSData *write_ply(NSArray<AbPiece *> *pieces) {
+    NSMutableData *corners = [NSMutableData new], *faces = [NSMutableData new];
+    uint32_t base = 0, count = 0;
+    for (AbPiece *p in pieces) {
+        NSMutableData *order = [NSMutableData new];
+        NSData *places = shared(p->places, order);
+        uint8_t c[3] = { (uint8_t)(p->colour[0] * 255 + 0.5f), (uint8_t)(p->colour[1] * 255 + 0.5f), (uint8_t)(p->colour[2] * 255 + 0.5f) };
+        for (NSUInteger i = 0; i < places.length / 12; i++) {
+            [corners appendBytes:(const char *)places.bytes + i * 12 length:12];
+            [corners appendBytes:c length:3];
+        }
+        const uint32_t *o = order.bytes;
+        for (NSUInteger i = 0; i < order.length / 12; i++, count++) {
+            uint32_t face[3] = { o[i * 3] + base, o[i * 3 + 1] + base, o[i * 3 + 2] + base };
+            [faces appendBytes:"\3" length:1];
+            [faces appendBytes:face length:12];
+        }
+        base += places.length / 12;
+    }
+    NSMutableData *out = [NSMutableData new];
+    line(out, @"ply\nformat binary_little_endian 1.0\ncomment Written by AB+\nelement vertex %u\nproperty float x\nproperty float y\nproperty float z\n"
+              @"property uchar red\nproperty uchar green\nproperty uchar blue\nelement face %u\nproperty list uchar uint vertex_indices\nend_header\n", base, count);
+    [out appendData:corners];
+    [out appendData:faces];
+    return out;
+}
+
+/// Wavefront, whose colours are in a file of their own.
+static NSData *write_obj(NSArray<AbPiece *> *pieces, NSString *colours, NSMutableData *materials) {
+    NSMutableData *out = [NSMutableData new];
+    line(out, @"# Written by AB+\nmtllib %@\n", colours);
+    uint32_t base = 1;
+    for (NSUInteger k = 0; k < pieces.count; k++) {
+        AbPiece *p = pieces[k];
+        line(materials, @"newmtl colour_%lu\nKd %.4f %.4f %.4f\nd %.3f\n\n", k + 1, p->colour[0], p->colour[1], p->colour[2], p->colour[3]);
+        NSMutableData *order = [NSMutableData new];
+        NSData *places = shared(p->places, order);
+        const float *f = places.bytes;
+        line(out, @"o part_%lu\nusemtl colour_%lu\n", k + 1, k + 1);
+        for (NSUInteger i = 0; i < places.length / 12; i++) @autoreleasepool { line(out, @"v %.7g %.7g %.7g\n", f[i * 3], f[i * 3 + 1], f[i * 3 + 2]); }
+        const uint32_t *o = order.bytes;
+        for (NSUInteger i = 0; i < order.length / 12; i++) @autoreleasepool { line(out, @"f %u %u %u\n", o[i * 3] + base, o[i * 3 + 1] + base, o[i * 3 + 2] + base); }
+        base += places.length / 12;
+    }
+    return out;
+}
+
+/// The part of a 3MF file that has the shapes. The caller puts it in its ZIP.
+static NSData *write_3mf(NSArray<AbPiece *> *pieces, NSString *unit) {
+    NSMutableData *out = [NSMutableData new];
+    line(out, @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"%@\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"><resources><basematerials id=\"1\">", unit);
+    for (AbPiece *p in pieces) line(out, @"<base name=\"colour\" displaycolor=\"#%02X%02X%02X%02X\"/>", (int)(p->colour[0] * 255 + 0.5f), (int)(p->colour[1] * 255 + 0.5f), (int)(p->colour[2] * 255 + 0.5f), (int)(p->colour[3] * 255 + 0.5f));
+    line(out, @"</basematerials>");
+    for (NSUInteger k = 0; k < pieces.count; k++) {
+        NSMutableData *order = [NSMutableData new];
+        NSData *places = shared(pieces[k]->places, order);
+        const float *f = places.bytes;
+        line(out, @"<object id=\"%lu\" type=\"model\" pid=\"1\" pindex=\"%lu\"><mesh><vertices>", k + 2, k);
+        for (NSUInteger i = 0; i < places.length / 12; i++) @autoreleasepool { line(out, @"<vertex x=\"%.7g\" y=\"%.7g\" z=\"%.7g\"/>", f[i * 3], f[i * 3 + 1], f[i * 3 + 2]); }
+        line(out, @"</vertices><triangles>");
+        const uint32_t *o = order.bytes;
+        for (NSUInteger i = 0; i < order.length / 12; i++) @autoreleasepool {
+            if (o[i * 3] != o[i * 3 + 1] && o[i * 3 + 1] != o[i * 3 + 2] && o[i * 3] != o[i * 3 + 2]) line(out, @"<triangle v1=\"%u\" v2=\"%u\" v3=\"%u\"/>", o[i * 3], o[i * 3 + 1], o[i * 3 + 2]);
+        }
+        line(out, @"</triangles></mesh></object>");
+    }
+    line(out, @"</resources><build>");
+    for (NSUInteger k = 0; k < pieces.count; k++) line(out, @"<item objectid=\"%lu\"/>", k + 2);
+    line(out, @"</build></model>");
+    return out;
+}
+
+/// Whether the file has a model in it, and not just its pictures.
+static BOOL has_model(NSURL *file) {
+    NSData *data = [NSData dataWithContentsOfURL:file];
+    for (NSString *ending in @[ @".usdc", @".usda", @".usd" ]) {
+        if ([data rangeOfData:[ending dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, data.length)].length) return YES;
+    }
+    return NO;
+}
+
+/// Writes the scene in the file `from`, which `model_convert` made, as `type` to the path `out`. Returns nothing, or why not,
+/// which the caller frees.
+char *model_write(const char *from, const char *type, const char *out) {
+    @autoreleasepool {
+        @try {
+            NSError *why = nil;
+            NSData *data = [NSData dataWithContentsOfFile:@(from) options:0 error:&why];
+            SCNScene *scene = data ? [NSKeyedUnarchiver unarchivedObjectOfClass:SCNScene.class fromData:data error:&why] : nil;
+            if (!scene) return strdup("it is damaged");
+            NSString *kind = @(type);
+            NSURL *to = [NSURL fileURLWithPath:@(out)];
+            NSArray<NSString *> *facts = [scene.rootNode.name ?: @"" componentsSeparatedByString:@"\t"];
+            BOOL upright = ![facts.lastObject isEqual:@"0"];
+            if ([@[ @"usdz", @"dae", @"scn" ] containsObject:kind]) {
+                // These have the second axis up.
+                if (!upright) {
+                    SCNNode *turned = [SCNNode node];
+                    for (SCNNode *n in scene.rootNode.childNodes.copy) [turned addChildNode:n];
+                    turned.eulerAngles = SCNVector3Make(-M_PI_2, 0, 0);
+                    [scene.rootNode addChildNode:turned];
+                }
+                __block NSError *failed = nil;
+                BOOL ok = [scene writeToURL:to options:nil delegate:nil progressHandler:^(float done, NSError *e, BOOL *stop) { if (e) failed = e; }];
+                // It can write only the pictures and call that a success.
+                if ([kind isEqual:@"usdz"] && !has_model(to)) return strdup("macOS can't write this model as USDZ");
+                if (ok && !failed && [NSFileManager.defaultManager fileExistsAtPath:to.path]) return NULL;
+                return strdup((failed.localizedDescription ?: @"macOS can't write this type").UTF8String);
+            }
+            // Printers have the third axis up, and everything else the second.
+            BOOL third = [@[ @"stl", @"3mf", @"ply" ] containsObject:kind];
+            SCNMatrix4 moved = third == !upright ? SCNMatrix4Identity : SCNMatrix4MakeRotation(third ? M_PI_2 : -M_PI_2, 1, 0, 0);
+            // glTF counts in metres, and programs for printers take STL for millimetres.
+            double metres = [@{ @"m" : @1, @"cm" : @0.01, @"mm" : @0.001, @"in" : @0.0254, @"ft" : @0.3048, @"µm" : @1e-6 }[facts.firstObject ?: @""] doubleValue];
+            double size = metres == 0 ? 1 : [kind isEqual:@"glb"] ? metres : [kind isEqual:@"stl"] ? metres * 1000 : 1;
+            moved = SCNMatrix4Mult(moved, SCNMatrix4MakeScale(size, size, size));
+            NSArray *pieces = pieces_of(scene, moved);
+            if (!pieces.count) return strdup("it has no surfaces, only points or lines");
+            NSData *done = nil;
+            if ([kind isEqual:@"stl"]) done = write_stl(pieces);
+            else if ([kind isEqual:@"ply"]) done = write_ply(pieces);
+            else if ([kind isEqual:@"glb"]) done = write_glb(pieces);
+            else if ([kind isEqual:@"3mf"]) done = write_3mf(pieces, @{ @"m" : @"meter", @"cm" : @"centimeter", @"in" : @"inch", @"ft" : @"foot", @"µm" : @"micron" }[facts.firstObject] ?: @"millimeter");
+            else if ([kind isEqual:@"obj"]) {
+                NSURL *colours = [to.URLByDeletingPathExtension URLByAppendingPathExtension:@"mtl"];
+                NSMutableData *materials = [NSMutableData new];
+                done = write_obj(pieces, colours.lastPathComponent, materials);
+                if (![materials writeToURL:colours options:0 error:&why]) return strdup(why.localizedDescription.UTF8String);
+            }
+            if (!done) return strdup("this type can't be written");
+            return [done writeToURL:to options:0 error:&why] ? NULL : strdup(why.localizedDescription.UTF8String);
+        } @catch (NSException *e) {
+            return strdup((e.reason ?: @"it is damaged").UTF8String);
+        }
+    }
+}

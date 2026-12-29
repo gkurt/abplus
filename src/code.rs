@@ -38,6 +38,11 @@ const FOLD: f32 = 18.0;
 /// Whether lines wrap, for the next file too.
 static WRAP: AtomicBool = AtomicBool::new(false);
 
+/// The language of a file by its name, or nothing.
+pub fn language(name: &str) -> String {
+    text::language(name).unwrap_or_default().to_string()
+}
+
 /// Whether a file of this name is source code in a known language.
 pub fn reads(name: &str) -> bool {
     text::language(name).is_some()

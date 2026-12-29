@@ -1,0 +1,33 @@
+#!/bin/sh
+# Converts every sample to every type that it can become, through the command line, as printing needs a process of its own.
+# `./convert.sh FOLDER` keeps the new files in FOLDER.
+set -eu
+cd "$(dirname "$0")"
+abp="$PWD/target/release/abp"
+out="${1:-}"
+if [ -z "$out" ]; then
+  out=$(mktemp -d "${TMPDIR:-/tmp}/abplus-convert.XXXXXX")
+  trap 'rm -rf "$out"' EXIT
+fi
+export abp out
+
+for f in samples/*; do
+  # A damaged file, a locked one, and bytes without a type.
+  case "$f" in
+    */broken.json | */locked.zip | */raw.bin) continue ;;
+  esac
+  for type in $("$abp" --convert types "$f" | sed 's/^.*: //'); do printf '%s\0%s\0' "$f" "$type"; done
+done >"$out/jobs"
+
+# shellcheck disable=SC2016
+xargs -0 -n 2 -P 6 sh -c '
+  dir="$out/$(basename "$0")/$1"
+  mkdir -p "$dir"
+  if ! said=$("$abp" --convert "$1" --to "$dir" "$0" 2>&1 >/dev/null); then echo "$0 to $1: $said"; fi
+  if [ -z "$(find "$dir" -type f)" ] || [ -n "$(find "$dir" -type f -empty)" ]; then echo "$0 to $1: a file is missing or empty"; fi
+' <"$out/jobs" >"$out/failed"
+if [ -s "$out/failed" ]; then
+  cat "$out/failed"
+  exit 1
+fi
+echo "Every sample converts to every type it can become."

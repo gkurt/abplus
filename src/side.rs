@@ -397,6 +397,9 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
         Kind::Missing => menu,
     };
     menu = menu.item(item(if starred { "Remove from Favorites" } else { "Add to Favorites" }, |s, _, p, _| s.star(p))).separator();
+    if m.kind == Kind::File {
+        menu = menu.item(item("Convert…", |s, w, p, _| s.ask_convert(w, vec![p.to_owned()]))).separator();
+    }
     if m.kind != Kind::Missing {
         menu = menu.item(item("Reveal in Finder", |s, w, p, tx| {
             if let Err(e) = tx.reveal_path(p) {
