@@ -150,3 +150,74 @@ pub fn ev_tree_take(tree: u64, mut nodes: [Node], mut marks: [Mark], mut extra: 
     let _ = std.slice.copy_from(mut marks, t.marks.view_of())
     let _ = std.slice.copy_bytes(mut extra, t.extra.view_of())
 }
+
+// Archives ---------------------------------------------------------------------------------------
+
+/// Lists the files in an archive, for `ev_archive_take` to copy out. Its note is in the document that `ev_open` makes.
+@export("ev_archive")
+pub fn ev_archive(file: [u8]) -> u64 {
+    let b = std.bytes.Bytes.new()
+    let list = try { list_archive(file)? } catch { ListingError.Bad(why) => {
+        put(mut b, std.bytes.of_str(why))
+        return std.hot.box_new_shared<std.bytes.Bytes>(move b)
+    } }
+    put(mut b, b"")
+    b.push_byte(if list.zip { 1 } else { 0 })
+    b.push_u64_le(list.members.len())
+    for m in list.members {
+        put(mut b, std.bytes.of_str(m.path))
+        put(mut b, std.bytes.of_str(m.link))
+        b.push_byte(match m.kind { .File => 0, .Folder => 1, .Link => 2, .HardLink => 3 })
+        b.push_u64_le(m.size)
+        b.push_u64_le(m.packed)
+        b.push_u64_le(m.at)
+        b.push_u32_le(m.method)
+        b.push_u64_le(m.time.to_u64())
+        b.push_u32_le(m.crc)
+    }
+    std.hot.box_new_shared<std.bytes.Bytes>(move b)
+}
+
+/// Copies out what `ev_archive` made and frees it, once there is room for it.
+@export("ev_archive_take")
+pub fn ev_archive_take(list: u64, mut out: [u8]) -> u64 {
+    let len = std.hot.with_box<std.bytes.Bytes, u64>(list, { b => b.len() })
+    if len <= out.len {
+        let b = std.hot.box_into_inner<std.bytes.Bytes>(list)
+        let _ = std.slice.copy_bytes(mut out, b.view_of())
+    }
+    len
+}
+
+/// Unpacks one file of an archive. `ev_unpacked_close` frees it.
+@export("ev_unpack")
+pub fn ev_unpack(file: [u8], zip: u32, at: u64, packed: u64, size: u64, method: u32, crc: u32) -> u64 {
+    std.hot.box_new_shared<Unpacked>(unpack(file, zip != 0, at, packed, size, method, crc))
+}
+
+/// The error, whether the bytes are apart from the archive's own, their place there, and how many they are.
+@export("ev_unpacked_info")
+pub fn ev_unpacked_info(one: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Unpacked, Vec<u8>>(one, { u =>
+        let b = std.bytes.Bytes.new()
+        put(mut b, std.bytes.of_str(u.error))
+        b.push_byte(if u.bytes is .Some(_) { 1 } else { 0 })
+        b.push_u64_le(u.at)
+        b.push_u64_le(u.len)
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// Copies a part of the bytes, so that a large file isn't in memory twice.
+@export("ev_unpacked_part")
+pub fn ev_unpacked_part(one: u64, from: u64, mut out: [u8]) {
+    let len = out.len
+    let part = std.hot.with_box<Unpacked, Vec<u8>>(one, { u =>
+        if u.bytes is .Some(own) { own.view_of()[from..from + len].to_vec() } else { [] }
+    })
+    let _ = std.slice.copy_bytes(mut out, part)
+}
+
+@export("ev_unpacked_close")
+pub fn ev_unpacked_close(one: u64) { let _ = std.hot.try_box_drop<Unpacked>(one) }

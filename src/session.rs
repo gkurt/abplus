@@ -9,11 +9,11 @@ use std::time::Duration;
 use rune::Tx;
 use rune_kit::{DockAxis, DockLayout, DockNode};
 
-use crate::State;
 use crate::pane::{Later, Pane, PaneId, next_version};
 use crate::settings::side_file;
 use crate::viewer::Viewer;
 use crate::window::{Place, Tab, WinId};
+use crate::{State, archive};
 
 /// Files that "Go to File" offers first.
 const RECENT: usize = 50;
@@ -137,10 +137,14 @@ impl State {
     fn print_session(&self) -> String {
         let mut out = String::new();
         for w in &self.windows {
-            // Tabs with nothing in them, and names that would break the format, stay out.
+            // Tabs with nothing in them stay out, and so do names that would break the format and files that go when the app
+            // quits because they are from an archive.
             let whole = |t: &&Tab| {
                 let ok = |id: &&PaneId| {
-                    self.pane(**id).and_then(Pane::path).and_then(|p| p.to_str()).is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t']))
+                    self.pane(**id)
+                        .and_then(Pane::path)
+                        .and_then(|p| p.to_str())
+                        .is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t']) && archive::origin(p.as_ref()).is_none())
                 };
                 !t.layout.is_empty() && t.layout.panes().iter().all(ok)
             };
@@ -186,6 +190,8 @@ impl State {
             Session::save(&self.print_session());
         }
         self.quitting = true;
+        // Rune keeps one handler for this, so what else has to happen at the end goes here too.
+        archive::leave();
     }
 
     fn fill(&mut self, w: WinId, saved: SavedWindow) {
@@ -221,6 +227,9 @@ impl State {
     }
 
     pub fn note_recent(&mut self, path: &std::path::Path) {
+        if archive::origin(path).is_some() {
+            return;
+        }
         self.recent.retain(|r| r != path);
         self.recent.insert(0, path.to_owned());
         self.recent.truncate(RECENT);

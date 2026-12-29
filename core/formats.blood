@@ -3,7 +3,7 @@
 namespace viewcore
 
 priv fn damaged(file: [u8], format: str, why: str) -> Doc {
-    let d = plain(.Text, format, if is_text(file) { .Lines { starts: line_starts(file) } } else { .Hex })
+    let d = if is_text(file) { plain(.Text, format, .Lines { starts: line_starts(file) }) } else { plain(.Text, "${format}, as binary", .Hex) }
     d.note = "This ${format} file can't be read: ${why}"
     d
 }
@@ -89,55 +89,46 @@ priv fn mark_numbers(mut d: Doc, file: [u8]) {
 // Archives ---------------------------------------------------------------------------------------
 
 pub fn open_tar(file: [u8]) -> Doc {
+    let list = list_tar(file)
     let grid = Grid.new()
-    let reader = tar.Reader.with_options(tar.Options.raw())
-    reader.push(file)
-    reader.finish()
-    let note = ""
-    try {
-        loop {
-            match reader.next()? {
-                .Entry { header } => {
-                    grid.text(header.path)
-                    grid.text("${header.size}")
-                    grid.text(match header.kind { .Regular => "File", .Directory => "Folder", .Symlink => "Link", .Hardlink => "Hard link" })
-                    grid.text(header.link)
-                }
-                .Data { .. } => { let _ = reader.skip_data() }
-                .EntryEnd => {}
-                .End | .NeedMore => break
-            }
-        }
-    } catch { e => { note = "The archive is damaged after these files: ${std.text.show(e)}" } }
+    for m in list.members {
+        grid.text(m.path)
+        grid.text("${m.size}")
+        grid.text(match m.kind { .File => "File", .Folder => "Folder", .Link => "Link", .HardLink => "Hard link" })
+        grid.text(m.link)
+    }
     let d = grid.finish("TAR archive", ["Name", "Size#", "Kind", "Link to"])
-    d.note = note
+    d.note = list.note.clone()
     d
 }
 
 pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
-    let opts = zip.Options.default()
-    opts.max_archive_bytes = 4_294_967_296
-    opts.max_entry_bytes = 1_073_741_824
-    opts.max_inflated_bytes = 1_099_511_627_776
-    opts.max_entries = 1_000_000
-    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "ZIP", std.text.show(e)) } }
+    let list = try { list_zip(file)? } catch { ListingError.Bad(why) => { return damaged(file, "ZIP", why) } }
     match extension(name) {
         "docx" => return plain(.ForeignText, "Word", .Nothing)
         "odt" => return plain(.ForeignText, "OpenDocument text", .Nothing)
         _ => {}
     }
-    for e in archive.entries() {
-        if e.path == "xl/workbook.xml" {
-            return try { open_workbook(archive, opts, sheet)? } catch { WorkbookError.Bad(why) => damaged(file, "Excel", why) }
-        }
-    }
+    if list.members.any({ m => m.path == "xl/workbook.xml" }) { return open_excel(file, sheet) }
     let grid = Grid.new()
-    for e in archive.entries() {
-        grid.text(e.path)
-        grid.text("${e.uncompressed_size}")
-        grid.text("${e.raw_compressed.len()}")
+    for m in list.members {
+        grid.text(m.path)
+        grid.text("${m.size}")
+        grid.text("${m.packed}")
     }
-    grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
+    let d = grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
+    d.note = list.note.clone()
+    d
+}
+
+priv fn open_excel(file: [u8], sheet: u64) -> Doc {
+    let opts = zip.Options.default()
+    opts.max_archive_bytes = 4_294_967_296
+    opts.max_entry_bytes = 1_073_741_824
+    opts.max_inflated_bytes = 1_099_511_627_776
+    opts.max_entries = 1_000_000
+    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "Excel", std.text.show(e)) } }
+    try { open_workbook(archive, opts, sheet)? } catch { WorkbookError.Bad(why) => damaged(file, "Excel", why) }
 }
 
 // Parquet ----------------------------------------------------------------------------------------

@@ -9,11 +9,13 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, code, data, media, web};
+use crate::{State, archive, code, data, media, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
     Table,
+    /// The files in an archive.
+    Archive,
     /// Keys and values that fold: JSON, YAML and the like.
     Data,
     /// Source code with colours and folding.
@@ -29,8 +31,9 @@ pub enum Viewer {
     Hex,
 }
 
-pub const ALL: [Viewer; 10] = [
+pub const ALL: [Viewer; 11] = [
     Viewer::Table,
+    Viewer::Archive,
     Viewer::Data,
     Viewer::Code,
     Viewer::Reader,
@@ -46,6 +49,7 @@ impl Viewer {
     pub fn name(self) -> &'static str {
         match self {
             Viewer::Table => "Table",
+            Viewer::Archive => "Files",
             Viewer::Data => "Tree",
             Viewer::Code => "Code",
             Viewer::Reader => "Formatted",
@@ -88,6 +92,7 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
         out.push(Viewer::Web);
     }
     match info.kind {
+        Kind::Table if info.format.contains(" archive") => out.extend([Viewer::Archive, Viewer::Table]),
         Kind::Table if tree && matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Table, Viewer::Data]),
         Kind::Table if tree => out.extend([Viewer::Data, Viewer::Table]),
         Kind::Table => out.push(Viewer::Table),
@@ -136,6 +141,7 @@ pub type Make = Box<dyn FnOnce(Waker) -> Box<dyn Body> + Send>;
 /// Runs on a worker, so slow work belongs here.
 pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
     match viewer {
+        Viewer::Archive => archive::prepare(source).map(Some),
         Viewer::Code => code::prepare(source).map(Some),
         Viewer::Data => data::prepare(source).map(Some),
         Viewer::Web => web::prepare(source).map(Some),
@@ -211,6 +217,12 @@ mod tests {
         assert_eq!(of("people.csv.gz")[0], Table);
         assert!(of("people.csv").contains(&Text));
         assert_eq!(of("shop.sqlite"), [Table, Hex]);
+        assert_eq!(of("files.zip"), [Archive, Table, Hex]);
+        let whole = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/files.zip")).unwrap();
+        let cut = Doc::open(Bytes::Owned(whole[..200].into()), "cut.zip", 0, Mode::Auto).unwrap();
+        assert_eq!(choices(&cut.info().unwrap(), "cut.zip"), [Hex]);
+        assert_eq!(of("files.tgz"), [Archive, Table, Hex]);
+        assert_eq!(of("book.xlsx"), [Table, Hex]);
         assert_eq!(of("dot.png"), [Picture, Hex]);
         assert_eq!(of("notes.md")[0], Reader);
         assert_eq!(of("raw.bin"), [Hex]);

@@ -1,0 +1,267 @@
+/// The files in an archive: a list of them, and one of them unpacked. The names are only for
+/// showing. The window decides where a file goes on disk.
+namespace viewcore
+
+@derive(Copy, Eq)
+pub enum MemberKind { File, Folder, Link, HardLink }
+
+/// ZIP's own numbers for how a file is packed. TAR files are always `STORED`.
+pub const STORED: u32 = 0
+pub const DEFLATED: u32 = 8
+/// Not one of ZIP's: a password protects the file.
+pub const LOCKED: u32 = 65_536
+
+pub struct Member {
+    pub path: str
+    /// What a link points to. ZIP keeps that in the packed bytes, so there it is empty.
+    pub link: str
+    pub kind: MemberKind
+    pub size: u64
+    pub packed: u64
+    /// Where the file's own header starts in a ZIP, and its bytes in a TAR.
+    pub at: u64
+    pub method: u32
+    /// Seconds since 1970, or 0. ZIP has no time zones, so there it counts from 1970 on the clock on the wall.
+    pub time: i64
+    pub crc: u32
+}
+
+pub struct Listing {
+    pub members: Vec<Member>
+    pub zip: bool
+    /// What is wrong with the archive, though some of it can be listed.
+    pub note: str
+}
+
+pub enum ListingError { Bad(str) }
+
+priv const MAX_MEMBERS: u64 = 1_000_000
+
+pub fn is_zip(file: [u8]) -> bool { has_prefix(file, 0, b"PK\x03\x04") || has_prefix(file, 0, b"PK\x05\x06") }
+pub fn is_tar(file: [u8]) -> bool { has_prefix(file, 257, b"ustar") }
+
+pub fn list_archive(file: [u8]) -> Listing fails { ListingError } {
+    if is_zip(file) { return list_zip(file)? }
+    if is_tar(file) { return list_tar(file) }
+    fail .Bad("it is not a ZIP or TAR archive")
+}
+
+// ZIP --------------------------------------------------------------------------------------------
+//
+// The `zip` package refuses a whole archive over one file with a password, a method it can't read or
+// a name that is there twice. A list can show those, so it is read here.
+
+@derive(Copy)
+priv struct Directory {
+    at: u64
+    end: u64
+    /// Bytes before the archive, such as the program of one that unpacks itself. Places don't count them.
+    before: u64
+}
+
+pub fn list_zip(file: [u8]) -> Listing fails { ListingError } {
+    let .Some(dir) = zip_directory(file) else { fail .Bad("its list of files is missing, so it may be cut off") }
+    let out = Listing { members: [], zip: true, note: "" }
+    let p = dir.at
+    while p < dir.end {
+        if dir.end - p < 46 || !has_prefix(file, p, b"PK\x01\x02") {
+            out.note = "The archive is damaged: its list of files stops after these."
+            break
+        }
+        let name_end = p + 46 + u16_at(file, p + 28)
+        let extra_end = name_end + u16_at(file, p + 30)
+        let next = extra_end + u16_at(file, p + 32)
+        if next > dir.end {
+            out.note = "The archive is damaged: its list of files stops after these."
+            break
+        }
+        if out.members.len() >= MAX_MEMBERS {
+            out.note = "Only the first million files are listed."
+            break
+        }
+        let flags = u16_at(file, p + 8)
+        let size = u32_at(file, p + 24)
+        let packed = u32_at(file, p + 20)
+        let at = u32_at(file, p + 42)
+        zip64_fields(file[name_end..extra_end], mut size, mut packed, mut at)
+        let path = std.text.from_utf8_lossy(file[p + 46..name_end])
+        // Unix and macOS keep the kind of file with its permissions.
+        let maker = file[p + 5]
+        let mode = if maker == 3 || maker == 19 { u16_at(file, p + 40) & 0xf000 } else { 0 }
+        let kind = if path.ends_with("/") || path.ends_with("\\") || mode == 0x4000 {
+            MemberKind.Folder
+        } else if mode == 0xa000 {
+            MemberKind.Link
+        } else {
+            MemberKind.File
+        }
+        out.members.push(Member {
+            path: move path
+            link: ""
+            kind
+            size
+            packed
+            // A place outside the file is found out when the file is unpacked.
+            at: if at > file.len { file.len } else { dir.before + at }
+            method: if flags & 0x2041 != 0 { LOCKED } else { u16_at(file, p + 10).to_u32() }
+            time: dos_time(u16_at(file, p + 14), u16_at(file, p + 12))
+            crc: std.bytes.load_u32_le(file, p + 16)
+        })
+        p = next
+    }
+    out
+}
+
+/// The record at the end says where the list of files is. A comment can follow it.
+priv fn zip_directory(file: [u8]) -> Option<Directory> {
+    if file.len < 22 { return .None }
+    let last = file.len - 22
+    let first = if last > 65_535 { last - 65_535 } else { 0 }
+    for back in 0..last - first + 1 {
+        let p = last - back
+        if file[p] != 'P' || !has_prefix(file, p, b"PK\x05\x06") { continue }
+        if zip_directory_at(file, p) is .Some(d) { return .Some(d) }
+    }
+    .None
+}
+
+priv fn zip_directory_at(file: [u8], record: u64) -> Option<Directory> {
+    let size = u32_at(file, record + 12)
+    let at = u32_at(file, record + 16)
+    let end = record
+    // Large archives have a second record, and before this one a pointer to it.
+    if record >= 76 && has_prefix(file, record - 20, b"PK\x06\x07") && has_prefix(file, record - 76, b"PK\x06\x06") {
+        end = record - 76
+        size = std.bytes.load_u64_le(file, end + 40)
+        at = std.bytes.load_u64_le(file, end + 48)
+    }
+    if size > end { return .None }
+    let start = end - size
+    if size == 0 { return .Some(Directory { at: start, end, before: 0 }) }
+    if at <= start && has_prefix(file, start, b"PK\x01\x02") { return .Some(Directory { at: start, end, before: start - at }) }
+    // Something is between the list and the record.
+    if at < end && size <= end - at && has_prefix(file, at, b"PK\x01\x02") { return .Some(Directory { at, end: at + size, before: 0 }) }
+    .None
+}
+
+/// Numbers that don't fit in 32 bits are in a field of their own, in this order.
+priv fn zip64_fields(extra: [u8], mut size: u64, mut packed: u64, mut at: u64) {
+    let full = 0xffff_ffffu64
+    let p = 0u64
+    while p + 4 <= extra.len {
+        let end = p + 4 + u16_at(extra, p + 2)
+        if end > extra.len { return }
+        if u16_at(extra, p) == 1 {
+            let q = p + 4
+            if size == full && q + 8 <= end { size = std.bytes.load_u64_le(extra, q); q += 8 }
+            if packed == full && q + 8 <= end { packed = std.bytes.load_u64_le(extra, q); q += 8 }
+            if at == full && q + 8 <= end { at = std.bytes.load_u64_le(extra, q) }
+            return
+        }
+        p = end
+    }
+}
+
+/// 0 for the first day that this can say, which stands for no date.
+priv fn dos_time(date: u64, time: u64) -> i64 {
+    let year = 1980 + (date >> 9)
+    let month = (date >> 5) & 15
+    let day = date & 31
+    if date <= 33 || month == 0 || month > 12 || day == 0 { return 0 }
+    // The days before this month, with March as the first month, so that a leap day is the last.
+    let y = if month > 2 { year } else { year - 1 }
+    let m = (month + 9) % 12
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468
+    (days * 86_400 + (time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2).to_i64()
+}
+
+priv fn u16_at(file: [u8], at: u64) -> u64 { std.bytes.load_u16_le(file, at).to_u64() }
+priv fn u32_at(file: [u8], at: u64) -> u64 { std.bytes.load_u32_le(file, at).to_u64() }
+
+// TAR --------------------------------------------------------------------------------------------
+
+pub fn list_tar(file: [u8]) -> Listing {
+    let step = 1_048_576u64
+    let out = Listing { members: [], zip: false, note: "" }
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    let fed = 0u64
+    try {
+        loop {
+            match reader.next()? {
+                .Entry { header } => {
+                    if out.members.len() >= MAX_MEMBERS {
+                        out.note = "Only the first million files are listed."
+                        break
+                    }
+                    out.members.push(Member {
+                        path: header.path.clone()
+                        link: header.link.clone()
+                        kind: match header.kind { .Regular => .File, .Directory => .Folder, .Symlink => .Link, .Hardlink => .HardLink }
+                        size: header.size
+                        packed: header.size
+                        at: reader.offset()
+                        method: STORED
+                        time: header.mtime
+                        crc: 0
+                    })
+                }
+                .Data { .. } => { let _ = reader.skip_data() }
+                .EntryEnd => {}
+                .NeedMore => {
+                    if fed == file.len { break }
+                    let to = std.num.min(fed + step, file.len)
+                    reader.push(file[fed..to])
+                    fed = to
+                    if fed == file.len { reader.finish() }
+                }
+                .End => break
+            }
+        }
+    } catch { e => {
+        out.note = match e {
+            .UnsupportedType { .. } => "The files after these can't be listed: one is of a kind that can't be read."
+            _ => "The archive is damaged after these files: ${std.text.show(e)}"
+        }
+    } }
+    out
+}
+
+// Unpacking --------------------------------------------------------------------------------------
+
+/// One file of an archive. A file that isn't packed is a part of the archive, from `at` on.
+pub struct Unpacked {
+    pub at: u64
+    pub len: u64
+    pub bytes: Option<Vec<u8>>
+    pub error: str
+}
+
+priv fn refused(why: str) -> Unpacked { Unpacked { at: 0, len: 0, bytes: .None, error: why.clone() } }
+
+priv const DAMAGED: str = "it is damaged"
+
+/// `size` is what the list says, and the most that this makes.
+pub fn unpack(file: [u8], zip: bool, at: u64, packed: u64, size: u64, method: u32, crc: u32) -> Unpacked {
+    if method == LOCKED { return refused("a password protects it") }
+    let start = at
+    if zip {
+        if at > file.len || file.len - at < 30 || !has_prefix(file, at, b"PK\x03\x04") { return refused(DAMAGED) }
+        if u16_at(file, at + 6) & 1 != 0 { return refused("a password protects it") }
+        start = at + 30 + u16_at(file, at + 26) + u16_at(file, at + 28)
+    }
+    if start > file.len || packed > file.len - start { return refused("the archive is cut off before its end") }
+    let raw = file[start..start + packed]
+    if method == STORED {
+        if size != packed { return refused(DAMAGED) }
+        if zip && std.hash.crc32(raw) != crc { return refused(DAMAGED) }
+        return Unpacked { at: start, len: packed, bytes: .None, error: "" }
+    }
+    if method != DEFLATED { return refused("it is packed in a way that can't be read (method ${method})") }
+    let options = std.compress.deflate.Options { max_out: size, size_hint: size }
+    let bytes = try { std.compress.deflate.inflate_consumed(raw, options, std.compress.deflate.WINDOW)?.bytes } catch {
+        std.compress.deflate.Error.OutputTooLarge => { return refused("it holds more than the archive says") }
+        _ => { return refused(DAMAGED) }
+    }
+    if bytes.len() != size || std.hash.crc32(bytes) != crc { return refused(DAMAGED) }
+    Unpacked { at: 0, len: size, bytes: .Some(move bytes), error: "" }
+}

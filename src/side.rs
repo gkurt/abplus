@@ -15,30 +15,32 @@ use crate::view::{notice, panel_button};
 use crate::window::WinId;
 use crate::{Done, Dragged, State};
 
-const ROW: f32 = 28.0;
-const ICON: f32 = 16.0;
-const GAP: f32 = 6.0;
+pub const ROW: f32 = 28.0;
+pub const ICON: f32 = 16.0;
+pub const GAP: f32 = 6.0;
 /// From one level to the next, which puts an icon under the name above it.
 const STEP: f32 = ICON + GAP;
 /// Around the rows, and inside them.
-const PAD: f32 = 8.0;
+pub const PAD: f32 = 8.0;
 /// More favorites than this scroll.
 const MOST: f32 = 7.5;
 
 /// Pierre's colours.
 #[derive(Clone, Copy)]
-struct Look {
+pub struct Look {
     dark: bool,
-    ink: Color,
-    muted: Color,
+    pub ink: Color,
+    pub muted: Color,
     guide: Color,
     hover: Color,
     chosen: Color,
     accent: Color,
+    /// The lines for the levels show while the pointer is on this.
+    pub group: &'static str,
 }
 
 impl Look {
-    fn new(k: &Kit) -> Look {
+    pub fn new(k: &Kit) -> Look {
         let (muted, accent) = (Color::srgb(0x84848a), Color::srgb(0x009fff));
         let (ink, hover, chosen) = if k.dark { (0xadadb1, 0.10, 0.18) } else { (0x5c5c61, 0.08, 0.14) };
         Look {
@@ -49,10 +51,11 @@ impl Look {
             hover: accent.alpha(hover),
             chosen: accent.alpha(chosen),
             accent,
+            group: "files",
         }
     }
 
-    fn art(&self, art: &'static icons::Art) -> El {
+    pub fn art(&self, art: &'static icons::Art) -> El {
         icon(&art.icon, ICON).color(Color::srgb(if self.dark { art.dark } else { art.light })).a11y_hidden()
     }
 }
@@ -298,7 +301,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
 }
 
 /// An empty row with its lines for the levels above it.
-fn line(key: String, depth: u32, chosen: bool, pointed: bool, look: Look) -> El {
+pub fn line(key: String, depth: u32, chosen: bool, pointed: bool, look: Look) -> El {
     let mut out = row().key(key).w_full().h(ROW).pl(PAD + depth as f32 * STEP).pr(4.0).gap(GAP).center_y().radius(6.0).hover_group_pointer();
     out = match (chosen, pointed) {
         (true, _) => out.fill(look.chosen),
@@ -313,7 +316,7 @@ fn line(key: String, depth: u32, chosen: bool, pointed: bool, look: Look) -> El 
         let x = PAD + level as f32 * STEP + ICON / 2.0 - 0.5;
         el().key(format!("guide{level}")).pin(Some(x), Some(0.0), None, Some(0.0)).w(1.0).fill(look.guide).group_opacity(0.0, 1.0)
     });
-    out.child(el().key("guides").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hover_group_shared("files").a11y_hidden().children(guides))
+    out.child(el().key("guides").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hover_group_shared(look.group).a11y_hidden().children(guides))
 }
 
 /// The colour of the row in use, outside the tree.
@@ -326,11 +329,11 @@ pub fn file_icon(art: &'static icons::Art, k: &Kit) -> El {
     Look::new(k).art(art)
 }
 
-fn chevron(open: bool, size: f32, look: Look) -> El {
+pub fn chevron(open: bool, size: f32, look: Look) -> El {
     icon(&icons::CHEVRON, size).key("chevron").color(look.muted).icon_rotation(if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }).a11y_hidden()
 }
 
-fn name_text(name: &str, k: &Kit) -> El {
+pub fn name_text(name: &str, k: &Kit) -> El {
     text(name).key("label").font(k.ty.text_small).grow(1.0).min_w(0.0).truncate_middle().help_when_truncated(name).a11y_hidden()
 }
 
