@@ -23,6 +23,59 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- Types that macOS may not know. It can only give a known type a default app. -->
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.sqlite</string>
+      <key>UTTypeDescription</key><string>SQLite database</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>sqlite</string><string>sqlite3</string><string>db</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.parquet</string>
+      <key>UTTypeDescription</key><string>Parquet table</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>parquet</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.jsonl</string>
+      <key>UTTypeDescription</key><string>JSON Lines</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>jsonl</string><string>ndjson</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.geojson</string>
+      <key>UTTypeDescription</key><string>GeoJSON</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>geojson</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.psv</string>
+      <key>UTTypeDescription</key><string>Pipe-separated values</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>psv</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.zstd</string>
+      <key>UTTypeDescription</key><string>Zstandard archive</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>zst</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+      <key>UTTypeDescription</key><string>Markdown</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>md</string></array></dict>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

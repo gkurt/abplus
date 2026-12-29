@@ -3,10 +3,10 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::{env, fs, process};
 
-use rune::{Image, ImageCache, PdfPreview};
+use rune::{Image, ImageCache, PdfPreview, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind};
 
@@ -40,10 +40,28 @@ pub fn load(path: &Path, sheet: usize) -> Result<Loaded, String> {
             let format = out.info.format;
             out.info = Info { format, note: "Only the text is shown, without its layout.".into(), ..out.doc.info()? };
         }
+        Kind::Image if out.info.format == "SVG" => svg_fonts(),
         Kind::Pdf => out.pdf = Some(PdfPreview::open(out.doc.file().into()).map_err(|e| e.to_string())?),
         _ => {}
     }
     Ok(out)
+}
+
+/// Rune draws text in an SVG only with fonts that the app gives it. Read for the first SVG.
+fn svg_fonts() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let mut fonts = SvgRasterOptions::new(0).fallback_family("Helvetica");
+        for name in ["Helvetica.ttc", "Times.ttc", "Courier.ttc", "Menlo.ttc", "Supplemental/Arial.ttf", "Supplemental/Arial Bold.ttf",
+            "Supplemental/Georgia.ttf", "Supplemental/Verdana.ttf", "Supplemental/Times New Roman.ttf", "Supplemental/Courier New.ttf"] {
+            if let Ok(bytes) = fs::read(Path::new("/System/Library/Fonts").join(name)) {
+                fonts = fonts.font_bytes(bytes);
+            }
+        }
+        if let Err(e) = ImageCache::set_default_svg_fonts(&fonts) {
+            eprintln!("abp: text in SVG files won't show: {e}");
+        }
+    });
 }
 
 /// A PNG of the picture at `path`, made by macOS.

@@ -29,12 +29,23 @@ A file compressed with gzip, zstd or xz opens as what is inside it.
 In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
 fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder.
 
+## Side panel, split view and settings
+
+The side panel shows a folder. Click a file to open it in the panel in use, or drag it onto the edge of a panel to
+split it (the middle replaces what is there). Files dragged in from Finder work the same way. Cmd-B hides the side panel,
+Cmd-Shift-O picks its folder and Cmd-Shift-W closes a panel.
+
+Settings (Cmd-,) can make AB+ the default app for all the types it lists, or for one group of them. It notes the app that
+each type had, so "Restore previous apps" can undo it. Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
+
 ## Layout
 
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
   `formats.blood` and `workbook.blood` are the other readers, `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
+  `pane.rs` is one open file, `files.rs` the folder tree, `settings.rs` the settings and default apps
+  (through `defaults.m`), and `view.rs` and `preferences.rs` draw it all.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
 
