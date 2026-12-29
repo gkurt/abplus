@@ -24,6 +24,10 @@ pub fn ev_own(doc: u64, mut out: [u8]) -> u64 {
     give(packed, mut out)
 }
 
+/// The first bytes of what a compressed file holds, as many as fit in `out`. Returns how many.
+@export("ev_unpack_start")
+pub fn ev_unpack_start(file: [u8], mut out: [u8]) -> u64 { give(unpacked_start(file, out.len), mut out) }
+
 @export("ev_close")
 pub fn ev_close(doc: u64) { let _ = std.hot.try_box_drop<Doc>(doc) }
 

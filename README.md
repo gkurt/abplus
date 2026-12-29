@@ -59,6 +59,21 @@ make it go anywhere else, and links are not followed. AB+ doesn't unpack files o
 than 200 times, or files with a password. macOS has to unpack all of a 7-Zip or RAR archive to list it, and only what is in its first 1 GB is
 listed.
 
+## Quick Look
+
+Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once
+after installing it. System Settings > General > Login Items & Extensions > Quick Look turns it on and off.
+
+- **Tables**: TSV, JSON lines and every table of an SQLite database. For Parquet, the columns
+- **Trees**: JSON and property lists
+- **Text with colours**: source code, YAML, TOML, INI, XML and other config files
+- **Lists of files**: ZIP, TAR and compressed TAR. Other files compressed with gzip, zstd or xz show what is inside
+- **Hex**: files without an ending that aren't text, and `.bin`
+
+A preview shows the start of a large file, such as 500 rows or 3,000 lines, and says so. Pictures, PDF, video, web pages,
+Markdown and Office documents keep macOS's own previews. So do CSV files, which macOS gives to no other app, and `.ts`, which
+it takes for video.
+
 ## Tabs, windows and panels
 
 | Do this | To get this |
@@ -112,10 +127,12 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+- `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.
+For a preview in Finder, add its type to `quicklook/Info.plist`.
 
 ## Tests
 

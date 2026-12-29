@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>ABPreview</string>
+  <key>CFBundleDisplayName</key><string>AB+</string>
+  <key>CFBundleIdentifier</key><string>local.lab.abplus.preview</string>
+  <key>CFBundleExecutable</key><string>ABPreview</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
+    <key>NSExtensionPrincipalClass</key><string>PreviewProvider</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>QLIsDataBasedPreview</key><true/>
+      <key>QLSupportsSearchableItems</key><false/>
+      <!-- macOS matches these exactly, not by what they conform to: public.data is only a file of no known type.
+           Pictures, PDF, video, HTML, RTF and Office documents stay with macOS,
+           and so does CSV: macOS never asks an extension for it. -->
+      <key>QLSupportedContentTypes</key>
+      <array>
+        <string>public.tab-separated-values-text</string>
+        <string>local.lab.abplus.psv</string>
+        <string>local.lab.abplus.sqlite</string>
+        <string>local.lab.abplus.parquet</string>
+        <string>public.json</string>
+        <string>public.geojson</string>
+        <string>public.ndjson</string>
+        <string>local.lab.abplus.json</string>
+        <string>local.lab.abplus.jsonl</string>
+        <string>local.lab.abplus.geojson</string>
+        <string>public.yaml</string>
+        <string>public.toml</string>
+        <string>local.lab.abplus.toml</string>
+        <string>com.microsoft.ini</string>
+        <string>local.lab.abplus.ini</string>
+        <string>local.lab.abplus.config</string>
+        <string>public.xml</string>
+        <string>com.apple.property-list</string>
+        <string>com.apple.xml-property-list</string>
+        <string>com.apple.binary-property-list</string>
+        <string>public.zip-archive</string>
+        <string>com.pkware.zip-archive</string>
+        <string>com.sun.java-archive</string>
+        <string>public.android-app-package</string>
+        <string>public.tar-archive</string>
+        <string>org.gnu.gnu-tar-archive</string>
+        <string>org.gnu.gnu-zip-tar-archive</string>
+        <string>org.gnu.gnu-zip-archive</string>
+        <string>org.tukaani.xz-archive</string>
+        <string>local.lab.abplus.zstd</string>
+        <string>com.netscape.javascript-source</string>
+        <string>com.microsoft.typescript</string>
+        <string>local.lab.abplus.jsx</string>
+        <string>public.css</string>
+        <string>public.python-script</string>
+        <string>public.ruby-script</string>
+        <string>public.php-script</string>
+        <string>public.perl-script</string>
+        <string>public.shell-script</string>
+        <string>public.bash-script</string>
+        <string>public.zsh-script</string>
+        <string>public.make-source</string>
+        <string>public.c-source</string>
+        <string>public.c-header</string>
+        <string>public.c-plus-plus-source</string>
+        <string>public.c-plus-plus-header</string>
+        <string>public.objective-c-source</string>
+        <string>public.objective-c-plus-plus-source</string>
+        <string>com.sun.java-source</string>
+        <string>public.swift-source</string>
+        <string>local.lab.abplus.rust</string>
+        <string>local.lab.abplus.go</string>
+        <string>local.lab.abplus.kotlin</string>
+        <string>local.lab.abplus.lua</string>
+        <string>public.protobuf-source</string>
+        <string>org.iso.sql</string>
+        <string>local.lab.abplus.sql</string>
+        <string>local.lab.abplus.code</string>
+        <string>public.patch-file</string>
+        <string>public.data</string>
+        <string>public.unix-executable</string>
+        <string>com.apple.macbinary-archive</string>
+      </array>
+    </dict>
+  </dict>
+</dict>
+</plist>

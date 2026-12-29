@@ -1,13 +1,17 @@
 #!/bin/sh
-# Builds dist/AB+.app, signed for this Mac only.
+# Builds dist/AB+.app with its Quick Look extension, signed for this Mac only.
 set -eu
 cd "$(dirname "$0")"
-cargo build --release
+# Cargo says where the build script left the core, which the extension links too.
+core=$(cargo build --release --message-format=json-render-diagnostics |
+  sed -n '/"static=viewcore"/s/.*"out_dir":"\([^"]*\)".*/\1/p')
 app="dist/AB+.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp icon/built/AppIcon.icns icon/built/Assets.car "$app/Contents/Resources/"
-cp target/release/abp "$app/Contents/MacOS/abp"
+target="${CARGO_TARGET_DIR:-target}/release"
+cp "$target/abp" "$app/Contents/MacOS/abp"
+quicklook/build.sh "$core/libviewcore.a" "$app/Contents/PlugIns/ABPreview.appex"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -130,6 +134,27 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
       <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
       <key>UTTypeTagSpecification</key>
       <dict><key>public.filename-extension</key><array><string>jsx</string><string>tsx</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.json</string>
+      <key>UTTypeDescription</key><string>JSON data</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>ipynb</string><string>webmanifest</string><string>har</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.config</string>
+      <key>UTTypeDescription</key><string>Settings file</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>env</string><string>properties</string><string>editorconfig</string><string>lock</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.code</string>
+      <key>UTTypeDescription</key><string>Source code</string>
+      <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>cjs</string><string>scss</string><string>sass</string><string>less</string><string>cs</string><string>dart</string><string>ex</string><string>exs</string><string>vue</string><string>svelte</string><string>graphql</string><string>gql</string><string>tf</string><string>hcl</string><string>nix</string><string>cmake</string><string>gradle</string><string>zig</string><string>elm</string><string>clj</string><string>cljs</string><string>hs</string><string>scala</string><string>ps1</string><string>blood</string></array></dict>
     </dict>
   </array>
   <key>CFBundleDocumentTypes</key>

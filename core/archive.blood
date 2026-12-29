@@ -181,10 +181,12 @@ priv fn u32_at(file: [u8], at: u64) -> u64 { std.bytes.load_u32_le(file, at).to_
 // TAR --------------------------------------------------------------------------------------------
 
 pub fn list_tar(file: [u8]) -> Listing {
-    let step = 1_048_576u64
+    // Headers are small. What the files hold is skipped, so that a large archive opens at once.
+    let step = 4096u64
     let out = Listing { members: [], zip: false, note: "" }
     let reader = tar.Reader.with_options(tar.Options.raw())
     let fed = 0u64
+    let ended = false
     try {
         loop {
             match reader.next()? {
@@ -205,14 +207,14 @@ pub fn list_tar(file: [u8]) -> Listing {
                         crc: 0
                     })
                 }
-                .Data { .. } => { let _ = reader.skip_data() }
-                .EntryEnd => {}
+                .Data { .. } | .EntryEnd => {}
                 .NeedMore => {
-                    if fed == file.len { break }
+                    if ended { break }
+                    fed += reader.skip_data()
+                    if fed >= file.len { ended = true; reader.finish(); continue }
                     let to = std.num.min(fed + step, file.len)
                     reader.push(file[fed..to])
                     fed = to
-                    if fed == file.len { reader.finish() }
                 }
                 .End => break
             }
