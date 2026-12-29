@@ -5,9 +5,10 @@ namespace viewcore
 pub enum Direction { None, Up, Down }
 
 /// Lists the rows with `needle` in any cell, ignoring ASCII case, sorted by column `by`.
+/// `load` has to get them ready first.
 pub fn Doc.arrange(mut d: Doc, file: [u8], needle: [u8], by: u64, dir: Direction) {
     if needle.len == 0 && dir == Direction.None { d.order = .None; return }
-    let total = std.num.min(d.total(file), std.u32.MAX.to_u64())
+    let total = std.num.min(d.searched(file), std.u32.MAX.to_u64())
     let rec = Record.new()
     let low: Vec<u8> = []
     for b in needle { low.push(lower(b)) }
@@ -42,19 +43,30 @@ priv fn contains(hay: [u8], low: [u8]) -> bool {
     false
 }
 
+/// The cell that row `r` is sorted by.
+priv fn sort_key(d: Doc, file: [u8], r: u64, by: u64, mut rec: Record) -> [u8] {
+    if d.parquet is .Some(p) {
+        rec.clear()
+        p.read_one(r, by, mut rec)
+        return trim(rec.field(0))
+    }
+    d.read(file, r, mut rec)
+    trim(rec.field(by))
+}
+
 @derive(Copy)
 priv struct NumberKey { value: f64, blank: bool, row: u32 }
 
-/// Blanks go last in both directions, and equal rows keep their order in the file.
+/// Blanks go last in both directions, and equal rows keep their order in the file: no two keys are
+/// equal, so the faster sort does.
 priv fn sorted_numbers(d: Doc, file: [u8], rows: Vec<u32>, by: u64, dir: Direction) -> Vec<u32> {
     let rec = Record.new()
     let keys: Vec<NumberKey> = []
     for row in rows {
-        d.read(file, row.to_u64(), mut rec)
-        let n = number(trim(rec.field(by)))
+        let n = number(sort_key(d, file, row.to_u64(), by, mut rec))
         keys.push(NumberKey { value: n ?? 0.0, blank: n.is_none(), row })
     }
-    keys.sort_by({ a, b =>
+    keys.sort_unstable_by({ a, b =>
         if a.blank != b.blank { return if a.blank { Ordering.Greater } else { Ordering.Less } }
         if a.value == b.value { return order(a.row.to_u64(), b.row.to_u64()) }
         let less = if dir == Direction.Up { a.value < b.value } else { a.value > b.value }
@@ -73,13 +85,12 @@ priv fn sorted_text(d: Doc, file: [u8], rows: Vec<u32>, by: u64, dir: Direction)
     let pool: Vec<u8> = []
     let keys: Vec<TextKey> = []
     for row in rows {
-        d.read(file, row.to_u64(), mut rec)
         let from = pool.len()
-        for b in trim(rec.field(by)) { pool.push(lower(b)) }
+        for b in sort_key(d, file, row.to_u64(), by, mut rec) { pool.push(lower(b)) }
         keys.push(TextKey { from, to: pool.len(), row })
     }
     let text = pool.view_of()
-    keys.sort_by({ a, b =>
+    keys.sort_unstable_by({ a, b =>
         let ablank = a.from == a.to
         let bblank = b.from == b.to
         if ablank != bblank { return if ablank { Ordering.Greater } else { Ordering.Less } }

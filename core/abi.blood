@@ -52,12 +52,15 @@ pub fn ev_info(doc: u64, file: [u8], mut out: [u8]) -> u64 {
 /// Listed rows `first..first + count`: for each, its source row, its field count and its fields.
 @export("ev_rows")
 pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, mut out: [u8]) -> u64 {
-    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+    let packed = std.hot.with_box_mut<Doc, Vec<u8>>(doc, { mut d =>
         let b = std.bytes.Bytes.new()
         let rec = Record.new()
+        rec.enough = PREVIEW
+        if d.order is .None { provide { std.tasks.PoolTasks } { d.load(file, first, std.num.min(first + count, d.shown(file))) } }
         let end = std.num.min(first + count, d.shown(file))
         for i in first..std.num.max(first, end) {
             let r = d.source_row(i)
+            if d.order.is_some() { provide { std.tasks.PoolTasks } { d.load(file, r, r + 1) } }
             d.read(file, r, mut rec)
             b.push_u64_le(r)
             b.push_u32_le(rec.len().to_u32())
@@ -74,8 +77,9 @@ pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, mut out: [u8]) -> u
 /// One whole cell of a source row.
 @export("ev_cell")
 pub fn ev_cell(doc: u64, file: [u8], source_row: u64, column: u64, mut out: [u8]) -> u64 {
-    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+    let packed = std.hot.with_box_mut<Doc, Vec<u8>>(doc, { mut d =>
         let rec = Record.new()
+        provide { std.tasks.PoolTasks } { d.load(file, source_row, source_row + 1) }
         d.read(file, source_row, mut rec)
         let b = std.bytes.Bytes.new()
         b.push_bytes(rec.field(column))
@@ -88,6 +92,7 @@ pub fn ev_cell(doc: u64, file: [u8], source_row: u64, column: u64, mut out: [u8]
 @export("ev_arrange")
 pub fn ev_arrange(doc: u64, file: [u8], needle: [u8], by: u64, dir: u32) -> u64 {
     std.hot.with_box_mut<Doc, u64>(doc, { mut d =>
+        if needle.len > 0 || dir != 0 { provide { std.tasks.PoolTasks } { d.load(file, 0, d.searched(file)) } }
         d.arrange(file, needle, by, match dir { 1 => Direction.Up, 2 => Direction.Down, _ => Direction.None })
         d.shown(file)
     })

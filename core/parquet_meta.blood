@@ -1,0 +1,575 @@
+/// What a Parquet file says about itself: the footer at its end and the header before each page.
+/// Both are written in Thrift's compact encoding.
+namespace viewcore
+
+pub enum ParquetError { Bad(str) }
+
+/// How the bytes of a value become text.
+@derive(Copy, Eq, Show)
+pub enum Form {
+    Text
+    Bytes
+    Bool
+    Int
+    Unsigned
+    Float
+    Double
+    Half
+    Date
+    /// `per_second` is how many of its units make a second.
+    Time { per_second: i64 }
+    Stamp { per_second: i64, utc: bool }
+    /// The timestamps of old Spark, Hive and Impala, in 12 bytes.
+    OldStamp
+    /// `little` when its lowest byte comes first, as in a column of integers.
+    Decimal { scale: u64, little: bool }
+    Uuid
+    Interval
+}
+
+/// What the values under a schema node make together.
+@derive(Copy, Eq, Show)
+pub enum Role {
+    Value { leaf: u64 }
+    Fields
+    /// Its only child repeats, and holds the items.
+    List
+    Map
+    /// Repeats inside a list, and only wraps the item.
+    Wrapper
+    /// Repeats inside a map, and holds a key and a value.
+    Entry
+}
+
+pub struct SchemaNode {
+    pub name: str
+    pub role: Role
+    pub children: Vec<u64>
+    pub optional: bool
+    pub repeated: bool
+    /// The levels at which the node is there. See the format's notes on nested encoding.
+    pub def: u64
+    pub rep: u64
+    /// The leaves below it are `from..to`.
+    pub from: u64
+    pub to: u64
+}
+
+/// The type numbers are those of the format.
+priv const BOOLEAN: u64 = 0
+priv const INT32: u64 = 1
+priv const INT64: u64 = 2
+priv const INT96: u64 = 3
+priv const FLOAT: u64 = 4
+priv const DOUBLE: u64 = 5
+priv const BYTE_ARRAY: u64 = 6
+priv const FIXED: u64 = 7
+
+/// A column as it is stored. Only leaves hold values.
+pub struct Leaf {
+    pub kind: u64
+    /// Bytes a value takes, or 0 when each has its own length.
+    pub width: u64
+    pub form: Form
+    /// Nothing says what the bytes are, so they may be text.
+    pub unsure: bool
+    pub def: u64
+    pub rep: u64
+    /// The schema node it belongs to.
+    pub node: u64
+}
+
+/// Where one leaf's values for one row group are.
+@derive(Copy)
+pub struct Stored {
+    pub from: u64
+    pub to: u64
+    pub codec: u64
+    pub values: u64
+    pub unpacked: u64
+    pub trouble: Trouble
+}
+
+@derive(Copy, Eq, Show)
+pub enum Trouble { None, Encrypted, Elsewhere, Missing }
+
+pub struct Footer {
+    /// Node 0 is the root. Its children are the columns of the table.
+    pub nodes: Vec<SchemaNode>
+    pub leaves: Vec<Leaf>
+    /// The number of rows up to the end of each group.
+    pub ends: Vec<u64>
+    /// One for each leaf of the first group, then of the second, and so on.
+    pub places: Vec<Stored>
+}
+
+priv const MAX_PLACES: u64 = 8_000_000
+priv const MAX_LEVEL: u64 = 100
+priv const MAX_ROWS: u64 = 1_000_000_000_000_000
+
+// Thrift -----------------------------------------------------------------------------------------
+
+pub struct Thrift { priv d: [u8], pub at: u64 }
+
+pub fn Thrift.new(d: [u8], at: u64) -> Thrift { Thrift { d, at } }
+
+priv fn cut_off() -> ParquetError { ParquetError.Bad("its description is cut off or damaged") }
+
+priv fn Thrift.byte(mut t: Thrift) -> u8 fails { ParquetError } {
+    if t.at >= t.d.len { fail cut_off() }
+    t.at += 1
+    t.d[t.at - 1]
+}
+
+@overflow(wrap)
+pub fn Thrift.varint(mut t: Thrift) -> u64 fails { ParquetError } {
+    let n = 0u64
+    let shift = 0u64
+    while shift < 70 {
+        let b = t.byte()?.to_u64()
+        if shift < 64 { n = n | ((b & 127) << shift) }
+        if b < 128 { return n }
+        shift += 7
+    }
+    fail cut_off()
+}
+
+priv fn Thrift.int(mut t: Thrift) -> i64 fails { ParquetError } { unzigzag(t.varint()?) }
+
+pub fn unzigzag(n: u64) -> i64 { ((n >> 1) ^ (if n & 1 == 1 { std.u64.MAX } else { 0u64 })).to_i64() }
+
+/// A number that can't be negative.
+priv fn Thrift.count(mut t: Thrift) -> u64 fails { ParquetError } {
+    let n = t.int()?
+    if n < 0 { fail cut_off() }
+    n.to_u64()
+}
+
+priv fn Thrift.bytes(mut t: Thrift) -> [u8] fails { ParquetError } {
+    let n = t.varint()?
+    if n > t.d.len - t.at { fail cut_off() }
+    t.at += n
+    t.d[t.at - n..t.at]
+}
+
+/// The type of the next field, and its number in `id`. 0 at the end of the struct. The types 1 and
+/// 2 are true and false, and hold their value themselves.
+priv fn Thrift.field(mut t: Thrift, mut id: i64) -> u8 fails { ParquetError } {
+    let b = t.byte()?
+    if b == 0 { return 0 }
+    if b >> 4 == 0 { id = t.int()?.to_i16().to_i64() } else { id += (b >> 4).to_i64() }
+    b & 15
+}
+
+/// The length of a list and the type of its items. Each item takes a byte or more.
+priv fn Thrift.list(mut t: Thrift) -> (u64, u8) fails { ParquetError } {
+    let b = t.byte()?
+    let n = (b >> 4).to_u64()
+    if n == 15 { n = t.varint()? }
+    if n > t.d.len - t.at { fail cut_off() }
+    (n, b & 15)
+}
+
+priv fn Thrift.skip(mut t: Thrift, kind: u8, depth: u64) fails { ParquetError } {
+    if depth > 32 { fail cut_off() }
+    match kind {
+        1 | 2 => {}
+        3 => { let _ = t.byte()? }
+        4 | 5 | 6 => { let _ = t.varint()? }
+        7 | 13 => {
+            let n = if kind == 7 { 8u64 } else { 16u64 }
+            if n > t.d.len - t.at { fail cut_off() }
+            t.at += n
+        }
+        8 => { let _ = t.bytes()? }
+        9 | 10 => {
+            let (n, item) = t.list()?
+            for _i in 0..n { if item <= 2 { let _ = t.byte()? } else { t.skip(item, depth + 1)? } }
+        }
+        11 => {
+            let n = t.varint()?
+            if n == 0 { return }
+            if n > t.d.len - t.at { fail cut_off() }
+            let kinds = t.byte()?
+            for _i in 0..n {
+                for item in [kinds >> 4, kinds & 15] { if item <= 2 { let _ = t.byte()? } else { t.skip(item, depth + 1)? } }
+            }
+        }
+        12 => {
+            let id = 0i64
+            loop {
+                let item = t.field(mut id)?
+                if item == 0 { break }
+                t.skip(item, depth + 1)?
+            }
+        }
+        _ => fail cut_off()
+    }
+}
+
+// The footer -------------------------------------------------------------------------------------
+
+/// One entry of the schema, before it is put in its place in the tree.
+priv struct Element {
+    name: str
+    kind: Option<u64>
+    length: u64
+    repetition: u64
+    children: u64
+    converted: Option<u64>
+    logical: Logical
+    scale: i64
+    precision: i64
+}
+
+@derive(Copy, Eq)
+priv enum Logical {
+    None
+    Text
+    Map
+    List
+    Decimal { scale: i64, precision: i64 }
+    Date
+    Time { per_second: i64 }
+    Stamp { per_second: i64, utc: bool }
+    Int { signed: bool }
+    Bytes
+    Uuid
+    Half
+}
+
+pub fn read_footer(file: [u8]) -> Footer fails { ParquetError } {
+    if has_prefix(file, 0, b"PARE") { fail ParquetError.Bad("it is encrypted") }
+    if file.len < 12 || !has_prefix(file, file.len - 4, b"PAR1") { fail ParquetError.Bad("its end is missing") }
+    let size = std.bytes.load_u32_le(file, file.len - 8).to_u64()
+    if size > file.len - 12 { fail cut_off() }
+    let end = file.len - 8
+    let t = Thrift.new(file[0..end], end - size)
+    let out = Footer { nodes: [], leaves: [], ends: [], places: [] }
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { break }
+        match id {
+            2 => {
+                let (n, _) = t.list()?
+                let elements: Vec<Element> = []
+                for _i in 0..n { elements.push(read_element(mut t)?) }
+                if elements.len() == 0 || out.nodes.len() > 0 { fail cut_off() }
+                let at = 0u64
+                let _ = grow_schema(elements, mut at, mut out, 0, 0, 0)?
+            }
+            4 => {
+                let (n, _) = t.list()?
+                if out.nodes.len() == 0 { fail cut_off() }
+                for _i in 0..n { read_group(mut t, mut out, end - size)? }
+            }
+            _ => t.skip(kind, 0)?
+        }
+    }
+    if out.nodes.len() == 0 { fail cut_off() }
+    out
+}
+
+priv fn read_element(mut t: Thrift) -> Element fails { ParquetError } {
+    let e = Element { name: "", kind: .None, length: 0, repetition: 0, children: 0, converted: .None, logical: .None, scale: 0, precision: 0 }
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { return e }
+        match id {
+            1 => e.kind = .Some(t.count()?)
+            2 => e.length = t.count()?
+            3 => e.repetition = t.count()?
+            4 => e.name = std.text.from_utf8_lossy(t.bytes()?)
+            5 => e.children = t.count()?
+            6 => e.converted = .Some(t.count()?)
+            7 => e.scale = t.int()?
+            8 => e.precision = t.int()?
+            10 => e.logical = read_logical(mut t)?
+            _ => t.skip(kind, 0)?
+        }
+    }
+}
+
+/// A union: a struct with one field, whose number says which type it is.
+priv fn read_logical(mut t: Thrift) -> Logical fails { ParquetError } {
+    let out = Logical.None
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { return out }
+        if kind != 12 { t.skip(kind, 0)?; continue }
+        let which = id
+        let first = 0i64
+        let second = 0i64
+        let yes = [false, false]
+        let per_second = 1000i64
+        let part = 0i64
+        loop {
+            let inner = t.field(mut part)?
+            if inner == 0 { break }
+            if inner <= 2 { if part == 1 || part == 2 { yes[(part - 1).to_u64()] = inner == 1 } }
+            else if (which == 7 || which == 8) && part == 2 && inner == 12 { per_second = read_unit(mut t)? }
+            else if inner == 3 { let _ = t.byte()? }
+            else if inner == 5 { let n = t.int()?; if part == 1 { first = n } else { second = n } }
+            else { t.skip(inner, 0)? }
+        }
+        out = match which {
+            1 | 4 | 12 => .Text
+            2 => .Map
+            3 => .List
+            5 => .Decimal { scale: first, precision: second }
+            6 => .Date
+            7 => .Time { per_second }
+            8 => .Stamp { per_second, utc: yes[0] }
+            10 => .Int { signed: yes[1] }
+            13 | 17 | 18 => .Bytes
+            14 => .Uuid
+            15 => .Half
+            _ => .None
+        }
+    }
+}
+
+priv fn read_unit(mut t: Thrift) -> i64 fails { ParquetError } {
+    let per_second = 1000i64
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { return per_second }
+        per_second = match id { 2 => 1_000_000, 3 => 1_000_000_000, _ => 1000 }
+        t.skip(kind, 0)?
+    }
+}
+
+/// Adds the element at `at` and all below it, and returns its place in `out.nodes`.
+priv fn grow_schema(elements: Vec<Element>, mut at: u64, mut out: Footer, depth: u64, def: u64, rep: u64) -> u64 fails { ParquetError } {
+    if at >= elements.len() || depth > MAX_LEVEL { fail cut_off() }
+    let e = elements[at]
+    at += 1
+    // The root has no repetition that counts.
+    let optional = depth > 0 && e.repetition == 1
+    let repeated = depth > 0 && e.repetition == 2
+    let here = out.nodes.len()
+    let node_def = if optional || repeated { def + 1 } else { def }
+    let node_rep = if repeated { rep + 1 } else { rep }
+    let first = out.leaves.len()
+    out.nodes.push(SchemaNode {
+        name: e.name.clone(), role: .Fields, children: [], optional, repeated, def: node_def, rep: node_rep, from: first, to: first,
+    })
+    if e.kind is .Some(kind) && e.children == 0 && depth > 0 {
+        out.nodes[here].role = .Value { leaf: first }
+        out.nodes[here].to = first + 1
+        out.leaves.push(leaf_of(e, kind, node_def, node_rep, here)?)
+        return here
+    }
+    let children: Vec<u64> = []
+    for _i in 0..e.children { children.push(grow_schema(elements, mut at, mut out, depth + 1, node_def, node_rep)?) }
+    let role = Role.Fields
+    let single = children.len() == 1 && out.nodes[children[0]].repeated
+    let grandchildren = if single { out.nodes[children[0]].children.len() } else { 0u64 }
+    let is_map = e.logical is .Map || e.converted == .Some(1) || e.converted == .Some(2)
+    if single && is_map && grandchildren == 2 {
+        role = .Map
+        out.nodes[children[0]].role = .Entry
+    }
+    else if single && (is_map || e.logical is .List || e.converted == .Some(3)) {
+        role = .List
+        // Old writers repeat the item itself. The format's rules tell the two apart by name.
+        let inner = out.nodes[children[0]].name.clone()
+        if grandchildren == 1 && inner != "array" && inner != "${e.name}_tuple" { out.nodes[children[0]].role = .Wrapper }
+    }
+    out.nodes[here].role = role
+    out.nodes[here].children = move children
+    out.nodes[here].to = out.leaves.len()
+    here
+}
+
+priv fn leaf_of(e: Element, kind: u64, def: u64, rep: u64, node: u64) -> Leaf fails { ParquetError } {
+    let width = match kind {
+        BOOLEAN => 1u64
+        INT32 | FLOAT => 4u64
+        INT64 | DOUBLE => 8u64
+        INT96 => 12u64
+        BYTE_ARRAY => 0u64
+        FIXED => e.length
+        _ => fail ParquetError.Bad("the column ${e.name} has the unknown type ${kind}")
+    }
+    if kind == FIXED && (width == 0 || width > 1_048_576) { fail cut_off() }
+    let bytes = kind == BYTE_ARRAY || kind == FIXED
+    let whole = kind == INT32 || kind == INT64
+    let logical = if e.logical is .None { converted(e) } else { e.logical }
+    let form: Form = match logical {
+        .Text if bytes => .Text
+        .Decimal { scale, .. } if (bytes || whole) && scale >= 0 && scale <= 100 && width <= 64 => .Decimal { scale: scale.to_u64(), little: whole }
+        .Date if kind == INT32 => .Date
+        .Time { per_second } if whole => .Time { per_second }
+        .Stamp { per_second, utc } if whole => .Stamp { per_second, utc }
+        .Int { signed } if whole && !signed => .Unsigned
+        .Uuid if width == 16 => .Uuid
+        .Half if kind == FIXED && width == 2 => .Half
+        _ => match kind {
+            BOOLEAN => .Bool
+            INT32 | INT64 => .Int
+            INT96 => .OldStamp
+            FLOAT => .Float
+            DOUBLE => .Double
+            _ => if e.converted == .Some(21) && width == 12 { .Interval } else { .Bytes }
+        }
+    }
+    Leaf { kind, width, form, unsure: form == Form.Bytes && kind == BYTE_ARRAY && logical is .None, def, rep, node }
+}
+
+/// The older way to name types, which has no fields of its own.
+priv fn converted(e: Element) -> Logical {
+    let .Some(c) = e.converted else { return .None }
+    match c {
+        0 | 4 | 19 => .Text
+        5 => .Decimal { scale: e.scale, precision: e.precision }
+        6 => .Date
+        7 => .Time { per_second: 1000 }
+        8 => .Time { per_second: 1_000_000 }
+        9 => .Stamp { per_second: 1000, utc: true }
+        10 => .Stamp { per_second: 1_000_000, utc: true }
+        11 | 12 | 13 | 14 => .Int { signed: false }
+        15 | 16 | 17 | 18 => .Int { signed: true }
+        20 => .Bytes
+        _ => .None
+    }
+}
+
+priv fn read_group(mut t: Thrift, mut out: Footer, data_end: u64) fails { ParquetError } {
+    let id = 0i64
+    let rows = 0u64
+    let before = out.places.len()
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { break }
+        match id {
+            1 => {
+                let (n, _) = t.list()?
+                if n != out.leaves.len() || out.places.len() != before { fail cut_off() }
+                if before + n > MAX_PLACES { fail ParquetError.Bad("it has too many columns and row groups") }
+                for i in 0..n {
+                    let place = read_stored(mut t, data_end)?
+                    out.places.push(place)
+                }
+            }
+            3 => rows = t.count()?
+            _ => t.skip(kind, 0)?
+        }
+    }
+    if out.places.len() != before + out.leaves.len() { fail cut_off() }
+    // A row has at least one entry in each column, if only to say that it is empty.
+    for p in out.places.view_of()[before..] { if p.trouble is .None && p.values < rows { fail cut_off() } }
+    let total = rows + (if out.ends.len() > 0 { out.ends[out.ends.len() - 1] } else { 0u64 })
+    if rows > MAX_ROWS || total > MAX_ROWS { fail cut_off() }
+    out.ends.push(total)
+}
+
+priv fn read_stored(mut t: Thrift, data_end: u64) -> Stored fails { ParquetError } {
+    let p = Stored { from: 0, to: 0, codec: 0, values: 0, unpacked: 0, trouble: .Missing }
+    let encrypted = false
+    let elsewhere = false
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { break }
+        match id {
+            1 => { let _ = t.bytes()?; elsewhere = true }
+            3 if kind == 12 => {
+                let part = 0i64
+                let packed = 0u64
+                let dictionary = 0u64
+                loop {
+                    let inner = t.field(mut part)?
+                    if inner == 0 { break }
+                    match part {
+                        4 => p.codec = t.count()?
+                        5 => p.values = t.count()?
+                        6 => p.unpacked = t.count()?
+                        7 => packed = t.count()?
+                        9 => p.from = t.count()?
+                        11 => dictionary = t.count()?
+                        _ => t.skip(inner, 0)?
+                    }
+                }
+                // Some writers give 0 for a dictionary that isn't there.
+                if dictionary > 0 && dictionary < p.from { p.from = dictionary }
+                if p.from > data_end || packed > data_end { fail cut_off() }
+                p.to = std.num.min(p.from + packed, data_end)
+                p.trouble = .None
+            }
+            8 => { encrypted = true; t.skip(kind, 0)? }
+            _ => t.skip(kind, 0)?
+        }
+    }
+    if elsewhere { p.trouble = .Elsewhere }
+    if encrypted { p.trouble = .Encrypted }
+    p
+}
+
+// Page headers -----------------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum PageKind { Data, DataV2, Dictionary, Other }
+
+@derive(Copy)
+pub struct PageHeader {
+    pub kind: PageKind
+    /// Where the page itself starts.
+    pub at: u64
+    pub packed: u64
+    pub unpacked: u64
+    pub values: u64
+    pub encoding: u64
+    /// How the levels of the first version are written.
+    pub def_encoding: u64
+    pub rep_encoding: u64
+    /// Only in the second version, which says how many bytes the levels take.
+    pub rows: u64
+    pub def_bytes: u64
+    pub rep_bytes: u64
+    pub compressed: bool
+}
+
+pub fn read_page_header(file: [u8], at: u64, end: u64) -> PageHeader fails { ParquetError } {
+    let t = Thrift.new(file[0..end], at)
+    let h = PageHeader {
+        kind: .Other, at: 0, packed: 0, unpacked: 0, values: 0, encoding: 0, def_encoding: 3, rep_encoding: 3,
+        rows: 0, def_bytes: 0, rep_bytes: 0, compressed: true,
+    }
+    let id = 0i64
+    loop {
+        let kind = t.field(mut id)?
+        if kind == 0 { break }
+        match id {
+            1 => h.kind = match t.count()? { 0 => .Data, 2 => .Dictionary, 3 => .DataV2, _ => .Other }
+            2 => h.unpacked = t.count()?
+            3 => h.packed = t.count()?
+            5 | 7 | 8 if kind == 12 => {
+                let part = 0i64
+                loop {
+                    let inner = t.field(mut part)?
+                    if inner == 0 { break }
+                    match (id, part) {
+                        (_, 1) => h.values = t.count()?
+                        (5, 2) | (7, 2) | (8, 4) => h.encoding = t.count()?
+                        (5, 3) => h.def_encoding = t.count()?
+                        (5, 4) => h.rep_encoding = t.count()?
+                        (8, 3) => h.rows = t.count()?
+                        (8, 5) => h.def_bytes = t.count()?
+                        (8, 6) => h.rep_bytes = t.count()?
+                        (8, 7) => h.compressed = inner == 1
+                        _ => t.skip(inner, 0)?
+                    }
+                }
+            }
+            _ => t.skip(kind, 0)?
+        }
+    }
+    h.at = t.at
+    if h.packed > end - h.at { fail ParquetError.Bad("a page is cut off") }
+    h
+}

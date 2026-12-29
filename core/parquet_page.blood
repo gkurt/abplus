@@ -1,0 +1,442 @@
+/// Unpacks one page of a Parquet column.
+namespace viewcore
+
+/// Larger pages are taken for damaged ones.
+priv const MAX_PAGE: u64 = 1_073_741_824
+priv const MAX_PAGE_VALUES: u64 = 33_554_432
+
+/// In `slots`, for an entry without a value.
+pub const NOTHING: u32 = 0xffff_ffff
+
+/// Values one after another: each `width` bytes long, or ending at `ends` when `width` is 0.
+pub struct Values {
+    priv bytes: Vec<u8>
+    priv from: u64
+    priv width: u64
+    priv ends: Vec<u32>
+    /// Bytes to skip before each value, where its length is written.
+    priv gap: u64
+    pub count: u64
+}
+
+pub fn Values.none() -> Values { Values { bytes: [], from: 0, width: 0, ends: [], gap: 0, count: 0 } }
+
+@inline
+pub fn Values.at(v: Values, i: u64) -> [u8] {
+    let all = v.bytes.view_of()
+    if v.width > 0 { return all[v.from + i * v.width..v.from + (i + 1) * v.width] }
+    let from = if i == 0 { v.from } else { v.ends[i - 1].to_u64() }
+    all[from + v.gap..v.ends[i].to_u64()]
+}
+
+pub fn Values.size(v: Values) -> u64 { v.bytes.len() + v.ends.len() * 4 }
+
+/// What a page holds. An entry is a value, or a place that a null or an empty list takes up.
+pub struct Page {
+    pub values: Values
+    /// The values are in the column's dictionary.
+    pub coded: bool
+    /// Where in `values` or in the dictionary the value of each entry is. Empty when entry `i` has value `i`.
+    pub slots: Vec<u32>
+    /// The levels of each entry, for columns that need them to tell what is missing.
+    pub defs: Vec<u8>
+    pub reps: Vec<u8>
+    /// The entry each row starts at, for columns that repeat.
+    pub starts: Vec<u32>
+    pub entries: u64
+}
+
+pub fn Page.none() -> Page { Page { values: Values.none(), coded: false, slots: [], defs: [], reps: [], starts: [], entries: 0 } }
+
+pub fn Page.size(p: Page) -> u64 {
+    p.values.size() + p.slots.len() * 4 + p.defs.len() + p.reps.len() + p.starts.len() * 4
+}
+
+priv fn broken(why: str) -> ParquetError { ParquetError.Bad(why.clone()) }
+
+pub fn codec_name(codec: u64) -> str {
+    match codec { 0 => "none", 1 => "Snappy", 2 => "gzip", 3 => "LZO", 4 => "Brotli", 5 => "LZ4", 6 => "Zstandard", 7 => "LZ4", _ => "method ${codec}" }
+}
+
+pub fn codec_known(codec: u64) -> bool { codec != 3 && codec <= 7 }
+
+/// Appends `size` unpacked bytes to `out`.
+priv fn unpack(codec: u64, src: [u8], size: u64, mut out: Vec<u8>) fails { ParquetError } {
+    if size > MAX_PAGE { fail broken("a page is over 1 GB") }
+    if codec == 0 {
+        if src.len != size { fail broken("a page has the wrong size") }
+        out.push_bytes(src)
+        return
+    }
+    if !codec_known(codec) { fail ParquetError.Bad("it is compressed with ${codec_name(codec)}, which AB+ can't unpack") }
+    if size == 0 { return }
+    let before = out.len()
+    let done = match codec {
+        1 => try { let _ = snappy.decompress_into(src, size, mut out)?; true } catch { _e => false }
+        2 => try { let _ = std.compress.gzip.decompress_into(src, size, mut out)?; true } catch { _e => false }
+        4 => try { let _ = brotli.decompress_into(src, size, mut out)?; true } catch { _e => false }
+        6 => try { let _ = std.compress.zstd.decompress_into(src, size, mut out)?; true } catch { _e => false }
+        7 => try { let _ = lz4.decompress_block_into(src, size, mut out)?; true } catch { _e => false }
+        _ => old_lz4(src, size, mut out)
+    }
+    if !done || out.len() - before != size { fail broken("a page can't be unpacked, its ${codec_name(codec)} data is damaged") }
+}
+
+/// The first LZ4 method was never written down. Hadoop puts two lengths before each block, others
+/// write a bare block or a frame.
+priv fn old_lz4(src: [u8], size: u64, mut out: Vec<u8>) -> bool {
+    let before = out.len()
+    let at = 0u64
+    let hadoop = src.len > 8
+    while hadoop && at < src.len {
+        if src.len - at < 8 { hadoop = false; break }
+        let unpacked = std.bytes.load_u32_be(src, at).to_u64()
+        let packed = std.bytes.load_u32_be(src, at + 4).to_u64()
+        at += 8
+        if packed > src.len - at || unpacked > size - (out.len() - before) { hadoop = false; break }
+        let was = out.len()
+        hadoop = try { let _ = lz4.decompress_block_into(src[at..at + packed], unpacked, mut out)?; out.len() - was == unpacked } catch { _e => false }
+        at += packed
+    }
+    if hadoop && out.len() - before == size { return true }
+    out.truncate(before)
+    if has_prefix(src, 0, b"\x04\x22\x4d\x18") {
+        return try { let _ = lz4.decompress_frame_into(src, size, mut out)?; true } catch { _e => false }
+    }
+    try { let _ = lz4.decompress_block_into(src, size, mut out)?; true } catch { _e => false }
+}
+
+// Bits -------------------------------------------------------------------------------------------
+
+/// `width` bits, up to 64, from bit `at` of `d`. Bits past the end are 0.
+@inline(always)
+@overflow(wrap)
+priv fn bits(d: [u8], at: u64, width: u64) -> u64 {
+    let b = at >> 3
+    let shift = at & 7
+    if b + 8 <= d.len && shift + width <= 57 {
+        return (std.bytes.load_u64_le(d, b) >> shift) & ((1u64 << width) - 1)
+    }
+    slow_bits(d, b, shift, width)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn slow_bits(d: [u8], b: u64, shift: u64, width: u64) -> u64 {
+    let n = 0u64
+    let got = 0u64
+    while got < shift + width && b + got / 8 < d.len {
+        let byte = d[b + got / 8].to_u64()
+        n = n | (if got >= shift { let up = got - shift; if up < 64 { byte << up } else { 0u64 } } else { byte >> (shift - got) })
+        got += 8
+    }
+    if width >= 64 { n } else { n & ((1u64 << width) - 1) }
+}
+
+priv fn uleb(d: [u8], mut at: u64) -> u64 fails { ParquetError } {
+    let t = Thrift.new(d, at)
+    let n = t.varint()?
+    at = t.at
+    n
+}
+
+/// Runs of equal numbers mixed with numbers of `width` bits. Appends `count` of them to `out`.
+priv fn read_runs(d: [u8], width: u64, count: u64, mut out: Vec<u32>) fails { ParquetError } {
+    if width > 32 { fail broken("a page is damaged") }
+    out.reserve(count)
+    let left = count
+    let at = 0u64
+    while left > 0 {
+        let head = uleb(d, mut at)?
+        if head & 1 == 0 {
+            let bytes = (width + 7) / 8
+            if bytes > d.len - at { fail broken("a page is damaged") }
+            let n = std.num.min(head >> 1, left)
+            let value = 0u64
+            for i in 0..bytes { value = value | (d[at + i].to_u64() << (i * 8)) }
+            let v = value.to_u32()
+            for _i in 0..n { out.push(v) }
+            at += bytes
+            left -= n
+        } else {
+            let groups = head >> 1
+            let n = if groups >= left / 8 + 1 { left } else { groups * 8 }
+            // The last group can stop where its values do.
+            if (n * width + 7) / 8 > d.len - at { fail broken("a page is damaged") }
+            let bit = at * 8
+            for _i in 0..n {
+                out.push(bits(d, bit, width).to_u32())
+                bit += width
+            }
+            at = if n < left { at + groups * width } else { d.len }
+            left -= n
+        }
+    }
+}
+
+/// Levels as the first writers packed them, from the highest bit down.
+priv fn read_old_levels(d: [u8], width: u64, count: u64, mut out: Vec<u32>) fails { ParquetError } {
+    if (count * width + 7) / 8 > d.len { fail broken("a page is damaged") }
+    let bit = 0u64
+    for _i in 0..count {
+        let v = 0u32
+        for _b in 0..width {
+            v = v * 2 + ((d[bit / 8] >> (7 - bit % 8).to_u8()) & 1).to_u32()
+            bit += 1
+        }
+        out.push(v)
+    }
+}
+
+/// Bits that a level up to `most` takes.
+priv fn level_width(most: u64) -> u64 {
+    let n = 0u64
+    while most >> n > 0 { n += 1 }
+    n
+}
+
+/// The levels of a page of the first version, which come before its values. Moves `at` past them.
+priv fn levels_v1(d: [u8], mut at: u64, encoding: u64, most: u64, count: u64) -> Vec<u32> fails { ParquetError } {
+    let out: Vec<u32> = []
+    let width = level_width(most)
+    if encoding == 4 {
+        read_old_levels(d[at..], width, count, mut out)?
+        at += (count * width + 7) / 8
+        return out
+    }
+    if d.len - at < 4 { fail broken("a page is damaged") }
+    let n = std.bytes.load_u32_le(d, at).to_u64()
+    at += 4
+    if n > d.len - at { fail broken("a page is damaged") }
+    read_runs(d[at..at + n], width, count, mut out)?
+    at += n
+    out
+}
+
+// Encodings --------------------------------------------------------------------------------------
+
+/// Numbers written as differences. Returns `count` of them and moves `at` past them.
+@overflow(wrap)
+priv fn read_deltas(d: [u8], mut at: u64, count: u64) -> Vec<i64> fails { ParquetError } {
+    let block = uleb(d, mut at)?
+    let minis = uleb(d, mut at)?
+    let total = uleb(d, mut at)?
+    let value = unzigzag(uleb(d, mut at)?)
+    if total != count || minis == 0 || minis > 65_536 || block == 0 || block > MAX_PAGE_VALUES || block % minis != 0 { fail broken("a page is damaged") }
+    let per_mini = block / minis
+    if per_mini % 8 != 0 { fail broken("a page is damaged") }
+    let out: Vec<i64> = []
+    if count == 0 { return out }
+    out.reserve(count)
+    out.push(value)
+    let left = count - 1
+    while left > 0 {
+        let least = unzigzag(uleb(d, mut at)?)
+        if minis > d.len - at { fail broken("a page is damaged") }
+        let widths = at
+        at += minis
+        for m in 0..minis {
+            if left == 0 { break }
+            let width = d[widths + m].to_u64()
+            let n = std.num.min(per_mini, left)
+            if width > 64 || (n * width + 7) / 8 > d.len - at { fail broken("a page is damaged") }
+            let bit = at * 8
+            for _i in 0..n {
+                value = value + least + bits(d, bit, width).to_i64()
+                out.push(value)
+                bit += width
+            }
+            at = std.num.min(at + per_mini / 8 * width, d.len)
+            left -= n
+        }
+    }
+    out
+}
+
+/// Values that each have a length before them.
+priv fn plain_bytes(move d: Vec<u8>, from: u64, count: u64) -> Values fails { ParquetError } {
+    let ends: Vec<u32> = []
+    ends.reserve(std.num.min(count, d.len() / 4 + 1))
+    let at = from
+    let all = d.view_of()
+    for _i in 0..count {
+        if all.len - at < 4 { fail broken("a page is damaged") }
+        let n = std.bytes.load_u32_le(all, at).to_u64()
+        at += 4
+        if n > all.len - at { fail broken("a page is damaged") }
+        at += n
+        ends.push(at.to_u32())
+    }
+    Values { bytes: move d, from, width: 0, ends: move ends, gap: 4, count }
+}
+
+/// The lengths of all values, then their bytes.
+priv fn delta_lengths(move d: Vec<u8>, from: u64, count: u64) -> Values fails { ParquetError } {
+    let at = from
+    let lengths = read_deltas(d, mut at, count)?
+    let start = at
+    let ends: Vec<u32> = []
+    ends.reserve(count)
+    for n in lengths {
+        if n < 0 || n.to_u64() > d.len() - at { fail broken("a page is damaged") }
+        at += n.to_u64()
+        ends.push(at.to_u32())
+    }
+    Values { bytes: move d, from: start, width: 0, ends: move ends, gap: 0, count }
+}
+
+/// Each value starts like the one before it.
+priv fn delta_strings(d: [u8], from: u64, count: u64) -> Values fails { ParquetError } {
+    let at = from
+    let shared = read_deltas(d, mut at, count)?
+    let lengths = read_deltas(d, mut at, count)?
+    let out: Vec<u8> = []
+    let ends: Vec<u32> = []
+    ends.reserve(count)
+    let last = 0u64
+    for i in 0..count {
+        let keep = shared[i]
+        let n = lengths[i]
+        let start = out.len()
+        if keep < 0 || n < 0 || keep.to_u64() > start - last || n.to_u64() > d.len - at { fail broken("a page is damaged") }
+        // Prefixes of prefixes can make a small page huge.
+        if start + keep.to_u64() + n.to_u64() > MAX_PAGE { fail broken("a page is over 1 GB") }
+        if keep > 0 {
+            out.resize_u8(start + keep.to_u64(), 0)
+            std.slice.copy_within(mut out.view_of_mut(), start, last, keep.to_u64())
+        }
+        out.push_bytes(d[at..at + n.to_u64()])
+        at += n.to_u64()
+        ends.push(out.len().to_u32())
+        last = start
+    }
+    Values { bytes: move out, from: 0, width: 0, ends: move ends, gap: 0, count }
+}
+
+/// The first bytes of all values, then the second bytes, and so on.
+priv fn split_streams(d: [u8], from: u64, width: u64, count: u64) -> Values fails { ParquetError } {
+    if width == 0 || count * width > d.len - from { fail broken("a page is damaged") }
+    let out = std.Vec.zeroed_u8(count * width)
+    let to = out.view_of_mut()
+    for w in 0..width {
+        let stream = d[from + w * count..from + (w + 1) * count]
+        let at = w
+        for b in stream {
+            to[at] = b
+            at += width
+        }
+    }
+    Values { bytes: move out, from: 0, width, ends: [], gap: 0, count }
+}
+
+priv fn packed_bools(d: [u8], from: u64, count: u64) -> Values fails { ParquetError } {
+    if (count + 7) / 8 > d.len - from { fail broken("a page is damaged") }
+    let out: Vec<u8> = []
+    out.reserve_u8(count)
+    for i in 0..count { out.push((d[from + i / 8] >> (i % 8).to_u8()) & 1) }
+    Values { bytes: move out, from: 0, width: 1, ends: [], gap: 0, count }
+}
+
+/// `count` values from byte `from` of `d`, in any encoding but that of a dictionary.
+priv fn read_values(move d: Vec<u8>, from: u64, encoding: u64, leaf: Leaf, count: u64) -> Values fails { ParquetError } {
+    match encoding {
+        0 => {
+            if leaf.kind == BOOLEAN { return packed_bools(d, from, count)? }
+            if leaf.width == 0 { return plain_bytes(move d, from, count)? }
+            if count * leaf.width > d.len() - from { fail broken("a page is damaged") }
+            Values { bytes: move d, from, width: leaf.width, ends: [], gap: 0, count }
+        }
+        3 if leaf.kind == BOOLEAN => {
+            if d.len() - from < 4 { fail broken("a page is damaged") }
+            let runs: Vec<u32> = []
+            read_runs(d.view_of()[from + 4..], 1, count, mut runs)?
+            let out: Vec<u8> = []
+            out.reserve_u8(count)
+            for r in runs { out.push(r.to_u8()) }
+            Values { bytes: move out, from: 0, width: 1, ends: [], gap: 0, count }
+        }
+        5 if leaf.kind == INT32 || leaf.kind == INT64 => {
+            let at = from
+            let numbers = read_deltas(d, mut at, count)?
+            let out: Vec<u8> = []
+            out.reserve_u8(count * leaf.width)
+            if leaf.kind == INT32 { for n in numbers { out.push_u32_le(n.to_u32()) } } else { for n in numbers { out.push_u64_le(n.to_u64()) } }
+            Values { bytes: move out, from: 0, width: leaf.width, ends: [], gap: 0, count }
+        }
+        6 if leaf.kind == BYTE_ARRAY => delta_lengths(move d, from, count)?
+        7 if leaf.kind == BYTE_ARRAY || leaf.kind == FIXED => delta_strings(d, from, count)?
+        9 if leaf.kind != BOOLEAN && leaf.kind != INT96 => split_streams(d, from, leaf.width, count)?
+        _ => fail ParquetError.Bad("a page has an unknown encoding (${encoding})")
+    }
+}
+
+// Pages ------------------------------------------------------------------------------------------
+
+pub fn read_dictionary(file: [u8], h: PageHeader, codec: u64, leaf: Leaf) -> Values fails { ParquetError } {
+    if h.values > MAX_PAGE_VALUES { fail broken("a page has too many values") }
+    let d: Vec<u8> = []
+    unpack(codec, file[h.at..h.at + h.packed], h.unpacked, mut d)?
+    read_values(move d, 0, 0, leaf, h.values)?
+}
+
+/// Unpacks a data page. `words` is how many values the column's dictionary has.
+pub fn read_page(file: [u8], h: PageHeader, codec: u64, leaf: Leaf, words: u64) -> Page fails { ParquetError } {
+    if h.values > MAX_PAGE_VALUES { fail broken("a page has too many values") }
+    let packed = file[h.at..h.at + h.packed]
+    let d: Vec<u8> = []
+    let at = 0u64
+    let reps: Vec<u32> = []
+    let defs: Vec<u32> = []
+    if h.kind is .DataV2 {
+        if h.rep_bytes > packed.len || h.def_bytes > packed.len - h.rep_bytes || h.unpacked < h.rep_bytes + h.def_bytes { fail broken("a page is damaged") }
+        let levels = h.rep_bytes + h.def_bytes
+        if leaf.rep > 0 { read_runs(packed[..h.rep_bytes], level_width(leaf.rep), h.values, mut reps)? }
+        if leaf.def > 0 { read_runs(packed[h.rep_bytes..levels], level_width(leaf.def), h.values, mut defs)? }
+        unpack(if h.compressed { codec } else { 0u64 }, packed[levels..], h.unpacked - levels, mut d)?
+    } else {
+        unpack(codec, packed, h.unpacked, mut d)?
+        if leaf.rep > 0 { reps = levels_v1(d, mut at, h.rep_encoding, leaf.rep, h.values)? }
+        if leaf.def > 0 { defs = levels_v1(d, mut at, h.def_encoding, leaf.def, h.values)? }
+    }
+    let page = Page.none()
+    page.entries = h.values
+    if leaf.rep > 0 {
+        page.reps.reserve_u8(h.values)
+        for i in 0..reps.len() {
+            if reps[i] == 0 { page.starts.push(i.to_u32()) }
+            page.reps.push(reps[i].to_u8())
+        }
+    }
+    let count = h.values
+    if leaf.def > 0 {
+        let full = leaf.def.to_u32()
+        count = 0
+        for v in defs { if v == full { count += 1 } }
+        // One level only says whether the value is there, which its slot does too.
+        if leaf.def > 1 || leaf.rep > 0 {
+            page.defs.reserve_u8(h.values)
+            for v in defs { page.defs.push(v.to_u8()) }
+        }
+        if count < h.values {
+            // The levels become slots in place.
+            let next = 0u32
+            for v in mut defs { if v == full { v = next; next += 1 } else { v = NOTHING } }
+            page.slots = move defs
+        }
+    }
+    if h.encoding != 2 && h.encoding != 8 {
+        page.values = read_values(move d, at, h.encoding, leaf, count)?
+        return page
+    }
+    page.coded = true
+    let codes: Vec<u32> = []
+    if count > 0 {
+        if at >= d.len() { fail broken("a page is damaged") }
+        read_runs(d.view_of()[at + 1..], d[at].to_u64(), count, mut codes)?
+        for c in codes { if c >= words { fail broken("a page doesn't fit its dictionary") } }
+    }
+    if count == h.values { page.slots = move codes; return page }
+    let next = 0u64
+    for s in mut page.slots { if s != NOTHING { s = codes[next]; next += 1 } }
+    page
+}

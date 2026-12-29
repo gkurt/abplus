@@ -472,6 +472,20 @@ mod tests {
     }
 
     #[test]
+    fn parquet_shows_its_values() {
+        let (d, i) = sample("orders.parquet", 0);
+        assert_eq!((i.format.as_str(), i.total, i.columns[2].numeric), ("Parquet", 3, true));
+        let rows = d.rows(0, 9).unwrap();
+        assert_eq!(rows[0].cells[1..5], ["Ada", "12.50", "2026-12-29", "2026-12-29 14:30:00.500 UTC"]);
+        assert_eq!(rows[1].cells[11..14], ["[]", r#"{"city":null,"zip":null}"#, "{}"]);
+        // The third row is in the second group.
+        assert_eq!(rows[2].cells[..3], ["3", "", ""]);
+        assert_eq!(d.arrange("", Sort::Up(2)).unwrap(), 3);
+        assert_eq!(d.rows(0, 1).unwrap()[0].cells[2], "-0.05");
+        assert_eq!(d.cell(0, 12), r#"{"city":"İzmir","zip":[35,null]}"#);
+    }
+
+    #[test]
     fn json_lists_become_tables_and_the_rest_is_indented() {
         let (d, i) = sample("list.json", 0);
         assert_eq!((i.kind, names(&i)), (Kind::Table, vec!["id", "tags", "who"]));

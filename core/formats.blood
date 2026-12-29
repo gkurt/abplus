@@ -140,36 +140,6 @@ pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
     grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
 }
 
-// Parquet ----------------------------------------------------------------------------------------
-
-/// The columns of a Parquet file. The package can't hand out values yet, so rows aren't listed.
-pub fn open_parquet(file: [u8]) -> Doc {
-    let meta = try { parquet.read_metadata_slice(file)? } catch { e => { return damaged(file, "Parquet", std.text.show(e)) } }
-    let grid = Grid.new()
-    for leaf in meta.leaves {
-        let packed = 0i64
-        let plain_size = 0i64
-        let codec = ""
-        for g in meta.row_groups {
-            if leaf.col_index >= g.columns.len() { continue }
-            if g.columns[leaf.col_index].meta_data is .Some(m) {
-                packed += m.total_compressed_size
-                plain_size += m.total_uncompressed_size
-                codec = std.text.show(m.codec)
-            }
-        }
-        grid.text(leaf.name)
-        grid.text(parquet.PhysicalType.label(leaf.phys_type))
-        grid.text(parquet.RepetitionType.label(leaf.repetition))
-        grid.text(codec)
-        grid.text("${packed}")
-        grid.text("${plain_size}")
-    }
-    let d = grid.finish("Parquet columns", ["Column", "Type", "Repetition", "Compression", "Compressed#", "Size#"])
-    d.note = "${meta.num_rows} rows in ${meta.row_groups.len()} groups. Only the columns are listed, the values can't be read yet."
-    d
-}
-
 // SQLite -----------------------------------------------------------------------------------------
 
 priv const MAX_SQL_ROWS: u64 = 200_000
