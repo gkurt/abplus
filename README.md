@@ -352,7 +352,7 @@ each type had, so "Restore previous apps" can undo it. HTML is left out, because
 default browser. Types that already open in AB+ have a check.
 
 "Allow full access…" opens the page of System Settings where you can let AB+ read every file, so that macOS stops asking
-for each folder. Turn on AB+ in the list there, then quit AB+ and open it again. macOS takes this back when an app with no certificate is updated. To keep it, build with one of yours:
+for each folder. Choose Full Disk Access there and turn on AB+, then quit AB+ and open it again. macOS takes this back when an app with no certificate is updated. To keep it, build with one of yours:
 `ABP_SIGN="Apple Development" ./bundle.sh`.
 
 Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
