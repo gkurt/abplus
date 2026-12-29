@@ -91,3 +91,13 @@ void ab_reveal(const char *path) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
     }
 }
+
+/// Moves a file to the Trash. Returns why it can't, for the caller to free.
+char *ab_trash(const char *path) {
+    @autoreleasepool {
+        NSError *error = nil;
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        if ([NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:&error]) return NULL;
+        return strdup(error.localizedDescription.UTF8String ?: "unknown error");
+    }
+}

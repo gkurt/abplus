@@ -1,5 +1,8 @@
 //! A Git repository in a tab: how it stands with the other side, what has changed, its history, its branches and its
-//! stashes. It only looks, apart from the button that fetches.
+//! stashes. `repo/act.rs` has what changes it.
+
+mod act;
+mod graph;
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -10,11 +13,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
+use act::Acting;
 use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, Tx, Waker, col, el, icon, row, text};
 use rune_kit::diff::{DiffMode, DiffState, DiffView, FileDiff, parse};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, ScrollBar, SegmentedControl, SplitAxis, SplitPane};
 
-use crate::git::{self, Change, Commit, Lines, Patch, Status, What, ago};
+use crate::git::{self, Change, Commit, Lines, MOST_COMMITS, Op, Patch, Status, Trouble, What, ago};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source};
@@ -30,31 +34,64 @@ enum List {
     History,
     Branches,
     Stashes,
+    Worktrees,
 }
 
-const LISTS: [(List, &str); 4] = [(List::Changes, "Changes"), (List::History, "History"), (List::Branches, "Branches"), (List::Stashes, "Stashes")];
+const LISTS: [(List, &str); 5] = [
+    (List::Changes, "Changes"),
+    (List::History, "History"),
+    (List::Branches, "Branches"),
+    (List::Worktrees, "Worktrees"),
+    (List::Stashes, "Stashes"),
+];
 
 /// A row of the list. Numbers are places in the status or the history.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Item {
+pub enum Item {
     Title(&'static str, usize),
-    Change { at: usize, staged: bool },
+    Change {
+        at: usize,
+        staged: bool,
+    },
     Commit(usize),
     Branch(usize),
     Stash(usize),
+    Worktree(usize),
+    /// Older commits.
+    More,
 }
 
 enum Done {
-    Read { ticket: u64, files: Vec<FileDiff>, patch: Patch },
-    Failed { ticket: u64, why: String },
-    Commits(Result<Vec<Commit>, String>),
-    Fetched { why: Option<String>, status: Result<Arc<Status>, String> },
+    Read {
+        ticket: u64,
+        files: Vec<FileDiff>,
+        patch: Patch,
+    },
+    Failed {
+        ticket: u64,
+        why: String,
+    },
+    Commits {
+        ticket: u64,
+        commits: Result<Vec<Commit>, String>,
+    },
+    Acted {
+        op: Op,
+        result: Result<Option<String>, Trouble>,
+        status: Result<Arc<Status>, String>,
+    },
+    /// Of the last commit, to amend it.
+    LastMessage(String),
 }
 
 pub struct Repo {
     root: PathBuf,
     status: Arc<Status>,
     commits: Vec<Commit>,
+    graph: Vec<graph::Row>,
+    /// The history has all branches, not only this one.
+    all: bool,
+    most: usize,
     list: List,
     items: Rc<Vec<Item>>,
     version: u64,
@@ -72,9 +109,12 @@ pub struct Repo {
     width: Cell<f32>,
     ticket: u64,
     waiting: bool,
-    reading_commits: bool,
-    fetching: bool,
+    /// The history that is being read.
+    reading_commits: Option<u64>,
+    acting: Acting,
     trouble: Option<String>,
+    /// What came of the last thing that was done.
+    news: Option<String>,
     send: Sender<Done>,
     receive: Receiver<Done>,
     waker: Waker,
@@ -82,7 +122,7 @@ pub struct Repo {
 
 pub fn prepare(source: Source) -> Result<Make, String> {
     let status = Arc::new(git::status(&source.path)?);
-    let commits = git::commits(&source.path, &status)?;
+    let commits = git::commits(&source.path, &status, false, MOST_COMMITS)?;
     Ok(Box::new(move |waker| Box::new(Repo::new(source.path, status, commits, waker))))
 }
 
@@ -109,7 +149,10 @@ impl Repo {
         let mut out = Repo {
             root,
             status,
+            graph: graph::rows(&commits),
             commits,
+            all: false,
+            most: MOST_COMMITS,
             list,
             items: Rc::default(),
             version: 0,
@@ -124,9 +167,10 @@ impl Repo {
             width: Cell::new(900.0),
             ticket: 0,
             waiting: false,
-            reading_commits: false,
-            fetching: false,
+            reading_commits: None,
+            acting: Acting::new(),
             trouble: None,
+            news: None,
             send,
             receive,
             waker,
@@ -164,6 +208,7 @@ impl Repo {
                     all.filter(|(_, c)| has(&[&c.subject, &c.author, &c.hash]) || has(&c.refs.iter().map(String::as_str).collect::<Vec<_>>()))
                         .map(|(i, _)| Item::Commit(i)),
                 );
+                out.extend((self.commits.len() >= self.most).then_some(Item::More));
             }
             List::Branches => {
                 let branches = |remote: bool| {
@@ -172,6 +217,11 @@ impl Repo {
                 };
                 group("Here", branches(false));
                 group("On the other side", branches(true));
+            }
+            List::Worktrees => {
+                let all = s.worktrees.iter().enumerate();
+                let name = |w: &git::Worktree| format!("{} {}", w.path.display(), w.branch.as_deref().unwrap_or_default());
+                out.extend(all.filter(|(_, w)| has(&[&name(w)])).map(|(i, _)| Item::Worktree(i)));
             }
             List::Stashes => out.extend(s.stashes.iter().enumerate().filter(|(_, t)| has(&[&t.subject])).map(|(i, _)| Item::Stash(i))),
         }
@@ -182,7 +232,8 @@ impl Repo {
     /// What a row shows on the other side.
     fn what(&self, item: Item) -> Option<What> {
         Some(match item {
-            Item::Title(..) => return None,
+            Item::Title(..) | Item::More => return None,
+            Item::Worktree(i) => What::Worktree(self.status.worktrees.get(i)?.path.clone()),
             Item::Change { at, staged } => {
                 let c = self.status.changes.get(at)?;
                 What::File { path: c.path.clone(), from: c.from.clone().filter(|_| staged), staged, new: !staged && c.open == Some('?') }
@@ -236,8 +287,8 @@ impl Repo {
     /// Reads the changes of what is picked, on a worker.
     fn read(&mut self) {
         self.ticket = next_version();
-        self.waiting = self.picked.is_some();
-        let Some(what) = self.picked.clone() else {
+        self.waiting = self.picked.as_ref().is_some_and(|w| !matches!(w, What::Worktree(_)));
+        let Some(what) = self.picked.clone().filter(|_| self.waiting) else {
             self.said = Patch::default();
             return self.diff.set_files(Vec::new());
         };
@@ -262,10 +313,8 @@ impl Repo {
             return;
         }
         let old = std::mem::replace(&mut self.status, new.clone());
-        if old.head != new.head || old.upstream != new.upstream || old.branches != new.branches {
-            self.reading_commits = true;
-            let root = self.root.clone();
-            self.work(move || Done::Commits(git::commits(&root, &new)));
+        if old.head != new.head || old.upstream != new.upstream || old.branches != new.branches || old.tags != new.tags {
+            self.read_commits();
         }
         self.arrange();
         let Some(What::File { path, staged, .. }) = self.picked.clone() else { return };
@@ -280,25 +329,30 @@ impl Repo {
             let staged = if staged { c.staged.is_some() } else { c.open.is_none() };
             self.what(Item::Change { at, staged })
         });
+        let next = next.or_else(|| self.items.iter().find_map(|i| self.what(*i)));
         self.pick(next);
     }
 
-    fn fetch(&mut self) {
-        if self.fetching {
-            return;
-        }
-        self.fetching = true;
-        self.trouble = None;
-        let root = self.root.clone();
-        self.work(move || {
-            let why = git::fetch(&root).err();
-            Done::Fetched { why, status: git::status(&root).map(Arc::new) }
-        });
+    fn read_commits(&mut self) {
+        let ticket = next_version();
+        self.reading_commits = Some(ticket);
+        let (root, status, all, most) = (self.root.clone(), self.status.clone(), self.all, self.most);
+        self.work(move || Done::Commits { ticket, commits: git::commits(&root, &status, all, most) });
+    }
+
+    fn flip_all(&mut self) {
+        self.all ^= true;
+        self.read_commits();
+    }
+
+    fn read_more(&mut self) {
+        self.most += 4 * MOST_COMMITS;
+        self.read_commits();
     }
 
     fn next_done(&self) -> Option<Done> {
         // Headless frames don't take real time.
-        if cfg!(feature = "tooling") && (self.waiting || self.reading_commits || self.fetching) {
+        if cfg!(feature = "tooling") && (self.waiting || self.reading_commits.is_some() || self.acting.busy.is_some()) {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
         }
         self.receive.try_recv().ok()
@@ -483,20 +537,10 @@ impl Repo {
             }
         }
         out = out.child(el().grow(1.0));
-        if s.has_remote {
-            if width > 620.0 {
-                out = out.child(small(s.fetched.map_or("Never fetched".into(), |f| format!("Fetched {}", ago(f)))).key("fetched"));
-            }
-            out = out.child(
-                Button::new(if self.fetching { "Fetching…" } else { "Fetch" })
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(self.fetching)
-                    .help("Ask the other side for what is new. Your files stay as they are.")
-                    .on_press(move |s: &mut State| on(s, id, Repo::fetch))
-                    .build(k)
-                    .key("fetch"),
-            );
+        if s.has_remote && width > 860.0 && self.acting.busy.is_none() {
+            out = out.child(small(s.fetched.map_or("Never fetched".into(), |f| format!("Fetched {}", ago(f)))).key("fetched"));
         }
+        out = out.children(self.sync_buttons(id, width > 620.0, k));
         if let Some(page) = s.page.clone() {
             let host = page.trim_start_matches("https://").split('/').next().unwrap_or_default().to_owned();
             out = out.child(
@@ -521,7 +565,7 @@ impl Repo {
         };
         let labels: Vec<String> = some.iter().map(label).collect();
         let now = some.iter().position(|l| *l == self.list);
-        row().key("lists").w_full().px(8.0).py(8.0).child(
+        let picker = row().key("lists").w_full().px(8.0).pt(8.0).pb(4.0).child(
             SegmentedControl::new(&labels, now)
                 .label("What to list")
                 .fit()
@@ -531,7 +575,9 @@ impl Repo {
                     on(s, id, |r| r.show(list));
                 })
                 .build(k),
-        )
+        );
+        let more = self.list_button(id, k).map(|b| row().key("list-more").w_full().h(36.0).px(12.0).center_y().child(el().grow(1.0)).child(b));
+        col().key("top").w_full().pb(4.0).child(picker).children(more)
     }
 
     fn row(&self, id: PaneId, i: usize, k: &Kit) -> El {
@@ -540,12 +586,19 @@ impl Repo {
             return row()
                 .w_full()
                 .h(LOW)
-                .px(12.0)
+                .pl(12.0)
+                .pr(8.0)
                 .gap(6.0)
-                .items_end()
-                .pb(5.0)
+                .center_y()
                 .child(text(name).font(k.ty.text_xsmall_medium).color(k.c.text_muted))
-                .child(text(thousands(n)).font(k.ty.text_xsmall).color(k.c.text_faint));
+                .child(text(thousands(n)).font(k.ty.text_xsmall).color(k.c.text_faint))
+                .child(el().grow(1.0))
+                .children(self.group_button(id, name, k));
+        }
+        if item == Item::More {
+            let name = if self.reading_commits.is_some() { "Reading…" } else { "Show Older Commits" };
+            let button = Button::new(name).disabled(self.reading_commits.is_some()).on_press(move |s: &mut State| on(s, id, Repo::read_more));
+            return row().w_full().h(HIGH).center().child(button.build(k).key("older"));
         }
         let what = self.what(item);
         let picked = what.is_some() && what == self.picked;
@@ -563,7 +616,7 @@ impl Repo {
         };
         let strong = |t: &str| text(t).key("name").font(k.ty.text_small).color(k.c.text_base).min_w(0.0).shrink().truncate().help_when_truncated(t);
         out = match item {
-            Item::Title(..) => out,
+            Item::Title(..) | Item::More => out,
             Item::Change { at, staged } => {
                 let Some(c) = self.status.changes.get(at) else { return el() };
                 let (path, folder) = (c.path.trim_end_matches('/'), c.path.ends_with('/'));
@@ -577,6 +630,7 @@ impl Repo {
                     .child(text(place).key("dir").font(k.ty.text_xsmall).color(k.c.text_faint).grow(1.0).min_w(0.0).truncate_middle())
                     .children(lines_of(if staged { c.staged_lines } else { c.open_lines }, k))
                     .child(text(mark).key("mark").font(k.ty.text_small_medium).color(ink(colour, k)).w(12.0).shrink_by(0.0).label(says).help(says))
+                    .children((!c.conflict).then(|| self.stage_button(id, i, staged, k)))
             }
             Item::Commit(i) => {
                 let Some(c) = self.commits.get(i) else { return el() };
@@ -585,17 +639,19 @@ impl Repo {
                 if c.refs.len() > 2 {
                     top = top.child(chip(format!("+{}", c.refs.len() - 2), k.c.text_accent, k).help(c.refs[2..].join(", ")));
                 }
-                let (glyph, says, colour) = match (c.ours, c.theirs, c.merge) {
-                    (true, ..) => ("↑", "Only here, to push", ink(BLUE, k)),
-                    (_, true, _) => ("↓", "Only on the other side, to pull", ink(AMBER, k)),
-                    (_, _, true) => ("◆", "A merge", k.c.text_faint),
-                    _ => ("●", "", k.c.text_faint),
+                let mark = match (c.ours, c.theirs) {
+                    (true, _) => Some(("↑", "Only here, to push", BLUE)),
+                    (_, true) => Some(("↓", "Only on the other side, to pull", AMBER)),
+                    _ => None,
                 };
-                let mut dot = text(glyph).key("dot").font(k.ty.text_small_medium).color(colour).w(12.0).shrink_by(0.0);
-                if !says.is_empty() {
-                    dot = dot.label(says).help(says);
-                }
-                out.child(dot).child(two(top, format!("{}  ·  {}  ·  {}", c.author, ago(c.at), short(&c.hash))))
+                top = top.children(mark.map(|(glyph, says, colour)| {
+                    text(glyph).key("dot").font(k.ty.text_small_medium).color(ink(colour, k)).shrink_by(0.0).label(says).help(says)
+                }));
+                // The lines make no sense when commits between them are left out.
+                let lines = self.graph.get(i).filter(|_| self.needle.is_empty());
+                out.pl(6.0)
+                    .children(lines.map(|g| g.draw(height, k.c.bg_base, k)))
+                    .child(two(top, format!("{}  ·  {}  ·  {}", c.author, ago(c.at), short(&c.hash))))
             }
             Item::Branch(i) => {
                 let Some(b) = self.status.branches.get(i) else { return el() };
@@ -610,18 +666,32 @@ impl Repo {
                     top = top.child(chip("Only here".into(), ink(AMBER, k), k));
                 }
                 top = top.children(tracks(b.ahead, b.behind, k));
-                out.child(icon(&BRANCH, 14.0).color(k.c.text_muted).shrink_by(0.0)).child(two(top, format!("{}  ·  {}", ago(b.at), b.subject)))
+                out.child(act::branch_icon(k)).child(two(top, format!("{}  ·  {}", ago(b.at), b.subject)))
+            }
+            Item::Worktree(i) => {
+                let Some(w) = self.status.worktrees.get(i) else { return el() };
+                let name = w.branch.clone().unwrap_or_else(|| format!("At {}", short(&w.hash)));
+                let mut top = row().key("top").w_full().gap(6.0).center_y().child(strong(&name));
+                let colours = [(w.here, "Shown here", GREEN), (w.gone, "Folder is gone", RED), (w.locked.is_some(), "Locked", AMBER)];
+                top = top.children(colours.into_iter().filter(|c| c.0).map(|(_, says, colour)| chip(says.into(), ink(colour, k), k).key(says)));
+                out.child(act::tree_icon(k)).child(two(top, act::short_path(&w.path)))
             }
             Item::Stash(i) => {
                 let Some(t) = self.status.stashes.get(i) else { return el() };
                 out.child(two(strong(&t.subject), format!("{}  ·  {}", ago(t.at), t.name)))
             }
         };
-        row().w_full().px(6.0).child(out.on_press(move |s: &mut State| {
+        let pick = move |s: &mut State| {
             on(s, id, |r| {
                 let what = r.items.get(i).and_then(|item| r.what(*item));
-                r.pick(what);
+                if what != r.picked {
+                    r.pick(what);
+                }
             })
+        };
+        row().w_full().px(6.0).child(out.on_press(pick).on_secondary_press(move |s: &mut State, at, _| {
+            pick(s);
+            on(s, id, |r| r.acting.menu = Some((item, at)));
         }))
     }
 
@@ -637,9 +707,10 @@ impl Repo {
                 List::Changes => "Nothing has changed since the last commit.",
                 List::History => "No commits yet.",
                 List::Branches => "No branches yet.",
+                List::Worktrees => "No worktrees.",
                 List::Stashes => "No stashes.",
             };
-            return out.child(message(what, k));
+            return out.child(message(what, k)).children((self.list == List::Changes).then(|| self.commit_box(id, k)));
         }
         let kit = k.clone();
         let height = if self.list == List::Changes { LOW } else { HIGH };
@@ -662,7 +733,7 @@ impl Repo {
                 on(s, id, |r| r.go = None);
             }));
         }
-        out
+        out.children((self.list == List::Changes).then(|| self.commit_box(id, k)))
     }
 
     /// What is picked, on the other side.
@@ -682,8 +753,9 @@ impl Repo {
                 if *staged {
                     top = top.child(chip("Staged".into(), ink(GREEN, k), k));
                 }
+                let mut buttons = self.file_buttons(id, k);
                 if let Some(file) = self.open_file() {
-                    top = top.child(
+                    buttons.push(
                         Button::new("Open File")
                             .variant(ButtonVariant::Neutral)
                             .help("Open the file in a tab")
@@ -696,7 +768,8 @@ impl Repo {
                             .key("open-file"),
                     );
                 }
-                head = head.child(top);
+                let buttons = row().key("buttons").w_full().pt(4.0).gap(8.0).flex_wrap().children(buttons);
+                head = head.child(top).child(buttons);
             }
             What::Commit(hash) | What::Branch { hash, .. } => {
                 let (first, rest) = self.said.message.split_once('\n').unwrap_or((&self.said.message, ""));
@@ -727,23 +800,47 @@ impl Repo {
                     head = head.child(col().key("message").w_full().pt(4.0).max_h(180.0).scroll(ScrollSpec::default()).child(words));
                 }
             }
+            What::Worktree(path) => {
+                head = head.child(line(&act::short_path(path)).key("subject").font(k.ty.body_medium).color(k.c.text_base).wrap().w_full());
+                let w = self.status.worktrees.iter().find(|w| w.path == *path);
+                let says = match w {
+                    Some(w) if w.gone => "Its folder is gone. Git still remembers it.",
+                    Some(w) if w.here => "This is the worktree that you are looking at.",
+                    Some(w) if w.main => "The first worktree, which holds the repository itself.",
+                    _ => "A folder of its own for this branch. It shares commits, branches and stashes with the others.",
+                };
+                head = head.child(text(says).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full());
+                if let Some(why) = w.and_then(|w| w.locked.as_ref()) {
+                    let why = if why.is_empty() { "It is locked, so it can't be removed.".into() } else { format!("Locked: {why}") };
+                    head = head.child(text(why).key("locked").font(k.ty.text_small).color(k.c.text_muted).wrap().w_full());
+                }
+            }
             What::Stash(name) => {
                 let t = self.status.stashes.iter().find(|t| t.name == *name);
                 head = head.child(line(t.map_or(name, |t| &t.subject)).key("subject").font(k.ty.body_medium).color(k.c.text_base).wrap().w_full());
                 head = head.children(t.map(|t| text(format!("{}  ·  {}", ago(t.at), t.name)).font(k.ty.text_small).color(k.c.text_muted)));
             }
         }
+        let more = if matches!(what, What::File { .. }) { Vec::new() } else { self.more_buttons(id, k) };
+        if !more.is_empty() {
+            head = head.child(row().key("more").w_full().pt(4.0).gap(8.0).flex_wrap().children(more));
+        }
         let out = out.child(head);
+        if matches!(what, What::Worktree(_)) {
+            return out;
+        }
         if self.diff.files().is_empty() {
             let why = match what {
                 _ if self.waiting => "Reading…",
-                What::Commit(_) | What::Branch { .. } | What::Stash(_) => "This changed no files.",
+                What::Commit(_) | What::Branch { .. } | What::Stash(_) | What::Worktree(_) => "This changed no files.",
                 What::File { .. } if !self.said.message.is_empty() => &self.said.message,
                 What::File { .. } => "No lines changed.",
             };
             return out.child(message(why, k));
         }
         let view = DiffView::new(move |s: &State| s.body::<Repo>(id).map_or(&s.no_diff, |r| &r.diff), move |s: &mut State| diff_of(s, id));
+        // A press on the line numbers selects lines, which can then be staged.
+        let view = if matches!(what, What::File { new: false, .. }) { view.on_select(|_, _, _| {}) } else { view };
         out.child(col().key("changes").w_full().grow(1.0).min_h(0.0).child(view.key(format!("diff-{id}")).build(s, k)))
     }
 }
@@ -753,20 +850,17 @@ impl Body for Repo {
         let id = pane.id;
         let width = self.width.get();
         let mut out = col().key("repository").w_full().grow(1.0).min_h(0.0).fill(k.c.page).child(self.band(id, width, k));
-        if let Some(doing) = self.status.doing {
-            out = out.child(notice(&format!("{doing}. Finish or stop it in a terminal."), k));
-        }
-        if let Some(t) = &self.trouble {
-            out = out.child(notice(t, k));
-        }
+        out = out.children(self.under_way(id, k)).children(self.told(id, k));
         // Beside each other when there is room, else one over the other.
         let narrow = width < 640.0;
         let axis = if narrow { SplitAxis::Vertical } else { SplitAxis::Horizontal };
-        // The names of all four lists fit.
+        // The names of all lists fit.
         let least = match narrow {
             true => 120.0,
-            false if self.status.stashes.is_empty() || width < 720.0 => 250.0,
-            false => 398.0,
+            false if width < 760.0 => 260.0,
+            false if self.status.stashes.is_empty() => 376.0,
+            false if width < 840.0 => 430.0,
+            false => 472.0,
         };
         let split = SplitPane::new(axis, self.ratio, self.side(id, k), self.detail(s, id, k))
             .key(format!("repo-split-{id}"))
@@ -801,6 +895,7 @@ impl Body for Repo {
             List::Changes => "Filter changes",
             List::History => "Filter commits",
             List::Branches => "Filter branches",
+            List::Worktrees => "Filter worktrees",
             List::Stashes => "Filter stashes",
         })
     }
@@ -814,6 +909,14 @@ impl Body for Repo {
         match &ev.key {
             Key::Down => self.step(1),
             Key::Up => self.step(-1),
+            Key::Text(t) if t == " " => {
+                let Some(at) = self.at().filter(|at| matches!(self.items[*at], Item::Change { .. })) else { return false };
+                self.flip(self.items[at]);
+            }
+            Key::Backspace => {
+                let Some(at) = self.at() else { return false };
+                self.ask_discard(self.items[at]);
+            }
             Key::Enter => {
                 let Some(file) = self.open_file() else { return false };
                 let key = tx.window_key().map(str::to_owned);
@@ -835,7 +938,7 @@ impl Body for Repo {
             match done {
                 Done::Read { ticket, files, patch } if ticket == self.ticket => {
                     self.waiting = false;
-                    self.said = Patch { text: String::new(), ..patch };
+                    self.said = patch;
                     self.diff.set_files(files);
                 }
                 Done::Failed { ticket, why } if ticket == self.ticket => {
@@ -844,24 +947,36 @@ impl Body for Repo {
                     self.diff.set_files(Vec::new());
                 }
                 Done::Read { .. } | Done::Failed { .. } => continue,
-                Done::Commits(new) => {
-                    self.reading_commits = false;
-                    if let Ok(new) = new {
+                Done::Commits { ticket, commits } => {
+                    if self.reading_commits != Some(ticket) {
+                        continue;
+                    }
+                    self.reading_commits = None;
+                    if let Ok(new) = commits {
+                        self.graph = graph::rows(&new);
                         self.commits = new;
                         self.arrange();
                     }
                 }
-                Done::Fetched { why, status } => {
-                    self.fetching = false;
-                    self.trouble = why.map(|w| format!("Can't fetch: {}.", w.trim_end_matches('.')));
+                Done::Acted { op, result, status } => {
                     if let Ok(status) = status {
                         self.take(status);
+                    }
+                    self.acted(op, result);
+                }
+                Done::LastMessage(said) => {
+                    if self.acting.amend && self.acting.message.text.trim().is_empty() {
+                        self.acting.message = rune::TextEdit::new(said);
                     }
                 }
             }
             changed = true;
         }
         changed
+    }
+
+    fn over(&self, pane: &Pane, k: &Kit, layer: &mut Vec<El>) {
+        self.over(pane.id, k, layer);
     }
 
     /// `State::keep_repos` looks after it.

@@ -218,6 +218,9 @@ pub trait Body: Any {
     /// Everything under the panel's toolbar.
     fn view(&self, s: &State, pane: &Pane, k: &Kit) -> El;
 
+    /// Menus and dialogs, which go over the whole window.
+    fn over(&self, _pane: &Pane, _k: &Kit, _layer: &mut Vec<El>) {}
+
     /// What the toolbar says after the format, such as `120 lines`.
     fn summary(&self) -> String {
         String::new()

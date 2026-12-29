@@ -1,4 +1,4 @@
-//! Reads Git repositories with the `git` command. Nothing here changes one, except `fetch`, which people ask for.
+//! Reads Git repositories with the `git` command. What changes one is in `git/ops.rs`.
 //!
 //! A repository that came from somewhere else has settings of its own, and some of them name programs that Git runs for
 //! commands as harmless as `status`. Those are switched off here.
@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod ops;
+
+pub use ops::{Join, Op, Programs, Trouble, act, allow, part};
+
 use crate::live::{Stamp, stamp};
 use crate::pane::{PaneId, next_version};
 use crate::repo::Repo;
@@ -25,7 +29,8 @@ use crate::{APP, Done, State};
 pub const MOST_PATCH: usize = 4 << 20;
 /// More changes than this aren't listed.
 pub const MOST_CHANGES: usize = 5_000;
-const MOST_COMMITS: usize = 500;
+/// Commits that are listed at once. More come when asked for.
+pub const MOST_COMMITS: usize = 1_000;
 
 /// Lines that a change adds and removes.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -70,8 +75,62 @@ pub struct Branch {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Stash {
     pub name: String,
+    pub hash: String,
     pub at: i64,
     pub subject: String,
+}
+
+/// A folder with the files of one branch. A repository can have several.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub hash: String,
+    /// The one that is shown.
+    pub here: bool,
+    /// The first one, which holds the repository itself.
+    pub main: bool,
+    /// Why it may not be removed.
+    pub locked: Option<String>,
+    /// Its folder is gone.
+    pub gone: bool,
+}
+
+/// Something that Git has begun and not finished.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Doing {
+    Rebase,
+    /// Patches from mails.
+    Mail,
+    Merge,
+    CherryPick,
+    Revert,
+    Bisect,
+}
+
+impl Doing {
+    pub fn name(self) -> &'static str {
+        match self {
+            Doing::Rebase => "Rebase",
+            Doing::Mail => "Applying patches",
+            Doing::Merge => "Merge",
+            Doing::CherryPick => "Cherry-pick",
+            Doing::Revert => "Revert",
+            Doing::Bisect => "Bisect",
+        }
+    }
+
+    /// The command that goes on with it or stops it.
+    pub fn command(self) -> Option<&'static str> {
+        Some(match self {
+            Doing::Rebase => "rebase",
+            Doing::Mail => "am",
+            Doing::Merge => "merge",
+            Doing::CherryPick => "cherry-pick",
+            Doing::Revert => "revert",
+            Doing::Bisect => return None,
+        })
+    }
 }
 
 /// How a repository stands.
@@ -93,8 +152,9 @@ pub struct Status {
     pub branches: Vec<Branch>,
     pub tags: usize,
     pub stashes: Vec<Stash>,
-    /// What is under way, such as a merge.
-    pub doing: Option<&'static str>,
+    pub worktrees: Vec<Worktree>,
+    /// What is under way.
+    pub doing: Option<Doing>,
     /// When Git last asked the other side, in seconds since 1970.
     pub fetched: Option<i64>,
     /// The page of the repository on the web.
@@ -105,7 +165,7 @@ pub struct Status {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Commit {
     pub hash: String,
-    pub merge: bool,
+    pub parents: Vec<String>,
     pub author: String,
     pub at: i64,
     pub refs: Vec<String>,
@@ -138,10 +198,19 @@ pub fn root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(is).map(Path::to_owned)
 }
 
+/// For reading: runs no program that the repository names.
 fn command(root: &Path, extra: &[(String, String)]) -> Result<Command, String> {
+    const SETS: [&str; 6] =
+        ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.quotePath=false", "color.ui=false", "gc.auto=0", "maintenance.auto=false"];
+    let mut c = command_with(root, &SETS, extra)?;
+    c.arg("--literal-pathspecs");
+    Ok(c)
+}
+
+fn command_with(root: &Path, sets: &[&str], extra: &[(String, String)]) -> Result<Command, String> {
     let mut c = Command::new(program().ok_or("Git isn't installed")?);
     c.arg("-C").arg(root);
-    for set in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.quotePath=false", "color.ui=false", "gc.auto=0", "maintenance.auto=false"] {
+    for set in sets {
         c.args(["-c", set]);
     }
     // These go through the environment, because a name with `=` in it would be cut on the command line.
@@ -149,9 +218,14 @@ fn command(root: &Path, extra: &[(String, String)]) -> Result<Command, String> {
     for (i, (key, value)) in extra.iter().enumerate() {
         c.env(format!("GIT_CONFIG_KEY_{i}"), key).env(format!("GIT_CONFIG_VALUE_{i}"), value);
     }
-    c.args(["--no-pager", "--literal-pathspecs"]);
-    c.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE");
-    // A repository can leave parts out and name where to get them. Only `fetch` may go there.
+    c.arg("--no-pager");
+    c.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+    // A repository can leave parts out and name where to get them. Only what the person asks for may go there.
     c.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "");
     c.stdin(Stdio::null());
     Ok(c)
@@ -192,6 +266,9 @@ fn own_settings(root: &Path) -> Vec<(String, String)> {
 fn harmless(own: &[(String, String)]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (key, value) in own {
+        if let Some(name) = key.strip_prefix("hook.").and_then(|k| k.strip_suffix(".command")) {
+            out.push((format!("hook.{name}.enabled"), "false".into()));
+        }
         let Some((name, what)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
         let known = name == "lfs"
             && (value.starts_with("git-lfs clean ") || value.starts_with("git-lfs smudge ") || value.starts_with("git-lfs filter-process"));
@@ -282,6 +359,28 @@ fn parse_lines(out: &str) -> HashMap<String, Lines> {
         };
         if let (Ok(added), Ok(removed)) = (added.parse(), removed.parse()) {
             all.insert(path.to_owned(), Lines { added, removed });
+        }
+    }
+    all
+}
+
+fn parse_worktrees(out: &str, root: &Path) -> Vec<Worktree> {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    let here = real(root);
+    let mut all: Vec<Worktree> = Vec::new();
+    for line in out.split('\0') {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if key == "worktree" {
+            let path = PathBuf::from(value);
+            all.push(Worktree { here: real(&path) == here, main: all.is_empty(), path, ..Worktree::default() });
+        }
+        let Some(w) = all.last_mut() else { continue };
+        match key {
+            "HEAD" => w.hash = value.into(),
+            "branch" => w.branch = Some(value.trim_start_matches("refs/heads/").into()),
+            "locked" => w.locked = Some(value.into()),
+            "prunable" => w.gone = true,
+            _ => {}
         }
     }
     all
@@ -382,13 +481,13 @@ pub fn status(root: &Path) -> Result<Status, String> {
     if let Ok(refs) = run(root, &extra, ["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes", "refs/tags"]) {
         (s.branches, s.tags) = parse_branches(&text(refs));
     }
-    if let Ok(list) = run(root, &extra, ["stash", "list", "--format=%gd%x1f%ct%x1f%gs"]) {
+    if let Ok(list) = run(root, &extra, ["stash", "list", "--format=%gd%x1f%ct%x1f%H%x1f%gs"]) {
         let list = text(list);
         s.stashes = list
             .lines()
             .filter_map(|l| {
-                let mut f = l.splitn(3, '\x1f');
-                Some(Stash { name: f.next()?.into(), at: f.next()?.parse().ok()?, subject: f.next()?.into() })
+                let mut f = l.splitn(4, '\x1f');
+                Some(Stash { name: f.next()?.into(), at: f.next()?.parse().ok()?, hash: f.next()?.into(), subject: f.next()?.into() })
             })
             .collect();
     }
@@ -398,17 +497,21 @@ pub fn status(root: &Path) -> Result<Status, String> {
         let own = PathBuf::from(dirs.next().unwrap_or_default());
         let common = root.join(dirs.next().unwrap_or_default());
         let marks = [
-            ("rebase-merge", "Rebase under way"),
-            ("rebase-apply", "Rebase under way"),
-            ("MERGE_HEAD", "Merge under way"),
-            ("CHERRY_PICK_HEAD", "Cherry-pick under way"),
-            ("REVERT_HEAD", "Revert under way"),
-            ("BISECT_LOG", "Bisect under way"),
+            ("rebase-merge", Doing::Rebase),
+            ("rebase-apply/applying", Doing::Mail),
+            ("rebase-apply", Doing::Rebase),
+            ("MERGE_HEAD", Doing::Merge),
+            ("CHERRY_PICK_HEAD", Doing::CherryPick),
+            ("REVERT_HEAD", Doing::Revert),
+            ("BISECT_LOG", Doing::Bisect),
         ];
         s.doing = marks.iter().find(|(file, _)| own.join(file).exists()).map(|m| m.1);
         let changed = |p: PathBuf| fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
         s.dir.clone_from(&own);
         s.fetched = changed(own.join("FETCH_HEAD")).max(changed(common.join("FETCH_HEAD")));
+    }
+    if let Ok(all) = run(root, &extra, ["worktree", "list", "--porcelain", "-z"]) {
+        s.worktrees = parse_worktrees(&text(all), root);
     }
     let remotes = run(root, &extra, ["remote"]).map(text).unwrap_or_default();
     s.has_remote = !remotes.trim().is_empty();
@@ -419,12 +522,12 @@ pub fn status(root: &Path) -> Result<Status, String> {
     Ok(s)
 }
 
-/// The last commits here and on the other side, newest first.
-pub fn commits(root: &Path, s: &Status) -> Result<Vec<Commit>, String> {
+/// The last commits here and on the other side, or with `all` those of every branch, newest first.
+pub fn commits(root: &Path, s: &Status, all: bool, most: usize) -> Result<Vec<Commit>, String> {
     let Some(head) = &s.head else { return Ok(Vec::new()) };
     let mut args = vec![
         "log".to_owned(),
-        format!("--max-count={MOST_COMMITS}"),
+        format!("--max-count={most}"),
         "--topo-order".into(),
         "--decorate=full".into(),
         "--no-show-signature".into(),
@@ -433,6 +536,9 @@ pub fn commits(root: &Path, s: &Status) -> Result<Vec<Commit>, String> {
     ];
     let upstream = s.upstream.as_deref().filter(|_| s.behind > 0 || s.ahead > 0);
     args.extend(upstream.map(|_| "@{upstream}".into()));
+    if all {
+        args.extend(["--branches", "--remotes", "--tags"].map(String::from));
+    }
     args.push("--".into());
     let out = text(run(root, &[], args)?);
     let only = |range: &str| -> Vec<String> {
@@ -456,7 +562,7 @@ fn parse_commits(out: &str, ours: &[String], theirs: &[String]) -> Vec<Commit> {
             };
             let has = |list: &[String]| list.iter().any(|h| h == hash);
             Some(Commit {
-                merge: parents.contains(' '),
+                parents: parents.split_whitespace().map(str::to_owned).collect(),
                 author: author.into(),
                 at: at.parse().unwrap_or(0),
                 refs: refs.split(", ").filter_map(short).collect(),
@@ -485,6 +591,8 @@ pub enum What {
         hash: String,
     },
     Stash(String),
+    /// A folder, which has no patch.
+    Worktree(PathBuf),
 }
 
 /// What changed, and what was said about it.
@@ -526,7 +634,16 @@ pub fn patch(root: &Path, what: &What) -> Result<Patch, String> {
             args.push("--");
             args.extend(from.as_deref());
             args.push(path);
-            run(root, &extra, args)?
+            let out = run(root, &extra, args.clone())?;
+            if out.starts_with(b"diff --cc ") || out.starts_with(b"* Unmerged path ") {
+                // Git compares a conflict with both sides at once. The change to one side is easier to read.
+                args.insert(1, "--ours");
+                let out = run(root, &extra, args)?;
+                let from = text(out.clone()).find("diff --git ").unwrap_or(out.len());
+                out[from..].to_vec()
+            } else {
+                out
+            }
         }
         What::Commit(hash) | What::Branch { hash, .. } => {
             let args = ["show", "--no-patch", "--no-show-signature", "--date=format:%b %e, %Y at %H:%M", "--format=%an%x1f%ad%x1f%B", hash, "--"];
@@ -539,6 +656,7 @@ pub fn patch(root: &Path, what: &What) -> Result<Patch, String> {
             args.extend([hash.as_str(), "--"]);
             run(root, &extra, args)?
         }
+        What::Worktree(_) => return Ok(Patch::default()),
         What::Stash(name) => {
             let mut args = vec!["stash", "show", "-p", "--include-untracked"];
             args.extend(PLAIN);
@@ -558,15 +676,6 @@ pub fn patch(root: &Path, what: &What) -> Result<Patch, String> {
         message = format!("{message}\n\nThis change is too large, so only its first files are shown.").trim().to_owned();
     }
     Ok(Patch { text: patch, message, by })
-}
-
-/// Asks the other side what is new there.
-pub fn fetch(root: &Path) -> Result<(), String> {
-    if runs_on_fetch(&own_settings(root)) {
-        return Err("This repository has settings of its own for how to fetch, which could run a program. Fetch it in a terminal".into());
-    }
-    let mut c = command(root, &[])?;
-    done(c.env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file").args(["fetch", "--quiet", "--no-recurse-submodules"])).map(drop)
 }
 
 struct Watched {
@@ -867,17 +976,19 @@ mod tests {
         }
     }
 
+    pub fn git(dir: &Path, args: &[&str]) {
+        let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        let out = Command::new(program().unwrap()).current_dir(dir).args(who).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
     /// A repository with a commit, and another one that it follows.
-    fn example(name: &str) -> PathBuf {
+    pub fn example(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("abplus-git-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let (here, there) = (dir.join("here"), dir.join("there.git"));
         fs::create_dir_all(&here).unwrap();
-        let git = |args: &[&str]| {
-            let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-            let out = Command::new(program().unwrap()).current_dir(&here).args(who).args(args).output().unwrap();
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        };
+        let git = |args: &[&str]| git(&here, args);
         git(&["init", "-q", "-b", "main"]);
         git(&["init", "-q", "--bare", there.to_str().unwrap()]);
         fs::write(here.join("a.txt"), "one\ntwo\n").unwrap();
@@ -908,7 +1019,7 @@ mod tests {
             c,
             [("a.txt", None, Some('M'), lines(2, 1), None), ("c.txt", Some('A'), None, None, lines(1, 0)), ("b.txt", None, Some('?'), None, None)]
         );
-        let log = commits(&here, &s).unwrap();
+        let log = commits(&here, &s, false, 100).unwrap();
         assert_eq!(log.iter().map(|c| (&*c.subject, c.ours)).collect::<Vec<_>>(), [("Second", true), ("First", false)]);
         assert_eq!(log[1].refs, ["origin/main"]);
         let before = hints(&s);
@@ -926,7 +1037,7 @@ mod tests {
         assert!(file("c.txt", true, false).contains("+staged"));
         let p = patch(&here, &What::Commit(log[1].hash.clone())).unwrap();
         assert!(p.text.contains("+two") && p.message == "First\n\nWith more." && p.by.starts_with("T  ·  "));
-        fetch(&here).unwrap();
+        act(&here, &Op::Fetch, Programs::Ask).unwrap();
         assert!(status(&here).unwrap().fetched.is_some());
         fs::remove_dir_all(here.parent().unwrap()).unwrap();
     }
@@ -944,12 +1055,12 @@ mod tests {
         fs::write(here.join(".gitattributes"), "* filter=x diff=x\na.txt filter=a=b\n").unwrap();
         fs::write(here.join("a.txt"), "changed\n").unwrap();
         let s = status(&here).unwrap();
-        commits(&here, &s).unwrap();
+        commits(&here, &s, false, 100).unwrap();
         for (path, staged, new) in [("a.txt", false, false), ("b.txt", false, true), ("c.txt", true, false)] {
             patch(&here, &What::File { path: path.into(), from: None, staged, new }).unwrap();
         }
         patch(&here, &What::Commit("HEAD".into())).unwrap();
-        assert!(fetch(&here).unwrap_err().contains("terminal"));
+        assert!(matches!(act(&here, &Op::Fetch, Programs::Skip), Err(Trouble::Programs { .. })));
         assert!(!proof.exists());
         fs::remove_dir_all(here.parent().unwrap()).unwrap();
     }

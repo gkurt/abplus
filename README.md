@@ -115,14 +115,24 @@ When the side panel's folder is in a Git repository, a row under its name shows 
 and to pull, and how many files have changed. Files in the tree show M (changed), N (new), D (deleted) or R (moved).
 Click the row, or press Shift-Cmd-G, to open the repository in a tab:
 
-- **Changes**: staged, not staged, new and in conflict, each with its lines
-- **History**: the last 500 commits here and on the other side, with ↑ for those to push and ↓ for those to pull
-- **Branches** and **Stashes**
+- **Changes** has staged, changed and new files with what changed in them. Stage a file with its plus button or Space, or select line
+  numbers in the change and stage only those lines. Write a message below and commit, amend, or commit and push.
+- **History** draws which commit comes from which, for this branch or for all. From a commit you can start a branch or a tag, check it
+  out, cherry-pick or revert it. The last commit can be undone while nobody else has it.
+- **Branches** can be switched to, made, renamed, merged and deleted.
+- **Worktrees** are more folders of the same repository, each with a branch of its own. Add one, open it here or in a new window, or
+  remove it.
+- **Stashes** hold changes that were put aside, and bring them back.
 
-The arrow keys go through the list and Return opens the file. The view follows what happens on disk. AB+ never changes a
-repository. The one exception is the "Fetch" button, which asks the other side for what is new and leaves your files alone.
+Fetch, Pull and Push are at the top. When both sides have new commits, Pull asks whether to merge or rebase. During a merge or
+rebase, conflicts are listed first, with buttons to take one side, continue or stop. Right-click a row for everything it can do.
 
-AB+ uses the `git` that Homebrew, MacPorts or Apple's tools installed. Settings in a repository that would run a program are ignored.
+The view follows what happens on disk. What would lose work asks first. A file whose changes are discarded goes to the Trash as it was. AB+ never force-pushes.
+
+Looking at a repository runs none of its programs. Changing one can need them, such as a hook that checks each commit, so AB+ asks
+once for each repository whether they may run.
+
+AB+ uses the `git` that Homebrew, MacPorts or Apple's tools installed.
 
 ## Archives
 
@@ -224,7 +234,7 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
-  viewers that draw themselves. `git.rs` reads repositories. `side.rs` and `files.rs` are the side
+  viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).

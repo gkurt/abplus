@@ -37,7 +37,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `src/media.rs`, `src/repo.rs`: those viewers. `src/data/syntax.rs` writes a tree in the syntax of its file, `src/logs/parse.rs` finds times and levels.
   `src/view.rs` draws the rest.
 - `src/html.rs`, `src/math.rs`: Markdown, code, terminal output and TeX as HTML for the web view. `src/web/find.js` searches in it.
-- `src/git.rs`: runs `git` and keeps an eye on the repositories on screen. `src/repo.rs` draws one.
+- `src/git.rs`: runs `git` and keeps an eye on the repositories on screen. `src/git/ops.rs` changes them.
+- `src/repo.rs` draws one, `src/repo/graph.rs` the lines of its history, `src/repo/act.rs` its buttons, menus and questions.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
@@ -68,6 +69,9 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - `samples/deck.ppt` was made from Microsoft's description of the format, not by PowerPoint.
 - A repository is untrusted too, and its settings can name programs. Every `git` call goes through `command` in `git.rs`, which
   turns those off. A new kind of call needs a line in the test `a_repository_cannot_run_its_own_programs`.
+- Changing a repository goes through `act` in `git/ops.rs`. It asks before hooks, filters and other programs of the repository run,
+  and remembers the answer in `trusted.txt` beside the settings. A new `Op` that can run a hook names it in `Op::hooks`.
+- An operation that depends on what the person saw, such as dropping `stash@{0}`, checks the hash first.
 - A viewer with workers of its own waits for them in `poll` in headless runs. `Body::busy` is for viewers that wait for `State`.
 - Selectable text needs `.selection_color(selection())`, because Rune's own colour can't be seen on a light page.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.

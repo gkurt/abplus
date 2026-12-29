@@ -149,6 +149,8 @@ pub struct State {
     pub no_zoom: ImageZoom,
     /// For handlers of a repository that is gone.
     pub no_diff: DiffState,
+    /// For handlers of a field that is gone.
+    pub no_text: TextEdit,
     pub repos: git::Repos,
     /// A change of default apps is under way.
     pub changing: bool,
@@ -201,6 +203,7 @@ impl State {
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
             no_diff: DiffState::default(),
+            no_text: TextEdit::new(""),
             repos: git::Repos::default(),
             changing: false,
             change_result: None,

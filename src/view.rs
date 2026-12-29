@@ -147,7 +147,10 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
         None if p.loading.is_some() => message("Opening…", k),
         None => message("Pick a file in the side panel, or drop one here. Cmd-P finds one by name.", k),
         Some(o) => match (&o.body, o.viewer) {
-            (Some(b), _) => b.view(s, p, k),
+            (Some(b), _) => {
+                b.over(p, k, layer);
+                b.view(s, p, k)
+            }
             (_, Viewer::Table) if o.info.columns.is_empty() => message("This file is empty.", k),
             (_, Viewer::Table) => table(s, p, o, k),
             (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(id, o, k),
