@@ -76,6 +76,33 @@ priv fn unpacked(file: [u8]) -> Option<(Vec<u8>, str)> {
     .None
 }
 
+/// The first `limit` bytes of what a gzip or zstd file holds, or fewer when the file is damaged.
+/// Nothing for other files.
+pub fn unpacked_start(file: [u8], limit: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at = 0u64
+    if has_prefix(file, 0, b"\x1f\x8b") {
+        let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+        while out.len() < limit {
+            let end = std.num.min(at + UNPACK_STEP, file.len)
+            let (_, made) = try { d.push_bounded(file[at..end], limit - out.len(), mut out)? } catch { _e => break }
+            if at == file.len && made == 0 { break }
+            at = end
+        }
+    }
+    if has_prefix(file, 0, b"\x28\xb5\x2f\xfd") {
+        let d = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: std.u64.MAX })
+        while out.len() < limit {
+            let end = std.num.min(at + UNPACK_STEP, file.len)
+            let (taken, made) = try { d.push_bounded(file[at..end], limit - out.len(), mut out)? } catch { _e => break }
+            if taken == 0 && made == 0 { break }
+            at += taken
+        }
+    }
+    out
+}
+
+priv const UNPACK_STEP: u64 = 65_536
 priv const MAX_UNPACKED: u64 = 2_147_483_648
 
 priv fn without_extension(name: str) -> str {

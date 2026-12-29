@@ -91,8 +91,7 @@ priv fn mark_numbers(mut d: Doc, file: [u8]) {
 pub fn open_tar(file: [u8]) -> Doc {
     let grid = Grid.new()
     let reader = tar.Reader.with_options(tar.Options.raw())
-    reader.push(file)
-    reader.finish()
+    let at = 0u64
     let note = ""
     try {
         loop {
@@ -103,9 +102,16 @@ pub fn open_tar(file: [u8]) -> Doc {
                     grid.text(match header.kind { .Regular => "File", .Directory => "Folder", .Symlink => "Link", .Hardlink => "Hard link" })
                     grid.text(header.link)
                 }
-                .Data { .. } => { let _ = reader.skip_data() }
-                .EntryEnd => {}
-                .End | .NeedMore => break
+                .Data { .. } | .EntryEnd => {}
+                // Only the headers are read, so that a large archive opens at once.
+                .NeedMore => {
+                    at += reader.skip_data()
+                    if at >= file.len { reader.finish(); continue }
+                    let end = std.num.min(at + 4096, file.len)
+                    reader.push(file[at..end])
+                    at = end
+                }
+                .End => break
             }
         }
     } catch { e => { note = "The archive is damaged after these files: ${std.text.show(e)}" } }

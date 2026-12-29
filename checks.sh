@@ -1,5 +1,5 @@
 #!/bin/sh
-# Everything that has to pass before a commit: formatting, lints and both test suites.
+# Everything that has to pass before a commit: formatting, lints, both test suites and the preview's pages.
 # `./checks.sh fix` formats and applies lint fixes first.
 set -eu
 cd "$(dirname "$0")"
@@ -15,3 +15,6 @@ blood=$!
 cargo clippy --release --all-targets -- -D warnings
 cargo test --release
 wait $blood
+core=$(cargo test --release --no-run --message-format=json-render-diagnostics 2>/dev/null |
+  sed -n '/"static=viewcore"/s/.*"out_dir":"\([^"]*\)".*/\1/p')
+quicklook/check.sh "$core/libviewcore.a"

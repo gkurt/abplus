@@ -105,3 +105,18 @@ test "empty files, text and binary" {
     assert x.total(h) == 1
     assert cell(x, h, 0, 0).starts_with("00000000  00 01 48 69")
 }
+
+test "the start of a compressed file" {
+    let text: Vec<u8> = []
+    for i in 0..60000u64 { text.push_bytes(std.bytes.of_str("${i * 7919 % 10007}\n")) }
+    let gz = std.compress.gzip.compress(text)
+    let zst = std.compress.zstd.compress(text)
+    for packed in [gz, zst] {
+        assert packed.len() > 0
+        assert unpacked_start(packed, 100000) == text.view_of()[0..100000]
+        assert unpacked_start(packed, 10_000_000) == text
+        let part = unpacked_start(packed[0..packed.len() / 2], 10_000_000)
+        assert part == text.view_of()[0..part.len()]
+    }
+    assert unpacked_start(b"plain", 100).len() == 0
+}

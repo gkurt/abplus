@@ -5,7 +5,7 @@ This file provides guidance to AI agents when working with code in this reposito
 ## Commands
 
 ```bash
-./checks.sh         # Everything: format check, lints, Blood tests, Rust tests
+./checks.sh         # Everything: format check, lints, Blood tests, Rust tests, preview pages
 ./checks.sh fix     # The same, after formatting and applying lint fixes
 ./bundle.sh         # Builds dist/AB+.app
 (cd core && blood test)
@@ -34,6 +34,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
+  colours, `check.sh` tests both without Finder.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.
 - `samples/`: a small file for each format. Tests read them, so don't reformat them.
 
@@ -48,9 +50,20 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.
 
+The Quick Look extension is sandboxed, may use about 100 MB and should answer within a second.
+
+- It reads the start of a file or maps it, never the whole into memory. SQLite and ZIP files go through its own readers, because
+  the core copies those.
+- All text of a file goes through `ab_escape`, and the page's policy blocks scripts and loading.
+- macOS asks it only for the exact types in `quicklook/Info.plist`, not for types that conform to them. An ending that macOS has no
+  type for needs one in `bundle.sh` too.
+- An ad hoc signature is enough on the Mac that built it.
+
 ## Testing on someone's Mac
 
 - `ABP_SETTINGS=file` keeps a test run away from the real settings.
+- To try the extension, change the bundle IDs of a copy, register it with `lsregister -f` and `pluginkit -a`, and undo both after
+  (`pluginkit -r`, `lsregister -u`). `qlmanage -p -o` crashes on extensions; a `QLPreviewView` in a window off screen works.
 - Never press the default-app buttons in a test: they change the Mac's real defaults.
 
 ## Coding Conventions
