@@ -721,23 +721,11 @@ impl Body for TreeView {
             return Vec::new();
         }
         let id = pane.id;
-        let button = |glyph, help: &str, open: bool| {
-            IconButton::new(glyph)
-                .help(help)
-                .on_press(move |s: &mut State| {
-                    if let Some(v) = s.body_mut::<TreeView>(id) {
-                        v.fold_all(open);
-                    }
-                })
-                .build(k)
-        };
-        vec![
-            row()
-                .key("folding")
-                .gap(2.0)
-                .child(button(&UNFOLD, "Expand all", true).key("expand-all"))
-                .child(button(&FOLD, "Collapse all", false).key("collapse-all")),
-        ]
+        vec![fold_buttons(k, move |s, open| {
+            if let Some(v) = s.body_mut::<TreeView>(id) {
+                v.fold_all(open);
+            }
+        })]
     }
 
     fn search_hint(&self) -> Option<&'static str> {
@@ -820,6 +808,16 @@ impl Body for TreeView {
         }
         changed
     }
+}
+
+/// "Expand all" and "Collapse all" for the toolbar.
+pub fn fold_buttons(k: &Kit, fold: impl Fn(&mut State, bool) + Copy + 'static) -> El {
+    let button = |glyph, help: &str, open: bool| IconButton::new(glyph).help(help).on_press(move |s: &mut State| fold(s, open)).build(k);
+    row()
+        .key("folding")
+        .gap(2.0)
+        .child(button(&UNFOLD, "Expand all", true).key("expand-all"))
+        .child(button(&FOLD, "Collapse all", false).key("collapse-all"))
 }
 
 /// `12 keys` or `340 items`.

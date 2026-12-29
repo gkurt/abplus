@@ -1,0 +1,73 @@
+namespace viewcore
+
+priv fn packed(files: [(str, str)], method: zip.Method) -> Vec<u8> {
+    let a = zip.Archive.new()
+    for f in files { let _ = try { a.put(f.0, std.bytes.of_str(f.1), method)? } catch { _e => () } }
+    a.to_bytes()
+}
+
+priv fn text_of(file: [u8], m: Member) -> str {
+    let u = unpack(file, true, m.at, m.packed, m.size, m.method, m.crc)
+    if u.error.len() > 0 { return u.error }
+    if u.bytes is .Some(own) { return std.text.from_utf8_lossy(own) }
+    std.text.from_utf8_lossy(file[u.at..u.at + u.len])
+}
+
+priv fn listed(file: [u8]) -> Vec<Member> { try { list_zip(file)?.members } catch { _e => [] } }
+
+test "a ZIP is listed and unpacked, stored or packed" {
+    for method in [zip.Method.Stored, zip.Method.Deflated] {
+        let f = packed([("a/b.txt", "hello hello hello hello"), ("c", "")], method)
+        let list = listed(f)
+        assert list.len() == 2
+        assert list[0].path == "a/b.txt"
+        assert list[0].kind == MemberKind.File
+        assert text_of(f, list[0]) == "hello hello hello hello"
+        assert text_of(f, list[1]) == ""
+    }
+}
+
+test "a program or a comment around a ZIP is passed over" {
+    let f = packed([("a", "one")], .Stored)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"#!/bin/sh\n")
+    b.push_bytes(f)
+    b.push_bytes(b"PK\x05\x06 more")
+    let odd = std.bytes.Bytes.into_vec(move b)
+    let list = listed(odd)
+    assert list.len() == 1
+    assert text_of(odd, list[0]) == "one"
+}
+
+test "changed bytes are found out" {
+    let f = packed([("a", "one")], .Stored)
+    let m = listed(f)
+    f[31] = 'O'
+    assert text_of(f, m[0]) == "it is damaged"
+}
+
+test "large sizes and places are read from the field for them" {
+    let extra: Vec<u8> = []
+    extra.push_u16_le(9)
+    extra.push_u16_le(1)
+    extra.push(0)
+    extra.push_u16_le(1)
+    extra.push_u16_le(16)
+    extra.push_u64_le(5_000_000_000)
+    extra.push_u64_le(6_000_000_000)
+    let size = 0xffff_ffffu64
+    let small = 7u64
+    let at = 0xffff_ffffu64
+    zip64_fields(extra, mut size, mut small, mut at)
+    assert size == 5_000_000_000
+    assert small == 7
+    assert at == 6_000_000_000
+}
+
+test "dates" {
+    assert dos_time(0, 0) == 0
+    assert dos_time(33, 0) == 0
+    assert dos_time((20 << 9) | (2 << 5) | 29, 0) == 951_782_400
+    assert dos_time((46 << 9) | (12 << 5) | 29, (14 << 11) | (5 << 5)) == 1_798_553_100
+    assert dos_time((46 << 9) | (13 << 5) | 1, 0) == 0
+}

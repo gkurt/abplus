@@ -1,5 +1,6 @@
 //! Opens any file and shows what is in it. The Blood core reads the file, this draws it with Rune.
 
+mod archive;
 mod code;
 mod core;
 mod data;
@@ -80,6 +81,8 @@ pub enum Done {
         pane: PaneId,
         result: Result<(), String>,
     },
+    /// A file of an archive.
+    Unpacked(archive::Opened),
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -374,6 +377,7 @@ impl State {
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
             Done::Apps { key, found } => self.apps.arrived(key, found),
+            Done::Unpacked(done) => archive::opened(self, done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults(now) => self.defaults = Some(now),
             Done::DefaultsSet { failed, now } => {
@@ -476,6 +480,10 @@ impl State {
     }
 
     fn show_in_tree(&mut self, w: WinId, file: &Path) {
+        // What comes out of an archive is in a folder that nobody looks for.
+        if archive::origin(file).is_some() {
+            return;
+        }
         let Some(folder) = file.parent() else { return };
         let chosen = self.settings.root.is_some();
         let files = &mut self.win_mut(w).files;
@@ -669,6 +677,7 @@ fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
     *FIRST.lock().unwrap() = args.get(at).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from);
+    thread::spawn(archive::clean_up);
     let spec = AppSpec {
         min_size: Some(window::MIN_SIZE),
         setup: Some(|s: &mut State, waker: Waker| {
@@ -710,6 +719,7 @@ fn main() {
     // The app goes on while another window is open.
     .keep_running()
     .on_close(window::on_close)
+    .on_quit(|_, _| archive::leave())
     .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
     .on_placement(window::on_placement)
     .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {

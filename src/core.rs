@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
+use std::fs;
+use std::io::{self, Write};
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, TryLockError};
-use std::{fs, io};
 
 unsafe extern "C" {
     fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64, mode: u32) -> u64;
@@ -21,6 +22,13 @@ unsafe extern "C" {
     fn ev_tree_info(tree: u64, out: *mut u8, out_len: usize) -> u64;
     #[allow(clippy::too_many_arguments)]
     fn ev_tree_take(tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize);
+    fn ev_archive(file: *const u8, file_len: usize) -> u64;
+    fn ev_archive_take(list: u64, out: *mut u8, out_len: usize) -> u64;
+    #[allow(clippy::too_many_arguments)]
+    fn ev_unpack(file: *const u8, file_len: usize, zip: u32, at: u64, packed: u64, size: u64, method: u32, crc: u32) -> u64;
+    fn ev_unpacked_info(one: u64, out: *mut u8, out_len: usize) -> u64;
+    fn ev_unpacked_part(one: u64, from: u64, out: *mut u8, out_len: usize);
+    fn ev_unpacked_close(one: u64);
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -347,6 +355,102 @@ impl Tree {
         let at = self.marks.binary_search_by_key(&(i as u32), |m| m.node).ok()?;
         Some(self.at(text, self.marks[at].at, self.marks[at].len))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemberKind {
+    File,
+    Folder,
+    Link,
+    HardLink,
+}
+
+/// A file in an archive, as the archive describes it. None of it can be trusted.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub path: String,
+    pub link: String,
+    pub kind: MemberKind,
+    pub size: u64,
+    pub packed: u64,
+    at: u64,
+    method: u32,
+    /// Seconds since 1970, or 0. In a ZIP they count on the clock on the wall.
+    pub time: i64,
+    crc: u32,
+}
+
+impl Member {
+    /// A password protects it.
+    pub fn locked(&self) -> bool {
+        self.method == 65_536
+    }
+}
+
+/// The files in a ZIP or TAR archive.
+#[derive(Debug)]
+pub struct Listing {
+    pub members: Vec<Member>,
+    pub zip: bool,
+}
+
+impl Listing {
+    pub fn read(file: &[u8]) -> Result<Listing, String> {
+        let list = unsafe { ev_archive(file.as_ptr(), file.len()) };
+        trapped()?;
+        let packed = fill(|out, len| unsafe { ev_archive_take(list, out, len) })?;
+        let mut r = Reader(&packed);
+        let why = r.text();
+        if !why.is_empty() {
+            return Err(why);
+        }
+        let zip = r.byte() != 0;
+        let members = (0..r.u64())
+            .map(|_| Member {
+                path: r.text(),
+                link: r.text(),
+                kind: [MemberKind::File, MemberKind::Folder, MemberKind::Link, MemberKind::HardLink][r.byte().min(3) as usize],
+                size: r.u64(),
+                packed: r.u64(),
+                at: r.u64(),
+                method: r.u32(),
+                time: r.u64() as i64,
+                crc: r.u32(),
+            })
+            .collect();
+        Ok(Listing { members, zip })
+    }
+}
+
+/// Unpacks one file of an archive into `out`. Never makes more than `m.size` bytes, but does take that much memory.
+pub fn unpack(file: &[u8], zip: bool, m: &Member, out: &mut impl Write) -> Result<(), String> {
+    struct Unpacked(u64);
+    impl Drop for Unpacked {
+        fn drop(&mut self) {
+            unsafe { ev_unpacked_close(self.0) }
+        }
+    }
+    let one = Unpacked(unsafe { ev_unpack(file.as_ptr(), file.len(), zip as u32, m.at, m.packed, m.size, m.method, m.crc) });
+    trapped()?;
+    let packed = fill(|out, len| unsafe { ev_unpacked_info(one.0, out, len) })?;
+    let mut r = Reader(&packed);
+    let why = r.text();
+    if !why.is_empty() {
+        return Err(why);
+    }
+    let (apart, at, len) = (r.byte() != 0, r.u64() as usize, r.u64() as usize);
+    if !apart {
+        let part = at.checked_add(len).and_then(|end| file.get(at..end)).ok_or("the archive is cut off before its end")?;
+        return out.write_all(part).map_err(|e| e.to_string());
+    }
+    let mut buf = vec![0; 1 << 20];
+    for from in (0..len).step_by(buf.len()) {
+        let part = &mut buf[..(1 << 20).min(len - from)];
+        unsafe { ev_unpacked_part(one.0, from as u64, part.as_mut_ptr(), part.len()) };
+        trapped()?;
+        out.write_all(part).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The error of the last call on this thread, if it stopped early.

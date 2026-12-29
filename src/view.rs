@@ -17,7 +17,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -319,6 +319,9 @@ fn summary(p: &Pane) -> String {
     if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {
         // Source code names its language, which says more than the format.
         out = if o.viewer == Viewer::Code { more } else { format!("{out}  ·  {more}") };
+    }
+    if let Some(from) = archive::origin(&o.path) {
+        out += &format!("  ·  from {from}");
     }
     if has_lines(o) {
         let total = count(o.info.total, unit);

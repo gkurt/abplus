@@ -1,5 +1,6 @@
 //! Reading a file off the window's thread.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::{env, fs, process};
 
 use rune::{Image, ImageCache, PdfPreview, SvgRasterOptions};
 
+use crate::archive;
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
 
@@ -33,12 +35,38 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
     let name = file_name(path);
-    let doc = Doc::open(bytes, &name, sheet, Mode::Auto)?;
-    let info = doc.info()?;
+    let as_tar = archive::through_macos(path, &bytes);
+    let mut doc = Doc::open(bytes, &name, sheet, Mode::Auto)?;
+    let mut info = doc.info()?;
+    match as_tar {
+        Some(Ok(a)) => {
+            doc = Doc::open(Bytes::Owned(a.tar), "files.tar", 0, Mode::Auto)?;
+            info = doc.info()?;
+            info.format = a.format.into();
+            if !a.note.is_empty() {
+                info.note = a.note;
+            }
+        }
+        Some(Err(why)) => info.note = why,
+        None => {}
+    }
     let choices = viewer::choices(&info, &name);
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
     let mut out = Loaded { doc, info, converted: None, pdf: None, size, viewer, choices, make: None };
+    if viewer == Viewer::Archive {
+        let own = match out.doc.text()? {
+            Cow::Owned(own) => Some(own),
+            Cow::Borrowed(_) => None,
+        };
+        // Files are taken from the unpacked bytes, which then stay instead of the table.
+        if let Some(own) = own {
+            out.doc = Doc::open(Bytes::Owned(own), &name, 0, Mode::Hex)?;
+        }
+        out.info.kind = Kind::Text;
+        out.make = viewer::prepare(viewer, Source { path: path.to_owned(), name, doc: out.doc.clone() })?;
+        return Ok(out);
+    }
     let mode = match viewer {
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web => Mode::Text,
@@ -54,8 +82,10 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             format = "Web archive".into();
         }
         out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, mode)?;
+        // A file with no other viewer says why.
+        let note = if out.choices[0] == Viewer::Hex { out.info.note } else { String::new() };
         // The format stays what the file is, not how it is shown.
-        out.info = Info { format, ..out.doc.info()? };
+        out.info = Info { format, note, ..out.doc.info()? };
         let source = Source { path: path.to_owned(), name: viewer::plain_name(&name).to_owned(), doc: out.doc.clone() };
         out.make = viewer::prepare(viewer, source)?;
         return Ok(out);

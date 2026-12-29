@@ -31,7 +31,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/window.rs`, `src/tabs.rs`, `src/pane.rs`: windows, tabs, and one open file.
 - `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files.
 - `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
-- `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
+- `src/archive.rs`, `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.
@@ -44,6 +44,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 
 - Blood is a static library behind a C ABI because its Rune bindings were Linux only.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.
+- A file opened from an archive is unpacked to `$TMPDIR/abplus-open-<pid>-<n>/<number>/`. Names in an archive never pick the place.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.

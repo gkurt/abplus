@@ -18,7 +18,7 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 |---|---|
 | Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
-| List of files | ZIP and everything built on it, TAR |
+| Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, EPUB, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Pages | PDF (up to 64 MB) |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
@@ -37,6 +37,7 @@ fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the f
 Each panel has a picker with the viewers that suit its file. The one picked last becomes the one for that type.
 
 - **Table** for CSV, spreadsheets, databases and lists of JSON objects
+- **Files** for archives, with **Table** as a plain list
 - **Tree** for JSON, YAML, TOML and other data and config files
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
@@ -47,6 +48,16 @@ and fold, Cmd-G goes to the next match of a search. A tree holds up to 20 millio
 up to a million rows at once.
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
+
+## Archives
+
+Click a file in an archive to open it in a new tab, in the viewer for its type. An archive in an archive opens the same way.
+The line under the name says which archive a file is from. Folders fold, and Cmd-F finds files by name.
+
+Only the file that you open is unpacked, read-only, into a private folder that goes when AB+ quits. A name in an archive can't
+make it go anywhere else, and links are not followed. AB+ doesn't unpack files over 1 GB, files over 17 MB that grow more
+than 200 times, or files with a password. macOS has to unpack all of a 7-Zip or RAR archive to list it, and only what is in its first 1 GB is
+listed.
 
 ## Tabs, windows and panels
 
@@ -86,12 +97,13 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
 ## Layout
 
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
+  `archive.blood` lists and unpacks archives,
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
   as a flat list of keys and values (`src/data.rs` draws it), `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
-  `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
+  `archive.rs`, `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
