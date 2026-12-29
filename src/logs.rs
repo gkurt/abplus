@@ -693,23 +693,24 @@ impl Logs {
         let said = said(line, if open { OPEN } else { ON_ROW });
         let ink = level_ink(e.level, k);
         let loud = matches!(e.level, Level::Error | Level::Warn);
-        let spans: Rc<[ColorSpan]> = said
-            .colours
-            .iter()
-            .map(|(r, role)| {
-                let c = match role {
-                    Role::Key => look.key,
-                    Role::Text => look.text,
-                    Role::Faint => k.c.text_muted,
-                    Role::Code(c) => code_ink(*c, k),
-                };
-                ColorSpan::new(r.start as u32, r.end as u32, c)
-            })
-            .collect();
+        let links = links::find(&said.message);
+        let free = |r: &Range<usize>| links.iter().all(|(l, _)| r.end <= l.start || r.start >= l.end);
+        let mut spans: Vec<ColorSpan> = links.iter().map(|(r, _)| ColorSpan::new(r.start as u32, r.end as u32, k.c.text_accent)).collect();
+        spans.extend(said.colours.iter().filter(|(r, _)| free(r)).map(|(r, role)| {
+            let c = match role {
+                Role::Key => look.key,
+                Role::Text => look.text,
+                Role::Faint => k.c.text_muted,
+                Role::Code(c) => code_ink(*c, k),
+            };
+            ColorSpan::new(r.start as u32, r.end as u32, c)
+        }));
+        spans.sort_by_key(|s| s.start);
+        let spans: Rc<[ColorSpan]> = spans.into();
         let mut words = text(said.message.as_str()).key("message").font(k.ty.mono).color(k.c.text_base).color_spans_shared(spans);
         words = words.selectable(true).selection_color(selection()).grow(1.0).min_w(0.0);
         words = if open { words.wrap_anywhere() } else { words.truncate() };
-        words = links::on(words, &said.message, id, k.c.text_accent);
+        words = links::with(words, links, id, k.c.text_accent);
         words = self.marked(words, &said.message, k);
         let name = LEVELS.iter().find(|l| l.0 == e.level).map_or("", |l| l.2);
         let more = self.log.part(e.line, e.end).iter().filter(|b| **b == b'\n').count();

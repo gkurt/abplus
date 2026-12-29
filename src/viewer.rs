@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, archive, code, data, logs, media, office, pdf, web};
+use crate::{State, archive, code, data, logs, media, office, pdf, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -35,9 +35,11 @@ pub enum Viewer {
     Media,
     Text,
     Hex,
+    /// A Git repository. The only one for a folder.
+    Repo,
 }
 
-pub const ALL: [Viewer; 14] = [
+pub const ALL: [Viewer; 15] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -52,6 +54,7 @@ pub const ALL: [Viewer; 14] = [
     Viewer::Media,
     Viewer::Text,
     Viewer::Hex,
+    Viewer::Repo,
 ];
 
 impl Viewer {
@@ -71,6 +74,7 @@ impl Viewer {
             Viewer::Media => "Player",
             Viewer::Text => "Plain text",
             Viewer::Hex => "Hex",
+            Viewer::Repo => "Repository",
         }
     }
 
@@ -162,6 +166,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Pages => pdf::prepare(source).map(Some),
         Viewer::Media => media::prepare(source).map(Some),
         Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
+        Viewer::Repo => repo::prepare(source).map(Some),
         _ => Ok(None),
     }
 }

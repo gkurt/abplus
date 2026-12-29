@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, logs, picture};
+use crate::{archive, git, logs, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -29,7 +29,14 @@ pub struct Loaded {
 /// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
 pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
     if path.is_dir() {
-        return Err("it is a folder".into());
+        let name = file_name(path);
+        if git::root(path).as_deref() != Some(path) {
+            return Err("it is a folder without a Git repository".into());
+        }
+        let doc = Doc::open(Bytes::Owned(Vec::new()), &name, 0, Mode::Hex)?;
+        let info = Info { format: "Git repository".into(), ..doc.info()? };
+        let make = viewer::prepare(Viewer::Repo, Source { path: path.to_owned(), name, doc: doc.clone() })?;
+        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: vec![Viewer::Repo], make });
     }
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);

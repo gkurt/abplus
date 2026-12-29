@@ -8,6 +8,7 @@ pub const OPEN: &str = "cmd+o";
 pub const OPEN_LAST: &str = "cmd+shift+e";
 pub const TERMINAL: &str = "cmd+ctrl+t";
 pub const SIDE: &str = "cmd+b";
+pub const REPO: &str = "cmd+shift+g";
 pub const THEME: &str = "cmd+shift+l";
 pub const MAXIMIZE: &str = "cmd+shift+m";
 pub const FULL_SCREEN: &str = "cmd+shift+f";

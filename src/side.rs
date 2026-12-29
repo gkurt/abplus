@@ -83,7 +83,8 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .fill(k.c.bg_base)
         .child(head)
         .child(favorites(s, w, look, k))
-        .child(place(s, w, look, k, layer));
+        .child(place(s, w, look, k, layer))
+        .children(crate::repo::side_row(s, w, k));
     if let Some(e) = &files.error {
         out = out.child(notice(e, k));
     }
@@ -257,7 +258,7 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
             move |s: &State, i| Cow::Borrowed(s.win(w).files.tree.visible_id(i).unwrap_or_default()),
             move |s: &State, i| tree_row(s, w, i, look, &kit),
         )
-        .virtual_rows_version(files.tree.visible_version());
+        .virtual_rows_version((files.tree.visible_version(), s.repos.version));
     out.child(
         col()
             .key("viewport")
@@ -288,6 +289,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     if let Some(e) = error {
         out = out.child(text("Can't read").font(k.ty.text_xsmall).color(look.muted)).help(e.clone());
     }
+    out = out.children(crate::repo::mark(s.mark(path), k));
     let (to, dir) = (path.clone(), *dir);
     out = out.child(star(path, s.settings.favorites.contains(path), look)).on_press(move |s: &mut State, tx: &mut Tx| {
         let key = id(&to);
@@ -387,7 +389,11 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
         Kind::File => {
             menu.item(item("Open", |s, w, p, _| s.open_row(w, p, false))).item(item("Open in New Tab", |s, w, p, _| s.load_in_tab(w, p))).separator()
         }
-        Kind::Folder => menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned()))).separator(),
+        Kind::Folder => {
+            let menu = menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned())));
+            let repo = s.repo_at(&m.path).is_some_and(|r| r == m.path);
+            if repo { menu.item(item("Show Repository", |s, w, p, _| s.open_repo(w, p))) } else { menu }.separator()
+        }
         Kind::Missing => menu,
     };
     menu = menu.item(item(if starred { "Remove from Favorites" } else { "Add to Favorites" }, |s, _, p, _| s.star(p))).separator();

@@ -8,6 +8,7 @@ mod data;
 mod drag;
 mod files;
 mod finder;
+mod git;
 mod icons;
 mod keys;
 mod links;
@@ -21,6 +22,7 @@ mod pane;
 mod pdf;
 mod picture;
 mod preferences;
+mod repo;
 mod session;
 mod settings;
 mod side;
@@ -42,6 +44,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, Pixels, TextEdit, Tx, Waker};
+use rune_kit::diff::DiffState;
 use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 
 use crate::core::{Kind, Sort};
@@ -82,6 +85,11 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
+    /// How a Git repository stands.
+    Repo {
+        root: PathBuf,
+        result: Result<Arc<git::Status>, String>,
+    },
     Defaults {
         now: Defaults,
         icons: HashMap<PathBuf, Pixels>,
@@ -133,6 +141,9 @@ pub struct State {
     pub still: Cell<bool>,
     /// For handlers of a picture that is gone.
     pub no_zoom: ImageZoom,
+    /// For handlers of a repository that is gone.
+    pub no_diff: DiffState,
+    pub repos: git::Repos,
     /// A change of default apps is under way.
     pub changing: bool,
     pub change_result: Option<String>,
@@ -183,6 +194,8 @@ impl State {
             dark: Cell::new(false),
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
+            no_diff: DiffState::default(),
+            repos: git::Repos::default(),
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
@@ -440,6 +453,10 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Repo { root, result } => {
+                self.repos.reading -= 1;
+                self.repo_read(root, result);
+            }
             Done::Apps { key, found } => self.apps.arrived(key, found),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
@@ -474,7 +491,7 @@ impl State {
                 return;
             }
         };
-        if !again {
+        if !again && l.viewer != Viewer::Repo {
             self.note_recent(&path);
         }
         let Some(pane) = self.pane_mut(id) else { return };
@@ -576,14 +593,15 @@ impl State {
     /// Reads every open folder of a window again.
     pub fn refresh(&mut self, w: WinId) {
         self.check_favorites();
+        self.forget_places();
         for dir in self.win(w).files.open_folders() {
             self.list(w, dir);
         }
     }
 
     fn show_in_tree(&mut self, w: WinId, file: &Path) {
-        // What comes out of an archive is in a folder that nobody looks for.
-        if archive::origin(file).is_some() {
+        // What comes out of an archive is in a folder that nobody looks for, and a repository is a folder.
+        if archive::origin(file).is_some() || file.is_dir() {
             return;
         }
         let Some(folder) = file.parent() else { return };
@@ -694,7 +712,13 @@ impl State {
         // Headless frames don't take real time, so there the window waits for its workers.
         let settings = self.windows.iter().any(|w| w.settings_open) && self.defaults.is_none();
         if cfg!(feature = "tooling")
-            && (self.listing > 0 || self.finding > 0 || self.changing || settings || self.apps.waiting() || self.panes.iter().any(Pane::busy))
+            && (self.listing > 0
+                || self.finding > 0
+                || self.repos.reading > 0
+                || self.changing
+                || settings
+                || self.apps.waiting()
+                || self.panes.iter().any(Pane::busy))
         {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
         }
@@ -740,6 +764,7 @@ impl State {
         self.name_window(w, tx);
         self.restore_windows(tx);
         self.keep_session();
+        self.keep_repos();
         changed
     }
 
@@ -908,6 +933,12 @@ fn main() {
         s.close_pane(s.focused(w));
     }))
     .menu_item(menu("View", "Show or Hide Files", keys::SIDE, |s, tx| s.toggle_panel(here(s, tx))))
+    .menu_item(menu("View", "Show Repository", keys::REPO, |s, tx| {
+        let w = here(s, tx);
+        if let Some(root) = s.repo_of(w) {
+            s.open_repo(w, &root);
+        }
+    }))
     .menu_item(menu("View", "Light or Dark", keys::THEME, |s, _| s.toggle_theme()))
     .menu_item(menu("View", "Maximize or Restore", keys::MAXIMIZE, |s, tx| {
         let w = here(s, tx);

@@ -620,7 +620,7 @@ static UNFOLD_ALL: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M2.5 8H13.5M5.5 5L8 2.5L10.5 5M5.5 11L8 13.5L10.5 11" stroke="currentColor" fill="none"/>"#,
 };
-static WRAPS: Icon = Icon {
+pub static WRAPS: Icon = Icon {
     name: "ab-wrap",
     view: 16.0,
     body: r#"<path d="M2.5 3.5H13.5M2.5 12.5H6M2.5 8H11.5A2.25 2.25 0 0 1 11.5 12.5H8.5M10 10.5L8.2 12.5L10 14.5" stroke="currentColor" fill="none"/>"#,

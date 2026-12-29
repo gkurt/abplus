@@ -358,6 +358,9 @@ fn summary(p: &Pane) -> String {
         return "Opening…".into();
     }
     let Some(o) = &p.open else { return String::new() };
+    if o.viewer == Viewer::Repo {
+        return format!("{}  ·  {}", o.info.format, o.path.display());
+    }
     let size = bytes(o.size);
     let unit = if o.info.kind == Kind::Table { "row" } else { "line" };
     let mut out = o.info.format.clone();

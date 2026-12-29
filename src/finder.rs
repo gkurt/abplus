@@ -207,18 +207,27 @@ impl State {
     /// Goes to the tab that has the file, or opens one.
     pub fn go_to(&mut self, w: WinId, path: &Path) {
         self.win_mut(w).finder = None;
+        // A folder goes in the side panel, also when its repository is in a tab.
+        if path.is_dir() || !self.show_open(w, path) {
+            self.load_in_tab(w, path);
+        }
+    }
+
+    /// Goes to the tab that has `path`, in any window. Returns whether there is one.
+    pub fn show_open(&mut self, w: WinId, path: &Path) -> bool {
         let has = |id: &u64| self.pane(*id).and_then(Pane::path).is_some_and(|p| p == path);
         let open = self.windows.iter().flat_map(|x| x.tabs.iter().map(|t| (x.id, t))).find_map(|(x, t)| {
             let pane = t.layout.panes().into_iter().copied().find(has)?;
             Some((x, t.id, pane))
         });
-        let Some((x, tab, pane)) = open else { return self.load_in_tab(w, path) };
+        let Some((x, tab, pane)) = open else { return false };
         self.show_tab(x, tab);
         self.use_pane(x, pane);
         self.front = x;
         if x != w {
             self.raise(x);
         }
+        true
     }
 
     fn finder_key(&mut self, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
