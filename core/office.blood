@@ -326,14 +326,14 @@ pub fn Pkg.address(p: Pkg, part: u64, id: str) -> str {
 // Output -----------------------------------------------------------------------------------------
 
 /// A file the page can load, by its place in the list: `p0`, `p1`.
-pub struct Piece { pub mime: str, pub bytes: Vec<u8> }
+pub struct Attachment { pub mime: str, pub bytes: Vec<u8> }
 
 pub struct Page { pub title: str, pub notes: str, pub hidden: bool, pub html: Vec<u8> }
 
 pub struct Out {
     priv html: std.bytes.Bytes
     priv done: u64
-    priv pieces: Vec<Piece>
+    priv pieces: Vec<Attachment>
     priv known: Map<str, str>
     priv picture_bytes: u64
     priv styles: Map<str, u64>
@@ -403,7 +403,7 @@ pub fn Out.new_picture(mut o: Out, p: Pkg, path: str) -> str {
     }
     o.picture_bytes += bytes.len()
     if o.picture_bytes > MAX_PICTURES { return "!Picture left out, the file has too many" }
-    o.pieces.push(Piece { mime, bytes: move bytes })
+    o.pieces.push(Attachment { mime, bytes: move bytes })
     "p${o.pieces.len() - 1}"
 }
 

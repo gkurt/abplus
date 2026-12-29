@@ -47,6 +47,8 @@ A worker reads a file through the core and picks a viewer (`load.rs`). The resul
 message. Tables and lines stay in the core, and the window asks for the rows it shows.
 
 - Blood is a static library behind a C ABI because its Rune bindings were Linux only.
+- MKV, WebM and AVI are never converted: `core/movie.blood` writes an MP4 header for the frames where they are, and
+  `Movie::copy` serves the two as one file to AVFoundation. What it accepts is not documented, so compare with ffmpeg after a change.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.
 - A file opened from an archive is unpacked to `$TMPDIR/abplus-open-<pid>-<n>/<number>/`. Names in an archive never pick the place.
 - `core/office*.blood` write Word and PowerPoint files as HTML for `src/web.m`. The page has no scripts; `src/office/page.js` runs

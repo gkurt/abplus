@@ -1,0 +1,478 @@
+/// Films and sound in containers that macOS doesn't read. The demuxers in `matroska.blood` and
+/// `avi.blood` find where each frame is, and `Movie` lists them in the header of an MP4 file. The
+/// frames are never copied: the new file is a list of pieces of the old one.
+namespace viewcore
+
+/// Where the bytes from `at` on come from, up to the next piece. Places past the end of the
+/// source are in `Movie.extra`.
+@repr(C) @derive(Copy)
+pub struct Piece { pub at: u64, pub from: u64 }
+
+pub struct Movie {
+    pub pieces: Vec<Piece>
+    pub extra: std.bytes.Bytes
+    pub size: u64
+    /// The names of the codecs, empty without such a track.
+    pub video: str
+    pub sound: str
+    pub rate: u32
+    pub channels: u32
+    /// A `.mov` file rather than an `.mp4`.
+    pub quicktime: bool
+    /// What a person should know about the file, though it plays.
+    pub note: str
+    /// Why it can't play.
+    pub error: str
+    priv source: u64
+}
+
+/// One frame, or one chunk of uncompressed sound.
+@derive(Copy)
+pub struct Sample {
+    pub at: u64
+    pub size: u32
+    /// How long it lasts. For video this is a guess that only the last frame needs.
+    pub ticks: u32
+    /// When it is shown, or `UNTIMED` to follow the one before.
+    pub time: i64
+    pub key: bool
+}
+
+pub const UNTIMED: i64 = -9_000_000_000_000_000
+/// Video times are in these units a second.
+pub const VIDEO_RATE: u32 = 90_000
+/// A day of film with its sound. More would need too much memory.
+pub const MAX_SAMPLES: u64 = 8_000_000
+/// Later times are damage.
+pub const MAX_SECONDS: f64 = 8_640_000.0
+
+pub struct Track {
+    pub name: str
+    /// macOS has a decoder. Without one the track is only named.
+    pub known: bool
+    pub sound: bool
+    /// The box that describes the codec.
+    pub entry: std.bytes.Bytes
+    pub rate: u32
+    pub channels: u32
+    /// As shown, so with wide pixels made square.
+    pub width: u32
+    pub height: u32
+    /// The bytes in a tick of uncompressed sound, 0 for anything else.
+    pub unit: u64
+    /// Ticks at the start that only warm the decoder up.
+    pub delay: i64
+    /// How many frames before one it needs to sound right. macOS drops the first ones unless the file says so.
+    pub overlaps: u64
+    /// Needs QuickTime's own kind of file. macOS leaves uncompressed sound out of the others, and Opus out of this one.
+    pub quicktime: bool
+    pub samples: Vec<Sample>
+}
+
+pub fn Track.new(name: str, sound: bool) -> Track {
+    Track {
+        name: name.clone(), known: false, sound, entry: std.bytes.Bytes.new(), rate: VIDEO_RATE, channels: 0, width: 0, height: 0, unit: 0,
+        delay: 0, overlaps: 0, quicktime: false, samples: [],
+    }
+}
+
+/// The front of the file: its type, and the start of the box with the frames.
+priv const FRONT: u64 = 40
+
+pub fn Movie.new(source: u64) -> Movie {
+    let m = Movie {
+        pieces: [], extra: std.bytes.Bytes.new(), size: 0, video: "", sound: "", rate: 0, channels: 0, quicktime: false, note: "", error: "", source,
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(24)
+    b.push_bytes(b"ftypisom\x00\x00\x02\x00isommp42")
+    b.push_u32_be(1)
+    b.push_bytes(b"mdat")
+    b.push_u64_be(0)
+    let _ = m.put_new(b)
+    m
+}
+
+pub fn no_movie(why: str) -> Movie {
+    let m = Movie.new(0)
+    m.error = why.clone()
+    m
+}
+
+/// Adds bytes of the source to the frames, and returns where they are in the movie.
+pub fn Movie.put(mut m: Movie, from: u64, len: u64) -> u64 {
+    let at = m.size
+    if len > 0 {
+        let n = m.pieces.len()
+        let follows = n > 0 && m.pieces[n - 1].from + (at - m.pieces[n - 1].at) == from
+        if !follows { m.pieces.push(Piece { at, from }) }
+        m.size += len
+    }
+    at
+}
+
+/// Adds bytes that aren't in the source.
+pub fn Movie.put_new(mut m: Movie, bytes: [u8]) -> u64 {
+    let from = m.source + m.extra.len()
+    m.extra.push_bytes(bytes)
+    m.put(from, bytes.len)
+}
+
+/// Writes the header after the frames.
+pub fn Movie.finish(mut m: Movie, move tracks: Vec<Track>) {
+    m.extra.put_u64_be(32, m.size - 24)
+    let first = std.i64.MAX
+    for t in mut tracks {
+        settle_times(mut t)
+        if t.samples.len() > 0 { first = std.num.min(first, in_movie(earliest(t), t)) }
+        if t.quicktime { m.quicktime = true; for at in [8u64, 16u64, 20u64] { m.extra.put_u32_be(at, 0x7174_2020) } }
+        if t.sound { m.sound = t.name.clone(); m.rate = t.rate; m.channels = t.channels } else { m.video = t.name.clone() }
+    }
+    // A picture that comes a moment after the sound would leave the start black.
+    for t in mut tracks {
+        if t.sound || t.samples.len() == 0 { continue }
+        let start = earliest(t)
+        if start - first < (VIDEO_RATE / 2).to_i64() { for s in mut t.samples { if s.time == start { s.time = first } } }
+    }
+    let body = std.bytes.Bytes.new()
+    let longest = 0i64
+    let id = 1u32
+    for t in mut tracks {
+        if t.samples.len() == 0 { continue }
+        longest = std.num.max(longest, put_track(mut body, mut t, id, first))
+        id += 1
+    }
+    if id == 1 { m.error = "It has no video or sound that is whole."; return }
+    let b = std.bytes.Bytes.new()
+    let moov = open_box(mut b, b"moov")
+    let mvhd = open_full(mut b, b"mvhd", 1, 0)
+    b.push_u64_be(0)
+    b.push_u64_be(0)
+    b.push_u32_be(VIDEO_RATE)
+    b.push_u64_be(longest.to_u64())
+    b.push_u32_be(65536)
+    b.push_u16_be(256)
+    b.resize(b.len() + 10, 0)
+    put_matrix(mut b)
+    b.resize(b.len() + 24, 0)
+    b.push_u32_be(id)
+    close_box(mut b, mvhd)
+    b.push_bytes(body)
+    close_box(mut b, moov)
+    let _ = m.put_new(b)
+}
+
+/// A time of a track in the units of the movie.
+priv fn in_movie(ticks: i64, t: Track) -> i64 {
+    if t.rate == VIDEO_RATE { ticks } else { (ticks.to_f64() * VIDEO_RATE.to_f64() / t.rate.to_f64()).to_i64() }
+}
+
+priv fn earliest(t: Track) -> i64 {
+    let e = t.samples[0].time
+    if !t.sound { for s in t.samples { e = std.num.min(e, s.time) } }
+    e
+}
+
+/// Gives each frame a time of its own.
+priv fn settle_times(mut t: Track) {
+    let next = 0i64
+    for s in mut t.samples {
+        if s.time == UNTIMED { s.time = next }
+        next = s.time + s.ticks.to_i64()
+    }
+}
+
+/// When each frame is decoded, from the times at which they are shown, and how far the first
+/// ones have to be ahead. The times are the same ones in order, so frames that repeat a time move on by a tick.
+priv fn decode_times(mut t: Track) -> (Vec<i64>, i64) {
+    let n = t.samples.len()
+    let order: Vec<u64> = []
+    let sorted = true
+    for i in 0..n {
+        order.push(i)
+        if i > 0 && t.samples[i].time < t.samples[i - 1].time { sorted = false }
+    }
+    if !sorted {
+        order.sort_by({ a, b =>
+            let (x, y) = (t.samples[a].time, t.samples[b].time)
+            if x == y { a.cmp(b) } else { x.cmp(y) }
+        })
+    }
+    let times: Vec<i64> = []
+    let last = std.i64.MIN
+    for i in order {
+        last = if last == std.i64.MIN { t.samples[i].time } else { std.num.max(t.samples[i].time, last + 1) }
+        times.push(last)
+    }
+    let ahead = 0i64
+    for k in 0..n { t.samples[order[k]].time = times[k] }
+    for i in 0..n { ahead = std.num.max(ahead, times[i] - t.samples[i].time) }
+    (times, ahead)
+}
+
+/// Part of a track, and when it plays.
+@derive(Copy)
+priv struct Run { from: i64, len: i64, at: i64 }
+
+/// Sound plays without gaps by its count of samples. Where the file's own times are off by more
+/// than rounding and jitter explain, a new run starts.
+priv fn runs_of(t: Track) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let expected = std.i64.MIN
+    let from = 0i64
+    let slack = (t.rate / 10).to_i64()
+    for s in t.samples {
+        let n = out.len()
+        let off = if n == 0 { slack + 1 } else { s.time - expected }
+        if (off > slack || off < -slack) && n < MAX_RUNS {
+            out.push(Run { from, len: 0, at: s.time - t.delay })
+            expected = s.time
+        }
+        let k = out.len() - 1
+        out[k].len += s.ticks.to_i64()
+        from += s.ticks.to_i64()
+        expected += s.ticks.to_i64()
+    }
+    out
+}
+
+priv const MAX_RUNS: u64 = 5000
+
+/// Writes a track, and returns when it ends.
+priv fn put_track(mut b: std.bytes.Bytes, mut t: Track, id: u32, first: i64) -> i64 {
+    let decode: Vec<i64> = []
+    let ahead = 0i64
+    let runs: Vec<Run> = []
+    let total = 0i64
+    if t.sound {
+        runs = runs_of(t)
+        for s in t.samples { total += s.ticks.to_i64() }
+    } else {
+        let (d, a) = decode_times(mut t)
+        decode = move d
+        ahead = a
+        let n = t.samples.len()
+        total = decode[n - 1] - decode[0] + t.samples[n - 1].ticks.to_i64()
+        runs.push(Run { from: ahead, len: total, at: earliest(t) })
+    }
+    // The parts of the track in the order they play, with the gaps between them.
+    let edits = std.bytes.Bytes.new()
+    let count = 0u32
+    let now = 0i64
+    for i in 0..runs.len() {
+        let r = runs[i]
+        let at = in_movie(r.at, t) - first
+        let end = at + in_movie(r.len, t)
+        if i + 1 < runs.len() { end = std.num.min(end, in_movie(runs[i + 1].at, t) - first) }
+        let from = std.num.max(at, now)
+        if end <= from { continue }
+        if from > now {
+            edits.push_u64_be((from - now).to_u64())
+            edits.push_u64_be(std.u64.MAX)
+            edits.push_u32_be(65536)
+            count += 1
+        }
+        let skipped = ((from - at).to_f64() * t.rate.to_f64() / VIDEO_RATE.to_f64() + 0.5).to_i64()
+        edits.push_u64_be((end - from).to_u64())
+        edits.push_u64_be((r.from + skipped).to_u64())
+        edits.push_u32_be(65536)
+        count += 1
+        now = end
+    }
+    let trak = open_box(mut b, b"trak")
+    let tkhd = open_full(mut b, b"tkhd", 1, 3)
+    b.push_u64_be(0)
+    b.push_u64_be(0)
+    b.push_u32_be(id)
+    b.push_u32_be(0)
+    b.push_u64_be(now.to_u64())
+    b.push_u64_be(0)
+    b.push_u32_be(0)
+    b.push_u32_be(if t.sound { 0x0100_0000u32 } else { 0u32 })
+    put_matrix(mut b)
+    b.push_u32_be(std.num.min(t.width, 65535) << 16)
+    b.push_u32_be(std.num.min(t.height, 65535) << 16)
+    close_box(mut b, tkhd)
+    let edts = open_box(mut b, b"edts")
+    let elst = open_full(mut b, b"elst", 1, 0)
+    b.push_u32_be(count)
+    b.push_bytes(edits)
+    close_box(mut b, elst)
+    close_box(mut b, edts)
+    let mdia = open_box(mut b, b"mdia")
+    let mdhd = open_full(mut b, b"mdhd", 1, 0)
+    b.push_u64_be(0)
+    b.push_u64_be(0)
+    b.push_u32_be(t.rate)
+    b.push_u64_be(total.to_u64())
+    b.push_u32_be(0x55c4_0000)
+    close_box(mut b, mdhd)
+    let hdlr = open_full(mut b, b"hdlr", 0, 0)
+    b.push_u32_be(0)
+    b.push_bytes(if t.sound { b"soun" } else { b"vide" })
+    b.resize(b.len() + 13, 0)
+    close_box(mut b, hdlr)
+    let minf = open_box(mut b, b"minf")
+    if t.sound {
+        let smhd = open_full(mut b, b"smhd", 0, 0)
+        b.push_u32_be(0)
+        close_box(mut b, smhd)
+    } else {
+        let vmhd = open_full(mut b, b"vmhd", 0, 1)
+        b.push_u64_be(0)
+        close_box(mut b, vmhd)
+    }
+    // The frames are in this same file.
+    b.push_bytes(b"\x00\x00\x00\x24dinf\x00\x00\x00\x1cdref\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0curl \x00\x00\x00\x01")
+    put_samples(mut b, t, decode, ahead)
+    close_box(mut b, minf)
+    close_box(mut b, mdia)
+    close_box(mut b, trak)
+    now
+}
+
+/// Equal values in a row, as a count and the value.
+priv struct Repeats { count: u32, value: u32, entries: u32, out: std.bytes.Bytes }
+
+priv fn Repeats.new() -> Repeats { Repeats { count: 0, value: 0, entries: 0, out: std.bytes.Bytes.new() } }
+
+priv fn Repeats.add(mut r: Repeats, value: i64) {
+    let v = std.num.clamp(value, 0, std.u32.MAX.to_i64()).to_u32()
+    if r.count > 0 && v == r.value { r.count += 1; return }
+    r.flush()
+    r.value = v
+    r.count = 1
+}
+
+priv fn Repeats.flush(mut r: Repeats) {
+    if r.count == 0 { return }
+    r.out.push_u32_be(r.count)
+    r.out.push_u32_be(r.value)
+    r.entries += 1
+}
+
+priv fn Repeats.write(mut r: Repeats, mut b: std.bytes.Bytes, name: [u8]) {
+    r.flush()
+    let at = open_full(mut b, name, 0, 0)
+    b.push_u32_be(r.entries)
+    b.push_bytes(r.out)
+    close_box(mut b, at)
+}
+
+priv fn put_samples(mut b: std.bytes.Bytes, t: Track, decode: Vec<i64>, ahead: i64) {
+    let n = t.samples.len()
+    let stbl = open_box(mut b, b"stbl")
+    let stsd = open_full(mut b, b"stsd", 0, 0)
+    b.push_u32_be(1)
+    b.push_bytes(t.entry)
+    close_box(mut b, stsd)
+    let lasting = Repeats.new()
+    let shown = Repeats.new()
+    let keys = std.bytes.Bytes.new()
+    let key_count = 0u32
+    let parts = std.bytes.Bytes.new()
+    let part_count = 0u32
+    let total = 0u64
+    for i in 0..n {
+        let s = t.samples[i]
+        if t.sound {
+            if t.unit == 0 { lasting.add(s.ticks.to_i64()) } else { total += s.ticks.to_u64() }
+            continue
+        }
+        lasting.add(if i + 1 < n { decode[i + 1] - decode[i] } else { std.num.max(s.ticks, 1).to_i64() })
+        shown.add(s.time - decode[i] + ahead)
+        // Frames after a keyframe that are shown before it may need the ones before it too.
+        if s.key && i > 0 && i + 1 < n && t.samples[i + 1].time < s.time { part_count += 1; parts.push_u32_be((i + 1).to_u32()) } else if s.key {
+            key_count += 1
+            keys.push_u32_be((i + 1).to_u32())
+        }
+    }
+    if t.unit > 0 { lasting = Repeats { count: total.to_u32(), value: 1, entries: 0, out: std.bytes.Bytes.new() } }
+    lasting.write(mut b, b"stts")
+    if ahead > 0 { shown.write(mut b, b"ctts") }
+    if !t.sound && key_count.to_u64() < n {
+        let stss = open_full(mut b, b"stss", 0, 0)
+        b.push_u32_be(key_count)
+        b.push_bytes(keys)
+        close_box(mut b, stss)
+    }
+    if part_count > 0 {
+        let stps = open_full(mut b, b"stps", 0, 0)
+        b.push_u32_be(part_count)
+        b.push_bytes(parts)
+        close_box(mut b, stps)
+    }
+    // Frames that follow each other are a chunk.
+    let places = std.bytes.Bytes.new()
+    let chunks = 0u32
+    let chunk_table = std.bytes.Bytes.new()
+    let entries = 0u32
+    let held = 0u32
+    let same = 0u32
+    for i in 0..n {
+        let s = t.samples[i]
+        if i == 0 || t.samples[i - 1].at + t.samples[i - 1].size.to_u64() != s.at {
+            places.push_u64_be(s.at)
+            chunks += 1
+            held = 0
+        }
+        held += if t.unit > 0 { s.ticks } else { 1u32 }
+        let last = i + 1 == n || s.at + s.size.to_u64() != t.samples[i + 1].at
+        if last && held != same {
+            chunk_table.push_u32_be(chunks)
+            chunk_table.push_u32_be(held)
+            chunk_table.push_u32_be(1)
+            entries += 1
+            same = held
+        }
+    }
+    let stsc = open_full(mut b, b"stsc", 0, 0)
+    b.push_u32_be(entries)
+    b.push_bytes(chunk_table)
+    close_box(mut b, stsc)
+    let stsz = open_full(mut b, b"stsz", 0, 0)
+    b.push_u32_be(t.unit.to_u32())
+    b.push_u32_be(if t.unit > 0 { total.to_u32() } else { n.to_u32() })
+    if t.unit == 0 { for s in t.samples { b.push_u32_be(s.size) } }
+    close_box(mut b, stsz)
+    let co64 = open_full(mut b, b"co64", 0, 0)
+    b.push_u32_be(chunks)
+    b.push_bytes(places)
+    close_box(mut b, co64)
+    if t.overlaps > 0 {
+        b.push_bytes(b"\x00\x00\x00\x1asgpd\x01\x00\x00\x00roll\x00\x00\x00\x02\x00\x00\x00\x01")
+        b.push_u16_be((65536 - t.overlaps).to_u16())
+        b.push_bytes(b"\x00\x00\x00\x1csbgp\x00\x00\x00\x00roll\x00\x00\x00\x01")
+        b.push_u32_be(n.to_u32())
+        b.push_u32_be(1)
+    }
+    close_box(mut b, stbl)
+}
+
+// Boxes ------------------------------------------------------------------------------------------
+
+pub fn open_box(mut b: std.bytes.Bytes, name: [u8]) -> u64 {
+    let at = b.len()
+    b.push_u32_be(0)
+    b.push_bytes(name)
+    at
+}
+
+pub fn open_full(mut b: std.bytes.Bytes, name: [u8], version: u8, flags: u32) -> u64 {
+    let at = open_box(mut b, name)
+    b.push_byte(version)
+    b.push_u24_be(flags)
+    at
+}
+
+pub fn close_box(mut b: std.bytes.Bytes, at: u64) { b.put_u32_be(at, (b.len() - at).to_u32()) }
+
+pub fn put_box(mut b: std.bytes.Bytes, name: [u8], content: [u8]) {
+    let at = open_box(mut b, name)
+    b.push_bytes(content)
+    close_box(mut b, at)
+}
+
+priv fn put_matrix(mut b: std.bytes.Bytes) {
+    for v in [65536u32, 0u32, 0u32, 0u32, 65536u32, 0u32, 0u32, 0u32, 0x4000_0000u32] { b.push_u32_be(v) }
+}

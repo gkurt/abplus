@@ -25,7 +25,7 @@ fn main() {
     build_objc(&out, "defaults", &["AppKit", "UniformTypeIdentifiers"]);
     build_objc(&out, "drag", &["AppKit"]);
     build_objc(&out, "openin", &["AppKit", "UniformTypeIdentifiers"]);
-    build_objc(&out, "media", &["AVFoundation", "CoreMedia"]);
+    build_objc(&out, "media", &["AVFoundation", "AudioToolbox", "CoreMedia", "VideoToolbox"]);
     build_objc(&out, "web", &["AppKit", "Network", "WebKit"]);
     println!("cargo:rustc-link-lib=static=viewcore");
 }

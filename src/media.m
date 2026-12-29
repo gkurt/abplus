@@ -1,7 +1,21 @@
 // What AVFoundation knows about a video or sound: its codecs, and how loud it is over time. Both block, so
 // they are for worker threads.
 #import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <VideoToolbox/VideoToolbox.h>
 #import <stdatomic.h>
+
+/// Turns on the decoders that macOS has but leaves out unless asked. Returns whether it can decode Vorbis.
+bool media_decoders(void) {
+    VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
+    VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
+    AudioStreamBasicDescription vorbis = { .mSampleRate = 48000, .mFormatID = 'vorb', .mChannelsPerFrame = 2 };
+    AudioStreamBasicDescription plain = { 48000, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 8, 1, 8, 2, 32, 0 };
+    AudioConverterRef converter = NULL;
+    if (AudioConverterNew(&vorbis, &plain, &converter)) return false;
+    AudioConverterDispose(converter);
+    return true;
+}
 
 typedef struct {
     bool playable;

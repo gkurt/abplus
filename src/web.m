@@ -56,6 +56,16 @@ static NSArray<nw_proxy_config_t> *nowhere(void) {
 static NSString *const NO_PEERS = @"for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport'])"
     " Object.defineProperty(window, n, { value: undefined, writable: false, configurable: false });";
 
+/// For a video that is opened by itself: WebKit's page for it plays at once, and is as small as the one for sound. A frame
+/// has a page of its own, which doesn't.
+static NSString *const FILM = @"if (/^(video|audio)/.test(document.contentType)) new MutationObserver((_, o) => {"
+    " const old = document.querySelector('video'); if (!old) return; o.disconnect(); old.autoplay = false; old.pause();"
+    " const page = document.createElement('iframe'), v = document.createElement('video');"
+    " v.controls = true; v.preload = 'auto'; v.src = location.href;"
+    " page.style = v.style = 'position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: black';"
+    " old.replaceWith(page); page.contentDocument.body.append(v);"
+    "}).observe(document, { childList: true, subtree: true });";
+
 /// The address without the place in the page.
 static NSString *whole(NSURL *url) {
     return [url.absoluteString componentsSeparatedByString:@"#"].firstObject ?: @"";
@@ -203,6 +213,8 @@ static NSString *whole(NSURL *url) {
     [content removeAllUserScripts];
     [content addContentRuleList:list];
     view.configuration.websiteDataStore.proxyConfigurations = remote ? @[] : nowhere();
+    [content addUserScript:[[WKUserScript alloc] initWithSource:FILM injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES
+                                                 inContentWorld:WKContentWorld.defaultClientWorld]];
     if (!remote) [content addUserScript:[[WKUserScript alloc] initWithSource:NO_PEERS injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     if (helper) {
         [content addUserScript:[[WKUserScript alloc] initWithSource:helper injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES
@@ -283,8 +295,8 @@ static NSString *whole(NSURL *url) {
 }
 
 - (void)stopped:(NSError *)why {
-    // A link that went to the browser, or a load that another one replaced.
-    BOOL ordinary = why.code == NSURLErrorCancelled || ([why.domain isEqual:@"WebKitErrorDomain"] && why.code == 102);
+    // A link that went to the browser, a load that another one replaced, or a video, which its own player loads.
+    BOOL ordinary = why.code == NSURLErrorCancelled || ([why.domain isEqual:@"WebKitErrorDomain"] && (why.code == 102 || why.code == 204));
     [self failed:ordinary ? nil : why.localizedDescription];
 }
 

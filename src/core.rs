@@ -31,6 +31,10 @@ unsafe extern "C" {
     fn ev_unpacked_info(one: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_unpacked_part(one: u64, from: u64, out: *mut u8, out_len: usize);
     fn ev_unpacked_close(one: u64);
+    fn ev_movie(file: *const u8, file_len: usize, vorbis: u32) -> u64;
+    fn ev_movie_close(movie: u64);
+    fn ev_movie_info(movie: u64, out: *mut u8, out_len: usize) -> u64;
+    fn ev_movie_take(movie: u64, pieces: *mut Piece, piece_count: usize, extra: *mut u8, extra_len: usize);
     fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
     fn ev_office_size(doc: u64) -> u64;
     fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
@@ -570,6 +574,81 @@ impl<'a> Reader<'a> {
         let n = self.u32() as usize;
         let b = self.take(n);
         String::from_utf8_lossy(b).into_owned()
+    }
+}
+
+/// Where the bytes of a movie from `at` on are, up to the next piece. See `core/movie.blood`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Piece {
+    at: u64,
+    from: u64,
+}
+
+/// A Matroska, WebM or AVI file as an MP4 that macOS can read. Only its header is new: the frames stay in the file.
+pub struct Movie {
+    doc: Arc<Doc>,
+    pieces: Vec<Piece>,
+    extra: Vec<u8>,
+    pub size: u64,
+    /// The sound's.
+    pub rate: u32,
+    pub channels: u32,
+    /// Of the kind `.mov`, not `.mp4`.
+    pub quicktime: bool,
+    /// The names of the codecs, empty without such a track. A video that macOS has no decoder for has no frames.
+    pub video: String,
+    pub sound: String,
+    /// What to say about a file that plays.
+    pub note: String,
+}
+
+impl Movie {
+    /// `vorbis` is whether macOS can decode that kind of sound.
+    pub fn read(doc: Arc<Doc>, vorbis: bool) -> Result<Movie, String> {
+        let file = doc.file();
+        let handle = unsafe { ev_movie(file.as_ptr(), file.len(), vorbis as u32) };
+        trapped()?;
+        let packed = match fill(|out, len| unsafe { ev_movie_info(handle, out, len) }) {
+            Ok(p) => p,
+            Err(e) => {
+                unsafe { ev_movie_close(handle) };
+                return Err(e);
+            }
+        };
+        let mut r = Reader(&packed);
+        let mut pieces = vec![Piece::default(); r.u64() as usize];
+        let mut extra = vec![0; r.u64() as usize];
+        let size = r.u64();
+        let (rate, channels, quicktime) = (r.u32(), r.u32(), r.byte() != 0);
+        let (video, sound, note, error) = (r.text(), r.text(), r.text(), r.text());
+        unsafe { ev_movie_take(handle, pieces.as_mut_ptr(), pieces.len(), extra.as_mut_ptr(), extra.len()) };
+        trapped()?;
+        if error.is_empty() { Ok(Movie { doc, pieces, extra, size, rate, channels, quicktime, video, sound, note }) } else { Err(error) }
+    }
+
+    /// Whether there are frames to play, and not just names of codecs.
+    pub fn plays(&self) -> bool {
+        self.pieces.len() > 1
+    }
+
+    /// Fills as much of `out` as there is from `at` on, and returns how much that was.
+    pub fn copy(&self, at: u64, out: &mut [u8]) -> usize {
+        let mut piece = self.pieces.partition_point(|p| p.at <= at);
+        let mut done = 0;
+        while done < out.len() && piece > 0 {
+            let here = at + done as u64;
+            let end = self.pieces.get(piece).map_or(self.size, |p| p.at);
+            let from = (self.pieces[piece - 1].from + here - self.pieces[piece - 1].at) as usize;
+            let count = (end.saturating_sub(here) as usize).min(out.len() - done);
+            let file = self.doc.file();
+            let source = if from >= file.len() { self.extra.get(from - file.len()..) } else { file.get(from..) };
+            let Some(bytes) = source.and_then(|s| s.get(..count)).filter(|b| !b.is_empty()) else { break };
+            out[done..done + count].copy_from_slice(bytes);
+            done += count;
+            piece = if piece < self.pieces.len() { piece + 1 } else { 0 };
+        }
+        done
     }
 }
 

@@ -24,7 +24,7 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`). Not `.ppt` |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
-| Player | MP4, MOV, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. Not WebM video, MKV or AVI |
+| Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
 
@@ -90,6 +90,19 @@ A preview shows the start of a large file, such as 500 rows or 3,000 lines, and 
 Markdown and Office documents keep macOS's own previews. So do CSV files, which macOS gives to no other app, and `.ts`, which
 it takes for video.
 
+## Video and sound
+
+macOS decodes everything, and AB+ reads the containers that it can't. For MKV, WebM and AVI these codecs play:
+
+- Video: H.264, HEVC, VP9, AV1 (on Macs that have a decoder for it), MPEG-4 without B-frames, MPEG-1, MPEG-2, ProRes, Motion JPEG and DV
+- Sound: AAC, MP3, MP2, Opus, Vorbis (on newer versions of macOS), FLAC, Apple Lossless, Dolby Digital, Dolby Digital Plus, PCM, A-law and µ-law
+
+WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs, such as DivX 3, Windows Media, Theora and
+most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
+and the toolbar says so. Of several tracks, the file's default one plays. There are no subtitles.
+
+A large MKV takes a few seconds to open, as every frame is looked up first.
+
 ## Tabs, windows and panels
 
 | Do this | To get this |
@@ -139,6 +152,7 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
   as a flat list of keys and values (`src/data.rs` draws it), `parquet*.blood` read Parquet files page by page,
   `office*.blood` turn Word and PowerPoint files into HTML (`src/office.rs` shows it),
+  `matroska.blood` and `avi.blood` find the frames of a film, `movie.blood` lists them as an MP4 for macOS,
   `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.

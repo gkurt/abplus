@@ -1,0 +1,442 @@
+/// AVI: chunks with a name and a length. Frames have no times, only their order. An index may say
+/// where they are, and which ones are keyframes. Without one this goes from frame to frame.
+namespace viewcore
+
+/// `next` is where the chunk after this one starts.
+@derive(Copy)
+priv struct FilmChunk { at: u64, end: u64, next: u64 }
+
+/// Lengths that are 0 or too large are of files whose recording was cut off, so they reach to `limit`.
+priv fn chunk(f: [u8], at: u64, limit: u64) -> Option<FilmChunk> {
+    if at + 8 > limit { return .None }
+    let size = little(f, at + 4, 4)
+    let start = at + 8
+    let end = if size > limit - start || size == 0 && has_prefix(f, at, b"RIFF") { limit } else { start + size }
+    .Some(FilmChunk { at: start, end, next: std.num.min(end + (end - start) % 2, limit) })
+}
+
+/// The number in `count` bytes, or 0 past the end.
+priv fn little(f: [u8], at: u64, count: u64) -> u64 {
+    if at + count > f.len { return 0 }
+    let out = 0u64
+    for i in 0..count { out = out << 8 | f[at + count - 1 - i].to_u64() }
+    out
+}
+
+@derive(Copy)
+priv struct Stream { sound: bool, scale: u64, rate: u64, start: u64, setup: Place, index: Place }
+
+/// What an index doesn't say about a frame, `key` has as `.None`.
+@derive(Copy)
+priv struct FilmFrame { stream: u64, at: u64, size: u64, key: Option<bool> }
+
+priv struct Layout { streams: Vec<Stream>, movies: Vec<Place>, index: Option<Place> }
+
+priv fn layout(f: [u8]) -> Layout {
+    let out = Layout { streams: [], movies: [], index: .None }
+    let at = 0u64
+    while chunk(f, at, f.len) is .Some(riff) {
+        if !has_prefix(f, at, b"RIFF") { break }
+        let i = riff.at + 4
+        while chunk(f, i, riff.end) is .Some(c) {
+            if has_prefix(f, i, b"idx1") { out.index = .Some(Place { at: c.at, len: c.end - c.at }) }
+            if has_prefix(f, i, b"LIST") {
+                if has_prefix(f, c.at, b"hdrl") { read_head(f, c, mut out) }
+                if has_prefix(f, c.at, b"movi") { out.movies.push(Place { at: c.at, len: c.end - c.at }) }
+            }
+            i = c.next
+        }
+        at = riff.next
+    }
+    out
+}
+
+priv fn read_head(f: [u8], head: FilmChunk, mut out: Layout) {
+    let at = head.at + 4
+    while chunk(f, at, head.end) is .Some(list) {
+        if has_prefix(f, at, b"LIST") && has_prefix(f, list.at, b"strl") && out.streams.len() < 100 {
+            let none = Place { at: 0, len: 0 }
+            let s = Stream { sound: false, scale: 1, rate: 25, start: 0, setup: none, index: none }
+            // Neither a picture nor sound.
+            let other = true
+            let i = list.at + 4
+            while chunk(f, i, list.end) is .Some(c) {
+                let here = Place { at: c.at, len: c.end - c.at }
+                if has_prefix(f, i, b"strh") {
+                    s.sound = has_prefix(f, c.at, b"auds")
+                    other = !s.sound && !has_prefix(f, c.at, b"vids")
+                    s.scale = std.num.max(little(f, c.at + 20, 4), 1)
+                    s.rate = std.num.max(little(f, c.at + 24, 4), 1)
+                    s.start = little(f, c.at + 28, 4)
+                }
+                if has_prefix(f, i, b"strf") { s.setup = here }
+                if has_prefix(f, i, b"indx") { s.index = here }
+                i = c.next
+            }
+            if other { s.setup = none }
+            out.streams.push(s)
+        }
+        at = list.next
+    }
+}
+
+/// The stream of a chunk with a frame, such as 1 for `01wb`.
+priv fn stream_of(f: [u8], at: u64) -> Option<u64> {
+    if at + 8 > f.len { return .None }
+    let tens = f[at]
+    let ones = f[at + 1]
+    let kind = f[at + 2]
+    if tens < '0' || tens > '9' || ones < '0' || ones > '9' { return .None }
+    let ok = kind == 'd' && (f[at + 3] == 'c' || f[at + 3] == 'b') || kind == 'w' && f[at + 3] == 'b'
+    if ok { .Some((tens - '0').to_u64() * 10 + (ones - '0').to_u64()) } else { .None }
+}
+
+priv fn walk(f: [u8], movie: Place, mut out: Vec<FilmFrame>) {
+    let at = movie.at + 4
+    let end = movie.at + movie.len
+    while at + 8 <= end && out.len() <= MAX_SAMPLES {
+        if has_prefix(f, at, b"LIST") { at += 12; continue }
+        let size = little(f, at + 4, 4)
+        if stream_of(f, at) is .Some(stream) {
+            // The last frame of a file that was cut off.
+            if size > end - at - 8 { break }
+            out.push(FilmFrame { stream, at: at + 8, size, key: .None })
+        } else if !(has_prefix(f, at, b"JUNK") || has_prefix(f, at, b"ix") || has_prefix(f, at + 2, b"pc") || has_prefix(f, at + 2, b"tx")) || size > end - at - 8 {
+            // Damaged, so look for the next frame.
+            at += 1
+            continue
+        }
+        at += 8 + size + size % 2
+    }
+}
+
+/// The frames by the index at the end of the file. `.None` if it doesn't match them.
+priv fn by_index(f: [u8], index: Place, movie: Place) -> Option<Vec<FilmFrame>> {
+    let out: Vec<FilmFrame> = []
+    let base = movie.at
+    let count = index.len / 16
+    if count == 0 || count > MAX_SAMPLES { return .None }
+    for i in 0..count {
+        let e = index.at + i * 16
+        let .Some(stream) = stream_of(f, e) else { continue }
+        let offset = little(f, e + 8, 4)
+        // Places count from the start of the list of frames, or from that of the file.
+        if out.len() == 0 && !has_prefix(f, base + offset, f[e..e + 4]) { base = 0 }
+        let at = base + offset
+        let size = little(f, e + 12, 4)
+        if at + 8 + size > f.len { return .None }
+        if (out.len() == 0 || i + 1 == count) && !has_prefix(f, at, f[e..e + 4]) { return .None }
+        out.push(FilmFrame { stream, at: at + 8, size, key: .Some(little(f, e + 4, 4) & 16 != 0) })
+    }
+    if out.len() == 0 { .None } else { .Some(out) }
+}
+
+/// The frames of a stream by its own indexes, which files over 1 GB have.
+priv fn by_parts(f: [u8], s: Stream, stream: u64, mut out: Vec<FilmFrame>) -> bool {
+    let index = s.index
+    if index.len < 24 || f[index.at + 3] != 0 { return false }
+    for i in 0..std.num.min(little(f, index.at + 4, 4), (index.len - 24) / 16) {
+        let at = little(f, index.at + 24 + i * 16, 8)
+        if at >= f.len { return false }
+        let .Some(part) = chunk(f, at, f.len) else { return false }
+        if !has_prefix(f, at, b"ix") || part.end - part.at < 24 || little(f, part.at, 2) != 2 { return false }
+        let base = little(f, part.at + 12, 8)
+        if base >= f.len { return false }
+        for k in 0..std.num.min(little(f, part.at + 4, 4), (part.end - part.at - 24) / 8) {
+            let e = part.at + 24 + k * 8
+            let start = base + little(f, e, 4)
+            let size = little(f, e + 4, 4)
+            let whole = size & 0x7fff_ffff
+            if start < 8 || start + whole > f.len || out.len() > MAX_SAMPLES { return false }
+            if k == 0 && whole > 0 && (stream_of(f, start - 8) ?? 100) != stream { return false }
+            out.push(FilmFrame { stream, at: start, size: whole, key: .Some(size == whole) })
+        }
+    }
+    true
+}
+
+priv fn frames_of(f: [u8], l: Layout, video: u64, sound: u64) -> Vec<FilmFrame> {
+    let out: Vec<FilmFrame> = []
+    let whole = true
+    for i in 0..l.streams.len() { if i == video || i == sound { whole = whole && by_parts(f, l.streams[i], i, mut out) } }
+    if whole && out.len() > 0 { return out }
+    if l.movies.len() == 1 && l.index is .Some(index) {
+        if by_index(f, index, l.movies[0]) is .Some(found) { return found }
+    }
+    out.clear()
+    for m in l.movies { walk(f, m, mut out) }
+    out
+}
+
+/// A codec as Windows describes it: a bitmap's header, and after it the codec's own setup.
+pub fn old_video(mut t: Track, setup: [u8], first: [u8], size: Size) {
+    if setup.len < 40 { return }
+    let kind = std.text.ascii_upper_str(std.text.from_utf8_lossy(setup[16..20]))
+    match kind {
+        "XVID" | "DIVX" | "DX50" | "FMP4" | "MP4V" | "MP4S" | "M4S2" | "3IV2" | "RMP4" => {
+            t.name = "MPEG-4"
+            // The setup is in the first frame, before the picture.
+            let picture = std.bytes.find(first, 0, first.len, b"\x00\x00\x01\xb6")
+            t.video(b"mp4v", size, NO_COLOUR, mpeg_config(0x20, false, if setup.len > 44 { setup[40..] } else { first[..picture] }))
+        }
+        "MJPG" | "AVRN" | "JPEG" => { t.name = "Motion JPEG"; t.video(b"jpeg", size, NO_COLOUR, []) }
+        "MPG2" | "MPEG" | "MP2V" => { t.name = "MPEG-2"; t.video(b"mp4v", size, NO_COLOUR, mpeg_config(0x61, false, [])) }
+        "MPG1" => { t.name = "MPEG-1"; t.video(b"mp4v", size, NO_COLOUR, mpeg_config(0x6a, false, [])) }
+        "DVSD" | "DVC " => { t.name = "DV"; t.video(if size.height == 576 { b"dvcp" } else { b"dvc " }, size, NO_COLOUR, []) }
+        "VP90" => { t.name = "VP9"; t.video(b"vp09", size, NO_COLOUR, vp9_config(first, size, NO_COLOUR)) }
+        "H264" | "X264" | "AVC1" | "DAVC" | "VSSH" => t.name = "H.264"
+        "HEVC" | "H265" | "X265" | "HVC1" | "HEV1" => t.name = "HEVC"
+        "VP80" => t.name = "VP8"
+        "DIV3" | "DIV4" | "DIV5" | "MP43" | "AP41" | "COL1" => t.name = "DivX 3"
+        "MP42" => t.name = "Microsoft MPEG-4 version 2"
+        "WMV1" | "WMV2" | "WMV3" | "WVC1" => t.name = "Windows Media"
+        "CVID" => t.name = "Cinepak"
+        "IV31" | "IV32" | "IV41" | "IV50" => t.name = "Indeo"
+        "HFYU" | "FFVH" => t.name = "HuffYUV"
+        "FFV1" => t.name = "FFV1"
+        "\x00\x00\x00\x00" | "DIB " | "YUY2" | "UYVY" | "I420" | "YV12" | "V210" => t.name = "uncompressed"
+        _ => t.name = "“${std.text.trim(kind)}”"
+    }
+}
+
+/// The same for sound. Returns the ticks of a frame, or 0 when they have no frames of their own.
+pub fn old_audio(mut t: Track, setup: [u8], first: [u8]) -> u64 {
+    if setup.len < 16 { return 0 }
+    let kind = little(setup, 0, 2)
+    let channels = little(setup, 2, 2)
+    let rate = little(setup, 4, 4)
+    let bits = little(setup, 14, 2)
+    let own = if setup.len > 18 { setup[18..] } else { setup[..0] }
+    if kind == 0xfffe && setup.len >= 26 { kind = little(setup, 24, 2) }
+    match kind {
+        1 => t.pcm(rate, channels, bits, false, false)
+        3 => t.pcm(rate, channels, bits, true, false)
+        6 | 7 => {
+            t.name = if kind == 6 { "A-law" } else { "µ-law" }
+            let config = std.bytes.Bytes.new()
+            put_layout(mut config, channels)
+            t.audio(if kind == 6 { b"alaw" } else { b"ulaw" }, rate, channels, config)
+            t.unit = channels
+            t.quicktime = true
+        }
+        0x50 | 0x55 => {
+            t.name = if kind == 0x50 { "MP2" } else { "MP3" }
+            if mpeg_frame(first) is .Some(m) { t.mpeg_audio(m); return m.ticks }
+        }
+        0xff | 0x1610 | 0x706d => return t.aac(own, rate, channels)
+        0x2000 => return t.dolby(first)
+        2 | 0x11 => t.name = "ADPCM"
+        0x2001 => t.name = "DTS"
+        0x160 | 0x161 | 0x162 | 0x163 => t.name = "Windows Media"
+        _ => t.name = "This kind of"
+    }
+    0
+}
+
+/// Reads frames of sound that don't end where the chunks do.
+priv struct Spool { chunks: Vec<Place>, i: u64, off: u64, left: u64 }
+
+priv fn Spool.peek(s: Spool, f: [u8], count: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i = s.i
+    let off = s.off
+    while out.len() < count && i < s.chunks.len() {
+        let c = s.chunks[i]
+        let n = std.num.min(count - out.len(), c.len - off)
+        out.push_bytes(f[c.at + off..c.at + off + n])
+        i += 1
+        off = 0
+    }
+    out
+}
+
+/// Goes on by `count` bytes, and puts them in the movie if there is one to `keep` them.
+priv fn Spool.pass(mut s: Spool, count: u64, mut m: Movie, keep: bool) {
+    let left = count
+    while left > 0 && s.i < s.chunks.len() {
+        let c = s.chunks[s.i]
+        let n = std.num.min(left, c.len - s.off)
+        if keep { let _ = m.put(c.at + s.off, n) }
+        s.off += n
+        s.left -= n
+        left -= n
+        if s.off == c.len { s.i += 1; s.off = 0 }
+    }
+}
+
+/// The length and ticks of the frame that starts with `h`.
+priv fn frame_size(h: [u8], name: str) -> Option<(u64, u64)> {
+    if name != "Dolby Digital" {
+        let m = mpeg_frame(h)?
+        return .Some((m.size, m.ticks))
+    }
+    if !has_prefix(h, 0, b"\x0b\x77") || h.len < 5 { return .None }
+    let half = (h[4] >> 1 & 31).to_u64()
+    if half > 18 { return .None }
+    let kilobits = [32u64, 40u64, 48u64, 56u64, 64u64, 80u64, 96u64, 112u64, 128u64, 160u64, 192u64, 224u64, 256u64, 320u64, 384u64, 448u64, 512u64, 576u64, 640u64][half]
+    match h[4] >> 6 {
+        0 => .Some((kilobits * 4, 1536))
+        1 => .Some(((kilobits * 96_000 / 44_100 + (h[4] & 1).to_u64()) * 2, 1536))
+        2 => .Some((kilobits * 6, 1536))
+        _ => .None
+    }
+}
+
+priv fn put_sound(f: [u8], chunks: Vec<Place>, mut t: Track, ticks: u64, start: i64, mut m: Movie) {
+    if t.name == "MP3" || t.name == "MP2" || t.name == "Dolby Digital" {
+        let total = 0u64
+        for c in chunks { total += c.len }
+        let s = Spool { chunks: chunks.clone(), i: 0, off: 0, left: total }
+        while s.left > 8 && t.samples.len() < MAX_SAMPLES {
+            let known = frame_size(s.peek(f, 6), t.name)
+            let .Some((size, lasts)) = known else { s.pass(1, mut m, false); continue }
+            if size < 8 { s.pass(1, mut m, false); continue }
+            if size > s.left { break }
+            let at = m.size
+            s.pass(size, mut m, true)
+            t.samples.push(Sample { at, size: size.to_u32(), ticks: lasts.to_u32(), time: UNTIMED, key: true })
+        }
+    } else {
+        for c in chunks {
+            // AAC may have a header for each frame.
+            let head = if t.unit == 0 && c.len > 9 && f[c.at] == 0xff && f[c.at + 1] & 0xf6 == 0xf0 { if f[c.at + 1] & 1 == 0 { 9u64 } else { 7u64 } } else { 0u64 }
+            let count = if t.unit > 0 { c.len / t.unit } else { ticks }
+            let size = if t.unit > 0 { count * t.unit } else { c.len - head }
+            if count == 0 || size == 0 { continue }
+            let at = m.put(c.at + head, size)
+            t.samples.push(Sample { at, size: size.to_u32(), ticks: count.to_u32(), time: UNTIMED, key: true })
+        }
+    }
+    if t.samples.len() > 0 { t.samples[0].time = start }
+}
+
+/// H.264 with start codes, which MP4 replaces by lengths. The order that frames are shown in is in the frames themselves.
+priv fn put_h264(f: [u8], frames: Vec<FilmFrame>, mut t: Track, size: Size, times: Vec<i64>, one: u32, mut m: Movie) needs { std.tasks.Tasks } {
+    let units = std.tasks.par_map_dynamic(frames, 16, { c => nal_units(f, c.at, c.at + c.size) })
+    let sps: Option<Place> = .None
+    let pps: Option<Place> = .None
+    let shape: Option<Slicing> = .None
+    // Counted up at each full keyframe, with the order after it in the low bits.
+    let orders: Vec<i64> = []
+    let turn = 0i64
+    let high = 0i64
+    let before = 0i64
+    for i in 0..frames.len() {
+        let at = m.size
+        let key = false
+        let order: Option<i64> = .None
+        for n in units[i] {
+            let kind = f[n.at] & 31
+            if kind == 7 && sps is .None && n.len > 4 && n.len < 65536 { sps = .Some(n); shape = .Some(slicing(f[n.at..n.at + n.len])) }
+            if kind == 8 && pps is .None && n.len < 65536 { pps = .Some(n) }
+            if kind >= 7 && kind <= 9 { continue }
+            if kind == 5 { key = true }
+            if (kind == 1 || kind == 5) && order is .None && shape is .Some(s) {
+                if s.ordered {
+                    let low = shown_order(f[n.at..n.at + n.len], s).to_i64()
+                    let around = 1i64 << s.order_bits.to_i64()
+                    if kind == 5 { turn += 1 << 40; high = 0; before = 0 }
+                    if low - before < -(around / 2) { high += around } else if low - before > around / 2 { high -= around }
+                    before = low
+                    order = .Some(turn + high + low)
+                }
+            }
+            let length = std.bytes.Bytes.new()
+            length.push_u32_be(n.len.to_u32())
+            let _ = m.put_new(length)
+            let _ = m.put(n.at, n.len)
+        }
+        if m.size == at { continue }
+        orders.push(order ?? i.to_i64())
+        t.samples.push(Sample { at, size: (m.size - at).to_u32(), ticks: one, time: times[i], key })
+    }
+    let (.Some(s), .Some(p)) = (sps, pps) else { return }
+    t.video(b"avc1", size, NO_COLOUR, avc_config(f[s.at..s.at + s.len], f[p.at..p.at + p.len]))
+    if shape is .Some(x) { if !x.ordered { return } }
+    let by_order: Vec<u64> = [i for i in 0..orders.len()]
+    by_order.sort_by({ a, b => if orders[a] == orders[b] { a.cmp(b) } else { orders[a].cmp(orders[b]) } })
+    let shown: Vec<i64> = [s.time for s in t.samples]
+    for k in 0..by_order.len() { t.samples[by_order[k]].time = shown[k] }
+}
+
+/// Whether a frame of MPEG-4 needs no other.
+priv fn is_key(f: [u8], c: FilmFrame, mpeg4: bool) -> bool {
+    if c.key is .Some(k) { return k }
+    if !mpeg4 { return true }
+    let end = c.at + c.size
+    let at = std.bytes.find(f, c.at, end, b"\x00\x00\x01\xb6")
+    at + 4 < end && f[at + 4] >> 6 == 0
+}
+
+pub fn read_avi(f: [u8]) -> Movie needs { std.tasks.Tasks } {
+    let l = layout(f)
+    let none = 1000u64
+    let video = none
+    let sound = none
+    let tracks: Vec<Track> = []
+    for i in 0..l.streams.len() {
+        let s = l.streams[i]
+        if s.setup.len == 0 { continue }
+        if s.sound { if sound == none { sound = i } } else if video == none { video = i }
+    }
+    if video == none && sound == none { return no_movie("Its list of tracks is missing or damaged.") }
+    let frames = frames_of(f, l, video, sound)
+    if frames.len() > MAX_SAMPLES { return no_movie("It has more frames than this player can list.") }
+    let m = Movie.new(f.len)
+    if video != none {
+        let s = l.streams[video]
+        let setup = f[s.setup.at..s.setup.at + s.setup.len]
+        let t = Track.new("", false)
+        let own: Vec<FilmFrame> = []
+        let times: Vec<i64> = []
+        let each = s.scale.to_f64() / s.rate.to_f64() * VIDEO_RATE.to_f64()
+        let n = s.start
+        for c in frames {
+            if c.stream != video { continue }
+            let time = n.to_f64() * each
+            n += 1
+            // An empty frame shows the one before it again.
+            if c.size == 0 || time > MAX_SECONDS * VIDEO_RATE.to_f64() { continue }
+            own.push(c)
+            times.push((time + 0.5).to_i64())
+        }
+        let high = little(setup, 8, 4)
+        let size = Size { width: little(setup, 4, 4), height: if high >= 1 << 31 { (1 << 32) - high } else { high }, wide: 1, tall: 1 }
+        let first = if own.len() > 0 { f[own[0].at..own[0].at + std.num.min(own[0].size, 1024)] } else { f[..0] }
+        old_video(mut t, setup, first, size)
+        let one = std.num.clamp(each, 1.0, 1e9).to_u32()
+        if t.name == "H.264" { put_h264(f, own, mut t, size, times, one, mut m) } else if t.known {
+            for i in 0..own.len() {
+                let c = own[i]
+                let at = m.put(c.at, c.size)
+                t.samples.push(Sample { at, size: c.size.to_u32(), ticks: one, time: times[i], key: is_key(f, c, t.name == "MPEG-4") })
+            }
+        }
+        if !t.known {
+            m.video = t.name.clone()
+            return m
+        }
+        tracks.push(move t)
+    }
+    if sound != none {
+        let s = l.streams[sound]
+        let chunks: Vec<Place> = []
+        for c in frames { if c.stream == sound && c.size > 0 { chunks.push(Place { at: c.at, len: c.size }) } }
+        let t = Track.new("", true)
+        let first = if chunks.len() > 0 { f[chunks[0].at..chunks[0].at + std.num.min(chunks[0].len, 64)] } else { f[..0] }
+        // Reads the start of every chunk, as the disk is faster when many tasks ask it at once.
+        let _ = std.tasks.par_map_dynamic(chunks, 64, { c => f[c.at] })
+        let ticks = old_audio(mut t, f[s.setup.at..s.setup.at + s.setup.len], first)
+        if t.known {
+            let start = s.start.to_f64() * s.scale.to_f64() / s.rate.to_f64()
+            put_sound(f, chunks, mut t, ticks, (std.num.min(start, MAX_SECONDS) * t.rate.to_f64()).to_i64(), mut m)
+            tracks.push(move t)
+        } else {
+            m.sound = t.name.clone()
+            m.note = "macOS can't play ${t.name} sound"
+            if video == none { return m }
+        }
+    }
+    m.finish(move tracks)
+    m
+}
