@@ -66,11 +66,19 @@
     let blocks = null;
     const read = () => {
         blocks = [];
-        const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
         let last = null;
-        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-            if (t.parentElement.closest('.b')) continue;
-            const p = t.parentElement.closest('p,.p,h1,h2,h3,h4,h5,h6,text,.box') ?? main;
+        // HTML from an output is in a tree of its own.
+        const texts = function* (from) {
+            const walk = document.createTreeWalker(from, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+            for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+                if (t.nodeType === Node.TEXT_NODE) yield t;
+                else if (t.shadowRoot) yield* texts(t.shadowRoot);
+            }
+        };
+        for (const t of texts(main)) {
+            if (t.parentElement?.localName === 'style') continue;
+            if (t.parentElement?.closest('.b')) continue;
+            const p = t.parentElement?.closest('p,.p,h1,h2,h3,h4,h5,h6,text,.box,pre,li,td,th') ?? main;
             if (p !== last) blocks.push({ text: '', nodes: [] });
             last = p;
             const b = blocks[blocks.length - 1];

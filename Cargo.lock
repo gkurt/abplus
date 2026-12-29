@@ -9,6 +9,7 @@ dependencies = [
  "memmap2",
  "rune",
  "rune-kit",
+ "rune-markdown",
 ]
 
 [[package]]

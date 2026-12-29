@@ -14,7 +14,8 @@ typedef struct {
 
 typedef struct {
     float size[3];
-    int triangles, vertices, materials, clips;
+    /// Faces that are triangles, and those with more corners.
+    int triangles, polygons, vertices, materials, clips;
 } ModelFacts;
 
 /// More than this isn't read from one list in a file.
@@ -153,6 +154,7 @@ static NSUInteger parts_of(NSString *type) {
     };
     to.wrapS = wrap(sampler[@"wrapS"]);
     to.wrapT = wrap(sampler[@"wrapT"]);
+    if (number(sampler[@"magFilter"]).intValue == 9728) to.magnificationFilter = SCNFilterModeNearest;
     to.mipFilter = SCNFilterModeLinear;
     to.maxAnisotropy = 8;
     NSDictionary *moved = map(map(info[@"extensions"])[@"KHR_texture_transform"]);
@@ -501,6 +503,18 @@ static SCNScene *read_gltf(NSURL *file, NSError **why) {
     return scene;
 }
 
+/// Triangles as they are in memory, each with corners of its own, so that edges stay sharp.
+static SCNGeometry *loose(NSData *places) {
+    NSUInteger count = places.length / 12;
+    NSMutableData *order = [NSMutableData dataWithLength:count * 4];
+    for (NSUInteger i = 0; i < count; i++) ((uint32_t *)order.mutableBytes)[i] = (uint32_t)i;
+    SCNGeometryElement *e = [SCNGeometryElement geometryElementWithData:order primitiveType:SCNGeometryPrimitiveTypeTriangles primitiveCount:(NSInteger)count / 3 bytesPerIndex:4];
+    NSArray *sources = @[ source(places, SCNGeometrySourceSemanticVertex, 3), source(normals(places, order), SCNGeometrySourceSemanticNormal, 3) ];
+    SCNGeometry *g = [SCNGeometry geometryWithSources:sources elements:@[ e ]];
+    g.materials = @[ plain_material() ];
+    return g;
+}
+
 // 3MF
 
 @interface Threemf : NSObject <NSXMLParserDelegate>
@@ -580,17 +594,10 @@ static NSString *bare(NSString *name) {
     name = [name componentsSeparatedByString:@":"].lastObject;
     if (([name isEqual:@"basematerials"] || [name isEqual:@"colorgroup"]) && group) colours[group] = bases;
     if (![name isEqual:@"mesh"] || !object || !corners.length) return;
-    // Each face gets corners of its own, so that edges stay sharp.
     NSUInteger count = corners.length / 4;
     NSMutableData *p = [NSMutableData dataWithLength:count * 12];
-    NSMutableData *order = [NSMutableData dataWithLength:count * 4];
-    for (NSUInteger i = 0; i < count; i++) {
-        memcpy((char *)p.mutableBytes + i * 12, (const char *)places.bytes + ((const uint32_t *)corners.bytes)[i] * 12, 12);
-        ((uint32_t *)order.mutableBytes)[i] = (uint32_t)i;
-    }
-    SCNGeometryElement *e = [SCNGeometryElement geometryElementWithData:order primitiveType:SCNGeometryPrimitiveTypeTriangles primitiveCount:(NSInteger)count / 3 bytesPerIndex:4];
-    SCNGeometry *g = [SCNGeometry geometryWithSources:@[ source(p, SCNGeometrySourceSemanticVertex, 3), source(normals(p, order), SCNGeometrySourceSemanticNormal, 3) ] elements:@[ e ]];
-    g.materials = @[ plain_material() ];
+    for (NSUInteger i = 0; i < count; i++) memcpy((char *)p.mutableBytes + i * 12, (const char *)places.bytes + ((const uint32_t *)corners.bytes)[i] * 12, 12);
+    SCNGeometry *g = loose(p);
     if (colour) g.firstMaterial.diffuse.contents = colour;
     shapes[object] = g;
     places = corners = nil;
@@ -632,6 +639,42 @@ static SCNScene *read_3mf(const File *files, size_t count, NSString **unit) {
     return scene;
 }
 
+// STL. Many files leave the directions of their faces empty, and Apple's importer believes them.
+
+static SCNScene *read_stl(NSURL *file, NSError **why) {
+    NSMutableData *text = [NSMutableData dataWithContentsOfURL:file options:0 error:why];
+    if (!text) return nil;
+    NSMutableData *places = [NSMutableData new];
+    uint32_t count = 0;
+    if (text.length >= 84) memcpy(&count, (const char *)text.bytes + 80, 4);
+    BOOL binary = text.length >= 84 && 84 + (uint64_t)count * 50 <= text.length;
+    // A text can't be this full of zeros, whatever its first word is.
+    if (!binary && text.length > 134) binary = memchr(text.bytes, 0, MIN(text.length, 400u)) != NULL;
+    if (binary) {
+        count = (uint32_t)MIN(count, (text.length - 84) / 50);
+        places.length = (NSUInteger)count * 36;
+        for (uint32_t i = 0; i < count; i++) memcpy((char *)places.mutableBytes + (size_t)i * 36, (const char *)text.bytes + 84 + (size_t)i * 50 + 12, 36);
+    } else {
+        [text appendBytes:"" length:1];
+        for (const char *p = text.bytes; (p = strstr(p, "vertex"));) {
+            p += 6;
+            float v[3];
+            for (int k = 0; k < 3; k++) {
+                char *end;
+                v[k] = strtof(p, &end);
+                p = end;
+            }
+            [places appendBytes:v length:12];
+        }
+        places.length -= places.length % 36;
+    }
+    float *f = places.mutableBytes;
+    for (NSUInteger i = 0; i < places.length / 4; i++) if (!isfinite(f[i])) f[i] = 0;
+    SCNScene *scene = [SCNScene scene];
+    if (places.length) [scene.rootNode addChildNode:[SCNNode nodeWithGeometry:loose(places)]];
+    return scene;
+}
+
 /// Everything else, through Apple's own importers.
 static SCNScene *read_apple(NSURL *file, NSString *ext, NSError **why) {
     if ([@[ @"dae", @"scn" ] containsObject:ext]) return [SCNScene sceneWithURL:file options:@{ SCNSceneSourceConvertToYUpKey : @YES } error:why];
@@ -667,10 +710,13 @@ char *model_convert(const char *path, const char *extension, const File *files, 
             } else if ([ext isEqual:@"3mf"]) {
                 scene = read_3mf(files, count, &unit);
                 upright = NO;
+            } else if ([ext isEqual:@"stl"]) {
+                scene = read_stl(file, &why);
+                upright = NO;
             } else {
                 scene = read_apple(file, ext, &why);
                 // Printers and scanners have their third axis up.
-                upright = !([ext isEqual:@"stl"] || [ext isEqual:@"ply"]);
+                upright = ![ext isEqual:@"ply"];
             }
             if (!scene) return strdup((why.localizedDescription ?: @"it is damaged").UTF8String);
             __block BOOL any = NO;
@@ -679,7 +725,7 @@ char *model_convert(const char *path, const char *extension, const File *files, 
                 n.light = nil;
                 any |= n.geometry.geometryElements.count > 0;
                 for (SCNGeometry *g = n.geometry; g; g = nil) {
-                    if ([@[ @"stl", @"ply" ] containsObject:ext] || !g.materials.count) {
+                    if ([ext isEqual:@"ply"] || !g.materials.count) {
                         BOOL coloured = [g geometrySourcesForSemantic:SCNGeometrySourceSemanticColor].count > 0;
                         SCNMaterial *m = plain_material();
                         if (coloured) m.diffuse.contents = NSColor.whiteColor;
@@ -830,15 +876,16 @@ char *model_about(void *from, ModelFacts *out) {
         SCNScene *scene = (__bridge SCNScene *)from;
         SCNVector3 low = { 0 }, high = { 0 };
         [scene.rootNode getBoundingBoxMin:&low max:&high];
-        __block long triangles = 0, vertices = 0;
+        __block long triangles = 0, polygons = 0, vertices = 0;
         NSMutableSet *materials = [NSMutableSet new];
         every(scene.rootNode, ^(SCNNode *n) {
             for (SCNGeometryElement *e in n.geometry.geometryElements) triangles += e.primitiveType == SCNGeometryPrimitiveTypeTriangles || e.primitiveType == SCNGeometryPrimitiveTypeTriangleStrip ? e.primitiveCount : 0;
+            for (SCNGeometryElement *e in n.geometry.geometryElements) polygons += e.primitiveType == SCNGeometryPrimitiveTypePolygon ? e.primitiveCount : 0;
             vertices += [n.geometry geometrySourcesForSemantic:SCNGeometrySourceSemanticVertex].firstObject.vectorCount;
             [materials addObjectsFromArray:n.geometry.materials ?: @[]];
         });
         NSArray *names = clips(scene);
-        *out = (ModelFacts){ { (float)(high.x - low.x), (float)(high.y - low.y), (float)(high.z - low.z) }, (int)MIN(triangles, INT_MAX), (int)MIN(vertices, INT_MAX), (int)materials.count, (int)names.count };
+        *out = (ModelFacts){ { (float)(high.x - low.x), (float)(high.y - low.y), (float)(high.z - low.z) }, (int)MIN(triangles, INT_MAX), (int)MIN(polygons, INT_MAX), (int)MIN(vertices, INT_MAX), (int)materials.count, (int)names.count };
         NSArray *root = [scene.rootNode.name componentsSeparatedByString:@"\t"];
         NSMutableString *text = [NSMutableString stringWithFormat:@"%@\n%@", root.firstObject ?: @"", root.count > 1 ? root[1] : @"1"];
         for (NSString *n in names) [text appendFormat:@"\n%@", [[n substringFromIndex:4] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];

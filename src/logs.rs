@@ -25,7 +25,8 @@ use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::{State, links};
-use parse::{Field, Head, Level, head, json, named, plain};
+pub use parse::plain;
+use parse::{Field, Head, Level, head, json, named};
 
 /// Of a larger log only the end is read, which is the part that people look for.
 const MOST: usize = 1 << 30;

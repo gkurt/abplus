@@ -63,6 +63,7 @@ struct File {
 struct Facts {
     size: [f32; 3],
     triangles: i32,
+    polygons: i32,
     vertices: i32,
     materials: i32,
     clips: i32,
@@ -355,7 +356,11 @@ impl Body for Model {
 
     fn summary(&self) -> String {
         let f = &self.about.facts;
-        let shapes = if f.triangles > 0 { count(f.triangles as usize, "triangle") } else { count(f.vertices as usize, "point") };
+        let shapes = match (f.triangles as usize, f.polygons as usize) {
+            (0, 0) => count(f.vertices as usize, "point"),
+            (n, 0) => count(n, "triangle"),
+            (n, more) => count(n + more, "face"),
+        };
         let mut out = format!("{}  ·  {shapes}", self.size());
         if f.materials > 1 {
             out += &format!("  ·  {} materials", thousands(f.materials as usize));
@@ -569,7 +574,7 @@ mod tests {
     fn damaged_models_end_in_a_message() {
         let dir = env::temp_dir().join(format!("abplus-models-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();
-        for name in ["robot.glb", "cube.3mf"] {
+        for name in ["robot.glb", "cube.3mf", "cube.stl"] {
             let whole = fs::read(samples().join(name)).unwrap();
             for n in 0..60 {
                 let mut bad = whole.clone();
@@ -585,6 +590,9 @@ mod tests {
                 }
             }
         }
+        let solid = "solid a\nfacet normal 0 0 0\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1e0 nan\nendloop\nendfacet\nfacet\nvertex 1";
+        fs::write(dir.join("a.stl"), solid).unwrap();
+        assert_eq!(read(&dir.join("a.stl"), "stl").unwrap().1.facts.triangles, 1);
         let gltf = |text: &str| {
             fs::write(dir.join("a.gltf"), text).unwrap();
             read(&dir.join("a.gltf"), "gltf").map(|r| r.1.facts.triangles)

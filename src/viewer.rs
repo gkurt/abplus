@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, archive, code, data, font, logs, media, model, office, pdf, repo, web};
+use crate::{State, archive, code, data, font, logs, media, model, notebook, office, pdf, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -27,6 +27,8 @@ pub enum Viewer {
     Web,
     /// A presentation.
     Slides,
+    /// A Jupyter notebook.
+    Notebook,
     /// Word and the like, with their formatting.
     Document,
     Picture,
@@ -42,7 +44,7 @@ pub enum Viewer {
     Repo,
 }
 
-pub const ALL: [Viewer; 17] = [
+pub const ALL: [Viewer; 18] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -51,6 +53,7 @@ pub const ALL: [Viewer; 17] = [
     Viewer::Reader,
     Viewer::Web,
     Viewer::Slides,
+    Viewer::Notebook,
     Viewer::Document,
     Viewer::Picture,
     Viewer::Pages,
@@ -73,6 +76,7 @@ impl Viewer {
             Viewer::Reader => "Formatted",
             Viewer::Web => "Web page",
             Viewer::Slides => "Slides",
+            Viewer::Notebook => "Notebook",
             Viewer::Document => "Document",
             Viewer::Picture => "Picture",
             Viewer::Pages => "Pages",
@@ -110,6 +114,9 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     let mut out = Vec::new();
     if media::plays(&ext) && hex {
         out.push(Viewer::Media);
+    }
+    if ext == "ipynb" {
+        out.push(Viewer::Notebook);
     }
     if model::shows(&ext) {
         out.push(Viewer::Model);
@@ -180,6 +187,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Model => model::prepare(source).map(Some),
         Viewer::Font => font::prepare(source).map(Some),
         Viewer::Media => media::prepare(source).map(Some),
+        Viewer::Notebook => notebook::prepare(source).map(Some),
         Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
         Viewer::Repo => repo::prepare(source).map(Some),
         _ => Ok(None),
@@ -274,6 +282,7 @@ mod tests {
         assert_eq!(of("log.jsonl")[..2], [Table, Data]);
         assert_eq!(of("deploy.yaml")[0], Data);
         assert_eq!(of("info.plist"), [Data, Hex]);
+        assert_eq!(of("sales.ipynb")[..2], [Notebook, Data]);
         assert_eq!(of("shapes.ttf"), [Font, Hex]);
         assert_eq!(of("cube.stl"), [Model, Hex]);
         assert_eq!(of("robot.glb"), [Model, Hex]);

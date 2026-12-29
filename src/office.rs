@@ -28,7 +28,7 @@ const HELPER: &CStr = match CStr::from_bytes_with_nul(concat!(include_str!("offi
 };
 /// As in `page.js`.
 const MOST_MATCHES: i32 = 10_000;
-const HOME: &str = "abplus-part://page/";
+pub const HOME: &str = "abplus-part://page/";
 /// `textutil` takes many times the size of a file in memory.
 const LARGEST_OLD: usize = 32 << 20;
 
@@ -45,20 +45,28 @@ pub fn is_whole(info: &Info) -> bool {
     ["PowerPoint", "Word", "OpenDocument", "RTF", "ZIP", "Old Office"].iter().any(|f| info.format.starts_with(f))
 }
 
-struct Slide {
+pub struct Slide {
     title: String,
     notes: String,
 }
 
-struct Read {
-    parts: Vec<Part>,
-    slides: Vec<Slide>,
-    note: String,
+/// What the web view is to show.
+pub struct Read {
+    /// The page and its pictures.
+    pub parts: Vec<Part>,
+    pub slides: Vec<Slide>,
+    /// Shown over the page.
+    pub note: String,
+    /// What the toolbar says.
+    pub about: String,
 }
 
 pub fn prepare(source: Source) -> Result<Make, String> {
-    let read = read(&source);
-    Ok(Box::new(move |waker| {
+    Ok(shown(read(&source)))
+}
+
+pub fn shown(read: Result<Read, String>) -> Make {
+    Box::new(move |waker| {
         let read = match read {
             Ok(r) => r,
             Err(why) => return Box::new(Broken { why }),
@@ -83,8 +91,9 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             on_screen: true,
             dressed: Cell::new(None),
             width: Cell::new(800.0),
+            about: read.about,
         })
-    }))
+    })
 }
 
 fn read(source: &Source) -> Result<Read, String> {
@@ -113,7 +122,7 @@ fn read(source: &Source) -> Result<Read, String> {
     html.push_str("</main></body></html>");
     let slides = if read.slides { read.pages.into_iter().map(|p| Slide { title: p.title, notes: p.notes }).collect() } else { Vec::new() };
     let pictures = read.pictures.into_iter().enumerate().map(|(i, (mime, bytes))| Part { url: format!("{HOME}p{i}"), mime, bytes });
-    Ok(Read { parts: std::iter::once(page(html)).chain(pictures).collect(), slides, note: read.note })
+    Ok(Read { parts: std::iter::once(page(html)).chain(pictures).collect(), slides, note: read.note, about: String::new() })
 }
 
 fn head(css: &str) -> String {
@@ -123,7 +132,7 @@ fn head(css: &str) -> String {
     )
 }
 
-fn page(html: String) -> Part {
+pub fn page(html: String) -> Part {
     Part { url: HOME.into(), mime: "text/html; charset=utf-8".into(), bytes: html.into_bytes() }
 }
 
@@ -143,7 +152,12 @@ fn old(path: &Path, ext: &str) -> Result<Read, String> {
     // Its lengths are points under another name.
     let css = css.replace("px", "pt");
     let html = format!("{}<body><main><div class='sheet old'>{body}</div></main></body></html>", head(&css));
-    Ok(Read { parts: vec![page(html)], slides: Vec::new(), note: "Shown by macOS, which leaves out pictures and page headers.".into() })
+    Ok(Read {
+        parts: vec![page(html)],
+        slides: Vec::new(),
+        note: "Shown by macOS, which leaves out pictures and page headers.".into(),
+        about: String::new(),
+    })
 }
 
 struct Paper {
@@ -154,6 +168,7 @@ struct Paper {
     slides: Vec<Slide>,
     /// What was left out.
     note: String,
+    about: String,
     now: Now,
     needle: String,
     /// Shows the strip of small slides. By the panel's width until it is set.
@@ -269,7 +284,7 @@ impl Body for Paper {
         if !self.needle.is_empty() {
             return if count == 0 { "Not found".into() } else { format!("{at} of {count}{}", if count == MOST_MATCHES { " or more" } else { "" }) };
         }
-        if self.slides.is_empty() { String::new() } else { format!("Slide {} of {}", self.at() + 1, self.slides.len()) }
+        if self.slides.is_empty() { self.about.clone() } else { format!("Slide {} of {}", self.at() + 1, self.slides.len()) }
     }
 
     fn tools(&self, pane: &Pane, width: f32, k: &Kit) -> Vec<El> {

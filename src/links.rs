@@ -111,7 +111,7 @@ fn target(url: &str, file: Option<&Path>) -> Target {
 }
 
 /// `%20` and the like as what they stand for.
-fn decoded(text: &str) -> String {
+pub fn decoded(text: &str) -> String {
     let b = text.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
