@@ -4,6 +4,7 @@ mod code;
 mod core;
 mod data;
 mod files;
+mod icons;
 mod load;
 mod media;
 mod openin;
@@ -19,6 +20,7 @@ mod window;
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,6 +45,8 @@ pub enum Done {
     Arranged { pane: PaneId, ticket: u64, shown: Result<usize, String> },
     Page { pane: PaneId, version: u64, index: usize, page: Option<PageImage> },
     Listed { win: WinId, dir: PathBuf, hidden: bool, result: Result<Vec<(String, bool)>, String> },
+    /// What the favorites are on disk.
+    Favorites(HashMap<PathBuf, files::Kind>),
     Defaults(Defaults),
     DefaultsSet { failed: Vec<(String, String)>, now: Defaults },
 }
@@ -326,6 +330,10 @@ impl State {
                     self.list(win, next);
                 }
             }
+            Done::Favorites(kinds) => {
+                self.listing -= 1;
+                self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
+            }
             Done::Defaults(now) => self.defaults = Some(now),
             Done::DefaultsSet { failed, now } => {
                 self.changing = false;
@@ -406,6 +414,7 @@ impl State {
 
     /// Reads every open folder of a window again.
     pub fn refresh(&mut self, w: WinId) {
+        self.check_favorites();
         for dir in self.win(w).files.open_folders() {
             self.list(w, dir);
         }
@@ -603,14 +612,19 @@ fn main() {
         setup: Some(|s: &mut State, waker: Waker| {
             // The first window can close before the others, and its own waker does nothing then.
             let waker: Waker = match APP.get().cloned() {
-                Some(app) => Arc::new(move || app.update(|s, _| drop(s.absorb()))),
+                Some(app) => Arc::new(move || app.update(|s, _| {
+                    s.absorb();
+                })),
                 None => waker,
             };
             s.images = ImageCache::new(waker.clone());
             s.waker = waker;
             let w = s.windows[0].id;
             match FIRST.lock().unwrap().take() {
-                Some(p) => s.load(w, &p),
+                Some(p) => {
+                    s.check_favorites();
+                    s.load(w, &p);
+                }
                 None => s.refresh(w),
             }
         }),
