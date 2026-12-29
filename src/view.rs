@@ -210,9 +210,10 @@ fn toolbar(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset:
                     .build(k, layer),
             );
         }
-        bar = bar.children(openin::button(s, id, k, layer));
+        bar = bar.children(openin::button(s, id, width, k, layer));
     }
-    if top && rect[0] + rect[2] > area[0] + area[2] - 1.0 {
+    // Cmd-O does the same where there is no room for it.
+    if width > 460.0 && top && rect[0] + rect[2] > area[0] + area[2] - 1.0 {
         bar = bar.child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
     }
     if several {

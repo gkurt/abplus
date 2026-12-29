@@ -27,6 +27,8 @@ pub struct Settings {
     pub root: Option<PathBuf>,
     /// The viewer picked last for each extension.
     pub viewers: BTreeMap<String, Viewer>,
+    /// The app that opened each extension last from "Open in".
+    pub open_in: BTreeMap<String, PathBuf>,
     /// Files and folders kept at the top of the side panel, in order.
     pub favorites: Vec<PathBuf>,
     /// The app that opened each extension before AB+ took it over.
@@ -35,7 +37,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Theme::System, hidden: false, panel: true, panel_width: 240.0, root: None, viewers: BTreeMap::new(), favorites: Vec::new(), before: BTreeMap::new() }
+        Settings { theme: Theme::System, hidden: false, panel: true, panel_width: 240.0, root: None, viewers: BTreeMap::new(), open_in: BTreeMap::new(), favorites: Vec::new(), before: BTreeMap::new() }
     }
 }
 
@@ -69,6 +71,9 @@ impl Settings {
         for (ext, viewer) in &self.viewers {
             out += &format!("viewer.{ext}={}\n", viewer.name());
         }
+        for (ext, app) in &self.open_in {
+            out += &format!("open_in.{ext}={}\n", app.display());
+        }
         for f in &self.favorites {
             out += &format!("favorite={}\n", f.display());
         }
@@ -97,6 +102,8 @@ impl Settings {
                 _ => {
                     if let Some(ext) = key.strip_prefix("before.") {
                         s.before.insert(ext.into(), value.into());
+                    } else if let Some(ext) = key.strip_prefix("open_in.") {
+                        s.open_in.insert(ext.into(), value.into());
                     } else if let (Some(ext), Some(v)) = (key.strip_prefix("viewer."), Viewer::parse(value)) {
                         s.viewers.insert(ext.into(), v);
                     }
@@ -213,6 +220,8 @@ mod tests {
         s.before.insert("csv".into(), "/Applications/Some App.app".into());
         s.viewers.insert("json".into(), Viewer::Code);
         s.viewers.insert(String::new(), Viewer::Text);
+        s.open_in.insert("csv".into(), "/Applications/Some App.app".into());
+        s.open_in.insert(".terminal".into(), "/Applications/iTerm.app".into());
         s.favorites = vec!["/tmp/b".into(), "/tmp/a".into()];
         assert_eq!(Settings::parse(&s.print()), s);
         assert_eq!(Settings::parse("junk\npanel_width=nope\n"), Settings::default());
