@@ -22,11 +22,11 @@ use crate::viewer::{Body, Make, Source, Viewer, extension};
 use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
 
 const CSS: &str = include_str!("office/page.css");
-const HELPER: &CStr = match CStr::from_bytes_with_nul(concat!(include_str!("office/page.js"), "\0").as_bytes()) {
+const HELPER: &CStr = match CStr::from_bytes_with_nul(concat!(include_str!("web/find.js"), include_str!("office/page.js"), "\0").as_bytes()) {
     Ok(s) => s,
     Err(_) => panic!("page.js holds a zero"),
 };
-/// As in `page.js`.
+/// As in `find.js`.
 const MOST_MATCHES: i32 = 10_000;
 pub const HOME: &str = "abplus-part://page/";
 /// `textutil` takes many times the size of a file in memory.

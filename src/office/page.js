@@ -5,10 +5,8 @@
     const main = document.querySelector('main');
     const slides = [...main.querySelectorAll('.slide')];
     const links = [...document.querySelectorAll('nav a')];
-    // Beyond this many matches, marking them all gets slow.
-    const MOST = 10000;
-    let now = 0, zoom = 1, matches = [], at = -1, needle = '';
-    const tell = () => webkit.messageHandlers.ab.postMessage([slides.length ? now + 1 : 0, at + 1, matches.length]);
+    let now = 0, zoom = 1;
+    const tell = () => webkit.messageHandlers.ab.postMessage([slides.length ? now + 1 : 0, finder.at + 1, finder.count]);
 
     const mark = () => {
         for (const [i, a] of links.entries()) a.classList.toggle('on', i === now);
@@ -58,51 +56,14 @@
         if (slides.length) go(slides.indexOf(to)); else to.scrollIntoView();
     });
 
-    // Lower case with as many characters as before, so that places stay the same.
-    const lower = (s) => {
-        const l = s.toLowerCase();
-        return l.length === s.length ? l : [...s].map((c) => (c === 'İ' ? 'i' : c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join('');
-    };
-    let blocks = null;
-    const read = () => {
-        blocks = [];
-        let last = null;
-        // HTML from an output is in a tree of its own.
-        const texts = function* (from) {
-            const walk = document.createTreeWalker(from, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-            for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-                if (t.nodeType === Node.TEXT_NODE) yield t;
-                else if (t.shadowRoot) yield* texts(t.shadowRoot);
-            }
-        };
-        for (const t of texts(main)) {
-            if (t.parentElement?.localName === 'style') continue;
-            if (t.parentElement?.closest('.b')) continue;
-            const p = t.parentElement?.closest('p,.p,h1,h2,h3,h4,h5,h6,text,.box,pre,li,td,th') ?? main;
-            if (p !== last) blocks.push({ text: '', nodes: [] });
-            last = p;
-            const b = blocks[blocks.length - 1];
-            b.nodes.push([b.text.length, t]);
-            b.text += t.data;
-        }
-        for (const b of blocks) b.text = lower(b.text);
-    };
-    const range = (b, from, to) => {
-        const r = new Range();
-        for (const [start, t] of b.nodes) {
-            if (from >= start && from <= start + t.length) r.setStart(t, from - start);
-            if (to > start && to <= start + t.length) { r.setEnd(t, to - start); break; }
-        }
-        return r;
-    };
+    const finder = search(main, '.b');
     const show = () => {
-        const r = matches[at];
+        const r = finder.now;
         if (!r) return;
         const slide = r.startContainer.parentElement.closest('.slide');
         if (slide && zoom <= 1) {
             if (slides[now] !== slide) go(slides.indexOf(slide));
         } else r.startContainer.parentElement.scrollIntoView({ block: 'center' });
-        CSS.highlights.set('now', new Highlight(r));
     };
 
     globalThis.ab = {
@@ -125,19 +86,7 @@
             go(now);
         },
         find(text, back) {
-            if (text !== needle) {
-                needle = text;
-                [matches, at] = [[], -1];
-                CSS.highlights.clear();
-                const want = lower(text);
-                if (want && !blocks) read();
-                for (const b of want ? blocks : []) {
-                    for (let i = b.text.indexOf(want); i >= 0 && matches.length < MOST; i = b.text.indexOf(want, i + want.length)) matches.push(range(b, i, i + want.length));
-                }
-                CSS.highlights.set('found', new Highlight(...matches));
-                const from = slides.length ? slides[now] : null;
-                at = !matches.length ? -1 : Math.max(0, matches.findIndex((r) => !from || !(from.compareDocumentPosition(r.startContainer) & Node.DOCUMENT_POSITION_PRECEDING)));
-            } else if (matches.length) at = (at + (back ? matches.length - 1 : 1)) % matches.length;
+            finder.find(text, back, slides[now]);
             show();
             tell();
         },

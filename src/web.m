@@ -71,6 +71,11 @@ static NSString *whole(NSURL *url) {
     return [url.absoluteString componentsSeparatedByString:@"#"].firstObject ?: @"";
 }
 
+/// What a part is known by: an address can be written in more ways than one.
+static NSString *known(NSString *address) {
+    return (address.stringByRemovingPercentEncoding ?: address).precomposedStringWithCanonicalMapping;
+}
+
 @interface AbWebView : WKWebView
 /// When the person last clicked or typed in the page.
 @property NSTimeInterval touched;
@@ -261,7 +266,7 @@ static NSString *whole(NSURL *url) {
         return;
     }
     NSArray *framed = remote ? @[ @"data", @"blob", @"http", @"https" ] : @[ @"data", @"blob" ];
-    if (ours && main && !file && !parts[whole(url)] && ![url.scheme isEqual:@"about"]) {
+    if (ours && main && !file && !parts[known(whole(url))] && ![url.scheme isEqual:@"about"]) {
         // A link to a page that was not saved with this one.
         ours = NO;
         url = [NSURL URLWithString:[@"https" stringByAppendingString:[url.absoluteString substringFromIndex:SCHEME.length]]];
@@ -316,7 +321,7 @@ static NSString *whole(NSURL *url) {
 
 - (void)webView:(WKWebView *)v startURLSchemeTask:(id<WKURLSchemeTask>)task {
     NSURL *url = task.request.URL;
-    NSArray *part = parts[whole(url)];
+    NSArray *part = parts[known(whole(url))];
     // Fonts are only taken from another host when it says so.
     NSDictionary *headers = @{ @"Content-Type" : part ? part[0] : @"text/plain", @"Access-Control-Allow-Origin" : @"*" };
     [task didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:url statusCode:part ? 200 : 404 HTTPVersion:@"HTTP/1.1" headerFields:headers]];
@@ -347,7 +352,7 @@ void *web_new(void *holder, const char *file, const Part *parts, size_t count, W
             NSString *mime = @(parts[i].mime);
             if (!url || !mime) continue;
             if (!web->start) web->start = url;
-            all[url.absoluteString] = @[ mime, [NSData dataWithBytes:parts[i].bytes length:parts[i].length] ];
+            all[known(url.absoluteString)] = @[ mime, [NSData dataWithBytes:parts[i].bytes length:parts[i].length] ];
         }
         web->parts = all;
         WKWebViewConfiguration *setup = [WKWebViewConfiguration new];

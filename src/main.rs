@@ -2,6 +2,7 @@
 
 mod access;
 mod archive;
+mod book;
 mod code;
 mod core;
 mod data;

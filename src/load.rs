@@ -81,7 +81,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     }
     let mode = match viewer {
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
-        Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Notebook | Viewer::Slides | Viewer::Document => Mode::Text,
+        Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Book | Viewer::Notebook | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
         Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => Mode::Hex,
         _ => Mode::Auto,
@@ -94,6 +94,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             format = "Web archive".into();
         } else if viewer == Viewer::Model {
             format = model::format(&viewer::extension(&name)).into();
+        } else if viewer == Viewer::Book {
+            format = "EPUB".into();
         } else if viewer == Viewer::Notebook {
             format = "Jupyter notebook".into();
         } else if viewer == Viewer::Font {
