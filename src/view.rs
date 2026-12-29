@@ -140,10 +140,13 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
             .child(text(name).key("name").font(k.ty.text_small_medium).color(ink).w_full().truncate_middle())
             .child(text(summary(p)).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate()),
     );
+    // In a narrow panel these get a row of their own.
+    let narrow = width < 620.0;
+    let mut find = Vec::new();
     if let Some(o) = &p.open {
         if o.info.sheets.len() > 1 {
-            bar = bar.child(
-                col().key("sheets").max_w(width * 0.4).min_w(0.0).child(
+            find.push(
+                col().key("sheets").max_w(width * if narrow { 0.6 } else { 0.4 }).min_w(0.0).child(
                     SegmentedControl::new(&o.info.sheets, Some(o.info.sheet)).label("Sheets").fit().scrolls(true)
                         .on_pick(move |s: &mut State, i, _| {
                             if let Some(path) = s.pane(id).and_then(|p| p.open.as_ref()).map(|o| o.path.clone()) {
@@ -159,11 +162,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
             None if !has_lines(o) => None,
             None => Some(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" }),
         };
-        if let Some(hint) = hint.filter(|_| width > 340.0) {
-            bar = bar.child(
+        if let Some(hint) = hint {
+            find.push(
                 TextInput::new(&p.filter)
                     .placeholder(hint)
-                    .width(Some(if width < 760.0 { 110.0 } else { 220.0 }))
+                    .width(Some(if narrow { 160.0 } else if width < 820.0 { 130.0 } else { 220.0 }))
                     .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
                     // The field keeps Return to itself, and viewers use it to go to the next match.
                     .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
@@ -174,17 +177,23 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
                     .key(format!("filter-{id}")),
             );
         }
-        if o.viewer == Viewer::Table && (o.info.format.starts_with("CSV") || o.info.format == "TSV") && width > 460.0 {
-            bar = bar.child(
+        if o.viewer == Viewer::Table && (o.info.format.starts_with("CSV") || o.info.format == "TSV") {
+            find.push(
                 Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"),
             );
         }
     }
+    if let Some(b) = p.open.as_ref().and_then(|o| o.body.as_ref()) {
+        find.extend(b.tools(p, width, k));
+    }
+    let below = if narrow && !find.is_empty() {
+        Some(row().key("toolbar-below").w_full().px(12.0).pb(8.0).gap(10.0).center_y().children(find))
+    } else {
+        bar = bar.children(find);
+        None
+    };
     if let Some(o) = &p.open {
-        for tool in o.body.iter().flat_map(|b| b.tools(p, width, k)) {
-            bar = bar.child(tool);
-        }
-        if o.choices.len() > 1 && width > 300.0 {
+        if o.choices.len() > 1 {
             let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
             bar = bar.child(
                 Select::new(format!("viewer-{id}"), &names)
@@ -203,14 +212,14 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
                     .build(k, layer),
             );
         }
-        bar = bar.children(openin::button(s, id, k, layer));
+        bar = bar.children(openin::button(s, id, width, k, layer));
     }
     if several {
         bar = bar.child(
             IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State| s.close_pane(id)).build(k).key(format!("close-{id}")),
         );
     }
-    bar
+    col().w_full().child(bar).children(below)
 }
 
 pub fn panel_button(k: &Kit) -> El {
@@ -260,7 +269,7 @@ fn summary(p: &Pane) -> String {
 
 pub fn notice(message: &str, k: &Kit) -> El {
     row().key("notice").w_full().px(12.0).py(8.0).fill(k.c.surface_raised).child(
-        text(message).font(k.ty.text_small).color(k.c.text_base).wrap().role("status"),
+        text(message).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"),
     )
 }
 

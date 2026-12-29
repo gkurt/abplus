@@ -49,6 +49,8 @@ pub enum Done {
     Favorites(HashMap<PathBuf, files::Kind>),
     Defaults(Defaults),
     DefaultsSet { failed: Vec<(String, String)>, now: Defaults },
+    Apps { key: String, found: openin::Found },
+    OpenedIn { pane: PaneId, result: Result<(), String> },
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -75,6 +77,7 @@ pub struct State {
     /// A change of default apps is under way.
     pub changing: bool,
     pub change_result: Option<String>,
+    pub apps: openin::Apps,
 }
 
 /// The file named on the command line, for `setup`, which can't capture anything.
@@ -102,6 +105,7 @@ impl State {
             defaults: None,
             changing: false,
             change_result: None,
+            apps: openin::Apps::default(),
         }
     }
 
@@ -334,6 +338,8 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Apps { key, found } => self.apps.arrived(key, found),
+            Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults(now) => self.defaults = Some(now),
             Done::DefaultsSet { failed, now } => {
                 self.changing = false;
@@ -503,7 +509,7 @@ impl State {
     fn next_done(&self) -> Option<Done> {
         // Headless frames don't take real time, so there the window waits for its workers.
         let settings = self.windows.iter().any(|w| w.settings_open) && self.defaults.is_none();
-        if cfg!(feature = "tooling") && (self.listing > 0 || self.changing || settings || self.panes.iter().any(Pane::busy)) {
+        if cfg!(feature = "tooling") && (self.listing > 0 || self.changing || settings || self.apps.waiting() || self.panes.iter().any(Pane::busy)) {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
         }
         self.receive.try_recv().ok()
@@ -660,6 +666,8 @@ fn main() {
             let w = here(s, tx);
             s.choose_folder(w, tx);
         }))
+        .menu_item(menu("File", "Open in Last App", "cmd+shift+e", |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
+        .menu_item(menu("File", "Open Folder in Terminal", "cmd+ctrl+t", |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
         .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
             let w = here(s, tx);
             s.step(w, 1);

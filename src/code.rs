@@ -31,8 +31,6 @@ const MAX_COLOURED: usize = 32 << 20;
 const LONG: usize = 5000;
 /// Larger files are searched on a worker.
 const SEARCH_HERE: usize = 1 << 20;
-/// Narrower panels have the buttons in a row under the toolbar.
-const ROOMY: f32 = 560.0;
 const LINE: f32 = 18.0;
 const FOLD: f32 = 18.0;
 
@@ -389,9 +387,6 @@ impl Body for Code {
         if !self.note.is_empty() {
             out = out.child(notice(&self.note, k));
         }
-        if self.width > 0.0 && self.width <= ROOMY {
-            out = out.child(row().key("tools").w_full().px(12.0).pb(8.0).gap(8.0).justify_end().fill(k.c.page).children(self.buttons(id, true, k)));
-        }
         if self.text.all.is_empty() {
             return out.child(message("This file is empty.", k));
         }
@@ -463,7 +458,7 @@ impl Body for Code {
     }
 
     fn tools(&self, pane: &Pane, width: f32, k: &Kit) -> Vec<El> {
-        if width > ROOMY { self.buttons(pane.id, width > 720.0, k) } else { Vec::new() }
+        self.buttons(pane.id, width > 720.0, k)
     }
 
     fn search_hint(&self) -> Option<&'static str> {
