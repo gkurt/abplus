@@ -1,0 +1,71 @@
+name: Build
+
+# Started by hand, and only for main, because it uses the signing certificate.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install Blood
+        # The installer checks the archive against the release's checksums.
+        run: curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+      - run: PATH="$HOME/.blood/bin:$PATH" ./bundle.sh
+      # An artifact loses which files can run, and a zip keeps it.
+      - run: ditto -c -k --keepParent "dist/AB+.app" unsigned.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: unsigned.zip
+          retention-days: 1
+
+  # Apart from the build, so that nothing it downloads can reach the certificate.
+  sign:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned
+      - run: ditto -x -k unsigned.zip dist
+      - name: Sign
+        env:
+          CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+          PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          key=$(openssl rand -hex 24)
+          trap 'security delete-keychain "$keychain"; rm -f "$RUNNER_TEMP/sign.p12"' EXIT
+          printf %s "$CERTIFICATE" | base64 -d > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$key" "$keychain"
+          security unlock-keychain -p "$key" "$keychain"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$key" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          ABP_SIGN="Apple Development" ./sign.sh "dist/AB+.app"
+          codesign --verify --deep --strict --verbose=2 "dist/AB+.app"
+      - run: ditto -c -k --keepParent "dist/AB+.app" "AB+.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AB+
+          path: AB+.zip
+          retention-days: 30

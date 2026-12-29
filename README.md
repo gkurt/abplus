@@ -220,6 +220,15 @@ The `tooling` feature turns on Rune's headless flags:
 cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
 ```
 
+## Signed builds on GitHub
+
+```sh
+gh workflow run build.yml            # builds and signs main
+gh run download --name AB+           # gets AB+.zip once the run is done
+```
+
+The app is signed for development, not notarized, so macOS warns about it on other Macs.
+
 ## Credits
 
 The file icons and the look of the file tree come from [Pierre's trees](https://trees.software), under the Apache License 2.0. See

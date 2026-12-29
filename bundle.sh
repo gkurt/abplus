@@ -191,5 +191,5 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign "${ABP_SIGN:--}" "$app"
+./sign.sh "$app"
 echo "Built $app"

@@ -8,6 +8,7 @@ This file provides guidance to AI agents when working with code in this reposito
 ./checks.sh         # Everything: format check, lints, Blood tests, Rust tests, preview pages
 ./checks.sh fix     # The same, after formatting and applying lint fixes
 ./bundle.sh         # Builds dist/AB+.app
+gh workflow run build.yml   # Builds and signs it on GitHub, from main
 (cd core && blood test)
 cargo test --release
 ```
@@ -72,6 +73,8 @@ The Quick Look extension is sandboxed, may use about 100 MB and should answer wi
 - All text of a file goes through `ab_escape`, and the page's policy blocks scripts and loading.
 - macOS asks it only for the exact types in `quicklook/Info.plist`, not for types that conform to them. An ending that macOS has no
   type for needs one in `bundle.sh` too.
+- `.github/workflows/build.yml` signs with the secrets `SIGNING_CERTIFICATE` (a PKCS#12 file in base64) and
+  `SIGNING_CERTIFICATE_PASSWORD`. Keep signing in a job of its own, so that no dependency or downloaded tool runs beside the key.
 - An ad hoc signature is enough on the Mac that built it.
 
 ## Testing on someone's Mac
