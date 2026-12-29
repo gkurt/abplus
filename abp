@@ -1,6 +1,6 @@
 #!/bin/sh
 # Opens a file in AB+ and gives the terminal back: `abp data.csv`. Link it into a folder on your PATH.
-# `abp --convert pdf report.docx` converts files instead, without a window. `abp --compare old.csv new.csv` shows what differs.
+# `abp --convert pdf report.docx` converts files instead, without a window. `abp --compare old.csv new.csv` shows what differs, also for two folders.
 app="/Applications/AB+.app"
 [ -d "$app" ] || app="$(dirname "$(readlink -f "$0")")/dist/AB+.app"
 case "${1:-}" in --convert | --compare) exec "$app/Contents/MacOS/abp" "$@" ;; esac

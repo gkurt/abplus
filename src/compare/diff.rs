@@ -20,6 +20,8 @@ pub enum How {
     Table,
     /// The files in two archives.
     Files,
+    /// The files in two folders.
+    Folders,
     /// Data by its names and values, however it is written.
     Values,
     Picture,
@@ -33,7 +35,7 @@ impl How {
     pub fn name(self) -> &'static str {
         match self {
             How::Table => "Table",
-            How::Files => "Files",
+            How::Files | How::Folders => "Files",
             How::Values => "Values",
             How::Picture => "Picture",
             How::Words => "Words",
@@ -71,6 +73,8 @@ pub struct Found {
     /// Something to know about this comparison.
     pub note: String,
     pub what: What,
+    /// Rows of files that still have to be read to know whether they differ.
+    pub pending: Vec<u32>,
 }
 
 pub enum What {
@@ -102,9 +106,6 @@ impl Side {
     fn open(path: &Path) -> Result<Side, String> {
         let name = file_name(path);
         let said = |e: String| format!("{name} can't be read: {e}");
-        if path.is_dir() {
-            return Err(format!("{name} is a folder. Only files can be compared"));
-        }
         let read = || Bytes::read(path).map_err(|e| said(e.to_string()));
         let source = Source::open(path).ok();
         let doc = match &source {
@@ -237,6 +238,11 @@ fn ways(a: &Side, b: &Side) -> Vec<How> {
 }
 
 pub fn find(a: &Path, b: &Path, wish: &Wish) -> Result<Found, String> {
+    match (a.is_dir(), b.is_dir()) {
+        (true, true) => return super::folders::find(a, b),
+        (false, false) => {}
+        (folder, _) => return Err(format!("{} is a folder and the other is a file", file_name(if folder { a } else { b }))),
+    }
     let (a, b) = std::thread::scope(|s| {
         let other = s.spawn(|| Side::open(b));
         (Side::open(a), other.join().unwrap_or_else(|_| Err("The second file can't be read".into())))
@@ -265,7 +271,8 @@ pub fn find(a: &Path, b: &Path, wish: &Wish) -> Result<Found, String> {
 }
 
 fn one(a: &Side, b: &Side, how: How, ways: Vec<How>, same: bool, wish: &Wish) -> Result<Found, String> {
-    let mut found = Found { how, ways, sheets: Vec::new(), sheet: 0, same, note: String::new(), what: What::Table(Table::default()) };
+    let mut found =
+        Found { how, ways, sheets: Vec::new(), sheet: 0, same, note: String::new(), what: What::Table(Table::default()), pending: Vec::new() };
     let lines = |name: &str, old: &str, new: &str| What::Lines(Box::new(FileDiff::from_texts_with(name, old, new, DiffOptions::new())));
     found.what = match how {
         How::Table => {
@@ -292,6 +299,7 @@ fn one(a: &Side, b: &Side, how: How, ways: Vec<How>, same: bool, wish: &Wish) ->
             let left = if left.columns.is_empty() { Grid { columns: right.columns.clone(), named: right.named, rows: left.rows } } else { left };
             What::Table(Table::new(left, right, &wish.key))
         }
+        How::Folders => return Err("Only folders can be compared this way".into()),
         How::Files => What::Table(Table::new(a.files()?, b.files()?, &Key::Column("Name".into()))),
         How::Values => {
             let (old, new) = (value(a)?, value(b)?);
@@ -397,12 +405,14 @@ pub enum Row {
     Changed(u32, u32),
     Left(u32),
     Right(u32),
+    /// Both have it, but it can't be read.
+    Unread(u32, u32),
 }
 
 pub struct TableColumn {
     pub name: String,
-    left: Option<usize>,
-    right: Option<usize>,
+    pub left: Option<usize>,
+    pub right: Option<usize>,
     pub numeric: bool,
 }
 
@@ -420,13 +430,14 @@ impl TableColumn {
 #[derive(Default)]
 pub struct Table {
     pub columns: Vec<TableColumn>,
-    left: Vec<Vec<String>>,
-    right: Vec<Vec<String>>,
+    pub left: Vec<Vec<String>>,
+    pub right: Vec<Vec<String>>,
     pub rows: Vec<Row>,
     /// The column that says which rows belong together.
     pub key: Option<usize>,
     /// Changed, only on the left, only on the right.
     pub counts: [usize; 3],
+    pub unread: usize,
 }
 
 impl Table {
@@ -465,22 +476,41 @@ impl Table {
             Some(c) => t.by_key(c),
             None => t.by_place(),
         };
-        for r in &t.rows {
+        t.count();
+        t
+    }
+
+    pub fn count(&mut self) {
+        (self.counts, self.unread) = ([0; 3], 0);
+        for r in &self.rows {
             match r {
                 Row::Same(..) => {}
-                Row::Changed(..) => t.counts[0] += 1,
-                Row::Left(_) => t.counts[1] += 1,
-                Row::Right(_) => t.counts[2] += 1,
+                Row::Changed(..) => self.counts[0] += 1,
+                Row::Left(_) => self.counts[1] += 1,
+                Row::Right(_) => self.counts[2] += 1,
+                Row::Unread(..) => self.unread += 1,
             }
         }
-        t
+    }
+
+    /// Files were read since: whether each is the same, or nothing when it could not be read.
+    pub fn told(&mut self, read: &[(u32, Option<bool>)]) {
+        for (row, same) in read {
+            let Some(r) = self.rows.get_mut(*row as usize) else { continue };
+            *r = match (*r, same) {
+                (Row::Same(i, j), Some(false)) => Row::Changed(i, j),
+                (Row::Same(i, j), None) => Row::Unread(i, j),
+                (r, _) => r,
+            };
+        }
+        self.count();
     }
 
     pub fn cell(&self, row: Row, column: usize, right: bool) -> Option<&str> {
         let c = &self.columns[column];
         let (rows, at, of) = match (row, right) {
-            (Row::Same(i, _) | Row::Changed(i, _) | Row::Left(i), false) => (&self.left, i, c.left),
-            (Row::Same(_, i) | Row::Changed(_, i) | Row::Right(i), true) => (&self.right, i, c.right),
+            (Row::Same(i, _) | Row::Changed(i, _) | Row::Unread(i, _) | Row::Left(i), false) => (&self.left, i, c.left),
+            (Row::Same(_, i) | Row::Changed(_, i) | Row::Unread(_, i) | Row::Right(i), true) => (&self.right, i, c.right),
             _ => return None,
         };
         rows[at as usize].get(of?).map(String::as_str)

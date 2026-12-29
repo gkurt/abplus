@@ -215,7 +215,12 @@ impl State {
 
     /// Goes to the tab that has `path`, in any window. Returns whether there is one.
     pub fn show_open(&mut self, w: WinId, path: &Path) -> bool {
-        let has = |id: &u64| self.pane(*id).and_then(Pane::path).is_some_and(|p| p == path);
+        self.show_pane_with(w, |p| p.with.is_none() && p.path().is_some_and(|x| x == path))
+    }
+
+    /// Goes to the first panel that `suits`, in any window. Returns whether there is one.
+    pub fn show_pane_with(&mut self, w: WinId, suits: impl Fn(&Pane) -> bool) -> bool {
+        let has = |id: &u64| self.pane(*id).is_some_and(&suits);
         let open = self.windows.iter().flat_map(|x| x.tabs.iter().map(|t| (x.id, t))).find_map(|(x, t)| {
             let pane = t.layout.panes().into_iter().copied().find(has)?;
             Some((x, t.id, pane))

@@ -571,7 +571,7 @@ const SIZE_WIDTH: f32 = 72.0;
 const DATE_WIDTH: f32 = 112.0;
 
 /// `2026-12-29 14:05`, from seconds since 1970 on the clock on the wall.
-fn date(time: i64) -> String {
+pub fn date(time: i64) -> String {
     let (days, secs) = (time.div_euclid(86_400), time.rem_euclid(86_400));
     // Counted from March of the year 0, so that a leap day is the last of its year.
     let z = days.saturating_add(719_468);
@@ -596,7 +596,7 @@ struct Clock {
 }
 
 /// Seconds between UTC and the time here, at `time`.
-fn to_local(time: i64) -> i64 {
+pub fn to_local(time: i64) -> i64 {
     let mut clock = Clock { parts: [0; 9], offset: 0, zone: std::ptr::null() };
     // SAFETY: both point to live values, and `Clock` has the layout of macOS's `struct tm`.
     if unsafe { localtime_r(&time, &mut clock) }.is_null() { 0 } else { clock.offset }
@@ -840,8 +840,11 @@ mod tests {
             assert_eq!((mode(&paths[0]), mode(own), mode(own.parent().unwrap())), (0o400, 0o700, 0o700));
             assert_eq!(lock(&place.0).from[&paths[0]], name);
             let run = own.parent().unwrap().to_owned();
+            // A test beside this one can take the name once it is free.
+            let which = || fs::metadata(&run).ok().map(|m| std::os::unix::fs::MetadataExt::ino(&m));
+            let mine = which();
             drop(place);
-            assert!(!run.exists(), "it goes when the app quits");
+            assert!(mine.is_some() && which() != mine, "it goes when the app quits");
         }
     }
 

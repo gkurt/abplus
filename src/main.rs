@@ -407,12 +407,17 @@ impl State {
                 Some(with) => {
                     let stamp = live::stamp(with);
                     let result = compare::load(&path, with);
-                    live::watch_file(id, with, stamp, start.elapsed());
+                    if !with.is_dir() {
+                        live::watch_file(id, with, stamp, start.elapsed());
+                    }
                     result
                 }
                 None => load::load(&path, sheet, viewer, &saved),
             };
-            live::watch_file(id, &path, stamp, start.elapsed());
+            // A folder's stamp says nothing of the folders in it, so two folders are compared again only when asked.
+            if with.is_none() || !path.is_dir() {
+                live::watch_file(id, &path, stamp, start.elapsed());
+            }
             Done::Loaded { pane: id, ticket, path, again, result }
         });
     }
@@ -885,7 +890,7 @@ fn here_or_new(s: &mut State, tx: &mut Tx) -> WinId {
     if s.windows.is_empty() { s.some_window(tx) } else { here(s, tx) }
 }
 
-/// The files in an address of ours, which is how Finder's menu and the command ask. Anything can open such an address, so it
+/// The files and folders in an address of ours, which is how Finder's menu and the command ask. Anything can open such an address, so it
 /// may only show something.
 fn files_in(url: &str, what: &str) -> Vec<PathBuf> {
     let Some(list) = url.strip_prefix("abplus:").and_then(|u| u.trim_start_matches('/').strip_prefix(what)?.strip_prefix('?')) else {
@@ -895,7 +900,7 @@ fn files_in(url: &str, what: &str) -> Vec<PathBuf> {
         .filter_map(|p| p.strip_prefix("file="))
         .take(1000)
         .map(|p| PathBuf::from(links::decoded(p)))
-        .filter(|p| p.is_absolute() && p.is_file())
+        .filter(|p| p.is_absolute() && p.exists())
         .collect()
 }
 
@@ -961,7 +966,7 @@ fn main() {
             let w = s.some_window(tx);
             match &files_in(url, "compare")[..] {
                 [a, b] => s.compare(w, a, b),
-                _ => s.ask_convert(w, files_in(url, "convert")),
+                _ => s.ask_convert(w, files_in(url, "convert").into_iter().filter(|p| p.is_file()).collect()),
             }
         })
         // Someone clicks the icon in the Dock, and every window may be closed.
@@ -1010,6 +1015,13 @@ fn main() {
             let w = here_or_new(s, tx);
             s.compare_open(w, tx);
         }))
+        .menu_item(
+            MenuItem::new("Compare Folders…", |s: &mut State, tx: &mut Tx| {
+                let w = here_or_new(s, tx);
+                s.choose_folders(w, None, tx);
+            })
+            .menu("File"),
+        )
         .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
         .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
         .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {

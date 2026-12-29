@@ -1,10 +1,13 @@
-//! Two files beside each other, with what differs. `diff.rs` finds it, on a worker.
+//! Two files or folders beside each other, with what differs. `diff.rs` finds it, on a worker.
 
 pub mod diff;
+mod folders;
 
 use std::any::Any;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
@@ -27,6 +30,9 @@ use diff::{Found, How, Key as RowKey, Row, Shot, Table, What, Wish};
 /// Rows of a table with this many columns fit twice beside each other.
 const FEW: usize = 8;
 const MARK_W: f32 = 48.0;
+/// The size and the date of a changed file, before and after.
+const SIZE_W: f32 = 170.0;
+const DATE_W: f32 = 256.0;
 
 /// Reads both files and says what differs. Runs on a worker.
 pub fn load(a: &Path, b: &Path) -> Result<Loaded, String> {
@@ -50,6 +56,25 @@ enum Look {
     Beside,
     Fade,
     Marked,
+}
+
+enum News {
+    Found(Box<Result<Found, String>>),
+    /// Whether some files of two folders are the same, or nothing for those that can't be read.
+    Read(Vec<(u32, Option<bool>)>),
+}
+
+/// Files of two folders that a worker reads. It stops when this goes.
+struct Reading {
+    stop: Arc<AtomicBool>,
+    done: usize,
+    of: usize,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The menu that is open.
@@ -80,18 +105,19 @@ pub struct Compare {
     fade: f32,
     zoom: ImageZoom,
     menu: Option<Menu>,
-    /// The row that "next" went to last.
-    at: Option<usize>,
+    /// The row of the table that "next" went to last.
+    at: Option<u32>,
     version: u64,
     width: Cell<f32>,
     /// The width that the columns of a table were made for.
     fitted: f32,
     ticket: u64,
     waiting: bool,
+    reading: Option<Reading>,
     error: Option<String>,
     waker: Waker,
-    send: Sender<(u64, Result<Found, String>)>,
-    receive: Receiver<(u64, Result<Found, String>)>,
+    send: Sender<(u64, News)>,
+    receive: Receiver<(u64, News)>,
 }
 
 impl Compare {
@@ -121,6 +147,7 @@ impl Compare {
             fitted: 0.0,
             ticket: 0,
             waiting: false,
+            reading: None,
             error: None,
             waker,
             send,
@@ -146,7 +173,12 @@ impl Compare {
                 Shown::Lines(Box::new(state))
             }
             What::Table(table) => {
-                let state = Box::new(widths(&table));
+                self.read(&table, &found.pending);
+                let mut state = Box::new(widths(&table));
+                if self.how == How::Folders {
+                    state.set_column_width("b1", SIZE_W);
+                    state.set_column_width("b2", DATE_W);
+                }
                 self.fitted = 0.0;
                 Shown::Table { table, rows: Vec::new(), state }
             }
@@ -159,12 +191,39 @@ impl Compare {
         self.list();
     }
 
-    /// Finds the rows to show.
+    /// Reads the files of two folders that may differ, on workers.
+    fn read(&mut self, table: &Table, pending: &[u32]) {
+        self.reading = None;
+        if pending.is_empty() {
+            return;
+        }
+        let path = |r: &u32| Some((*r, PathBuf::from(table.cell(*table.rows.get(*r as usize)?, 0, false)?)));
+        let files: Vec<(u32, PathBuf)> = pending.iter().filter_map(path).collect();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.reading = Some(Reading { stop: stop.clone(), done: 0, of: files.len() });
+        self.ticket = next_version();
+        let (roots, ticket, send, waker) = (self.files.clone(), self.ticket, self.send.clone(), self.waker.clone());
+        thread::spawn(move || {
+            folders::read(&roots, &files, &stop, |read| {
+                let _ = send.send((ticket, News::Read(read)));
+                waker();
+            });
+        });
+    }
+
+    /// Starts over with what is listed.
     fn list(&mut self) {
-        self.version = next_version();
-        let Shown::Table { table, rows, state } = &mut self.shown else { return };
-        state.reset_selection();
+        if let Shown::Table { state, .. } = &mut self.shown {
+            state.reset_selection();
+        }
         self.at = None;
+        self.relist();
+    }
+
+    /// Finds the rows to show.
+    fn relist(&mut self) {
+        self.version = next_version();
+        let Shown::Table { table, rows, .. } = &mut self.shown else { return };
         let has = |r: Row| {
             let in_cell =
                 |c: usize| [false, true].iter().any(|side| table.cell(r, c, *side).is_some_and(|v| v.to_lowercase().contains(&self.needle)));
@@ -176,6 +235,8 @@ impl Compare {
 
     fn is_beside(&self) -> bool {
         self.beside.unwrap_or(match &self.shown {
+            // Two folders are mostly the same names.
+            Shown::Table { .. } if self.how == How::Folders => false,
             Shown::Table { table, .. } => table.columns.len() <= FEW && self.width.get() > 620.0,
             _ => self.width.get() > 620.0,
         })
@@ -190,7 +251,7 @@ impl Compare {
         let ([a, b], wish, ticket) = (self.files.clone(), self.wish.clone(), self.ticket);
         let (send, waker) = (self.send.clone(), self.waker.clone());
         thread::spawn(move || {
-            let _ = send.send((ticket, diff::find(&a, &b, &wish)));
+            let _ = send.send((ticket, News::Found(Box::new(diff::find(&a, &b, &wish)))));
             waker();
         });
     }
@@ -200,15 +261,15 @@ impl Compare {
         match &mut self.shown {
             Shown::Lines(d) => _ = d.next_hunk(on, tx),
             Shown::Table { table, rows, state } => {
-                let differs = |i: &usize| !matches!(table.rows[rows[*i] as usize], Row::Same(..));
-                let next = match (on, self.at) {
-                    (true, at) => (at.map_or(0, |a| a + 1)..rows.len()).find(differs),
-                    (false, at) => (0..at.unwrap_or(rows.len())).rev().find(differs),
+                let differs = |r: &&u32| !matches!(table.rows[**r as usize], Row::Same(..));
+                let next = match on {
+                    true => rows.iter().filter(differs).find(|r| self.at.is_none_or(|at| **r > at)),
+                    false => rows.iter().rev().filter(differs).find(|r| self.at.is_none_or(|at| **r < at)),
                 };
-                if let Some(i) = next {
-                    self.at = Some(i);
-                    state.select(i.to_string());
-                    state.reveal(i.to_string(), tx);
+                if let Some(r) = next {
+                    self.at = Some(*r);
+                    state.select(r.to_string());
+                    state.reveal(r.to_string(), tx);
                 }
             }
             Shown::Picture { .. } => {}
@@ -217,6 +278,9 @@ impl Compare {
 
     /// What differs, in a few words.
     fn said(&self) -> String {
+        if let Some(r) = &self.reading {
+            return format!("Comparing… {} of {}", thousands(r.done), count(r.of, "file"));
+        }
         if self.same {
             return "The same, byte for byte".into();
         }
@@ -227,15 +291,23 @@ impl Compare {
             }
             Shown::Table { table, .. } => {
                 let [changed, left, right] = table.counts;
-                let what = if self.how == How::Files { "file" } else { "row" };
+                let what = match self.how {
+                    How::Files => "file",
+                    // A folder that only one has is one of them.
+                    How::Folders => "item",
+                    _ => "row",
+                };
                 let alone = table.columns.iter().filter(|c| c.alone().is_some()).count();
                 let mut out = if changed + left + right == 0 {
-                    format!("All {} are the same", count(table.rows.len(), what))
+                    format!("All {} are the same", count(table.rows.len() - table.unread, what))
                 } else {
                     format!("{} changed, {} removed, {} added", count(changed, what), thousands(left), thousands(right))
                 };
                 if alone > 0 {
                     out += &format!(", {} in only one file", count(alone, "column"));
+                }
+                if table.unread > 0 {
+                    out += &format!(", {} can't be compared", thousands(table.unread));
                 }
                 out
             }
@@ -378,8 +450,10 @@ impl Compare {
         if rows.is_empty() {
             let why = if !self.needle.is_empty() {
                 "No rows match."
+            } else if self.reading.is_some() {
+                "Nothing differs so far."
             } else if table.rows.is_empty() {
-                "Both tables are empty."
+                if self.how == How::Folders { "Both folders are empty." } else { "Both tables are empty." }
             } else {
                 "Nothing differs. The button with the lines shows what is the same."
             };
@@ -396,7 +470,10 @@ impl Compare {
                 _ => None,
             },
             move |s: &State| s.body::<Compare>(id).map_or(0, |c| if let Shown::Table { rows, .. } = &c.shown { rows.len() } else { 0 }),
-            |_: &State, i| i.to_string().into(),
+            move |s: &State, i| match s.body::<Compare>(id).map(|c| &c.shown) {
+                Some(Shown::Table { rows, .. }) => rows.get(i).map_or(String::new(), u32::to_string).into(),
+                _ => "".into(),
+            },
         )
         .name("Differences")
         .key(format!("compare-{id}-{beside}"))
@@ -415,6 +492,14 @@ impl Compare {
         let (soft, faint) = (k.dark, k.c.text_faint);
         let (gone_back, new_back) = (k.alpha(gone, if soft { 0.24 } else { 0.14 }), k.alpha(new, if soft { 0.24 } else { 0.16 }));
         let (font, ink) = (k.ty.text_small, k.c.text_base);
+        if self.how == How::Folders {
+            t = t.on_open(move |s: &mut State, row, tx| {
+                if let Ok(row) = row.parse() {
+                    s.open_compared(s.window_of(tx.window_key()), id, row);
+                }
+            });
+        }
+        let folders = self.how == How::Folders;
         let grid = t
             .cell(move |s: &State, i, col| {
                 let Some(Shown::Table { table, rows, .. }) = s.body::<Compare>(id).map(|c| &c.shown) else { return TableCell::text("") };
@@ -425,6 +510,7 @@ impl Compare {
                         Row::Changed(..) => ("≠", "Changed", ink),
                         Row::Left(_) => ("−", "Removed", gone),
                         Row::Right(_) => ("+", "Added", new),
+                        Row::Unread(..) => ("?", "Can't be read", faint),
                     };
                     return TableCell::el(text(sign).font(font).color(colour).unselectable()).label(name);
                 }
@@ -432,8 +518,16 @@ impl Compare {
                 let Ok(c) = c.parse::<usize>() else { return TableCell::text("") };
                 let short = |right: bool| table.cell(r, c, right).map(crate::view::one_line);
                 let numeric = table.columns[c].numeric;
+                // The end of a path says the most.
+                let cut = move |e: El| if folders && c == 0 { e.truncate_middle() } else { e.truncate() };
+                let plain = |t: String| {
+                    if !folders || c > 0 {
+                        return TableCell::text(t);
+                    }
+                    TableCell::el(cut(text(t.clone()).font(font).color(ink)).w_full().min_w(0.0)).label(t)
+                };
                 let backed = |t: String, back: Color| {
-                    let shown = text(t.clone()).font(font).color(ink).truncate().w_full().min_w(0.0);
+                    let shown = cut(text(t.clone()).font(font).color(ink)).w_full().min_w(0.0);
                     let shown = if numeric { shown.align(Align::End) } else { shown };
                     TableCell::el(row().w_full().h_full().center_y().px(4.0).radius(3.0).fill(back).child(shown)).label(t)
                 };
@@ -453,12 +547,12 @@ impl Compare {
                         let right = alone == Some(false);
                         backed(short(right).unwrap_or_default(), if right { new_back } else { gone_back })
                     }
-                    ("b", _) => TableCell::text(short(true).unwrap_or_default()),
+                    ("b", _) => plain(short(true).unwrap_or_default()),
                     (side, _) => {
                         let right = side == "r";
                         let Some(v) = short(right) else { return TableCell::text("") };
                         let marked = differs || alone.is_some() || matches!(r, Row::Left(_) | Row::Right(_));
-                        if marked { backed(v, if right { new_back } else { gone_back }) } else { TableCell::text(v) }
+                        if marked { backed(v, if right { new_back } else { gone_back }) } else { plain(v) }
                     }
                 }
             })
@@ -592,7 +686,13 @@ impl Body for Compare {
         let out = out.children(note);
         match &self.shown {
             _ if self.same && !matches!(self.shown, Shown::Picture { .. }) => out.child(message(
-                if self.files[0] == self.files[1] { "This is one file, twice." } else { "These files are the same, byte for byte." },
+                if self.how == How::Folders {
+                    "This is one folder, twice."
+                } else if self.files[0] == self.files[1] {
+                    "This is one file, twice."
+                } else {
+                    "These files are the same, byte for byte."
+                },
                 k,
             )),
             Shown::Lines(d) if d.files().first().is_none_or(|f| f.hunks.is_empty()) => out.child(message("Nothing differs here.", k)),
@@ -648,7 +748,11 @@ impl Body for Compare {
                 });
             }
             Shown::Table { .. } => {
-                let (b, key) = button("only", &ALL, "Show rows that are the same too");
+                let (b, key) = button(
+                    "only",
+                    &ALL,
+                    if self.how == How::Folders { "Show files that are the same too" } else { "Show rows that are the same too" },
+                );
                 add((b.pressed(!self.only), key), |c, _| {
                     c.only ^= true;
                     c.list();
@@ -656,13 +760,18 @@ impl Body for Compare {
             }
             Shown::Picture { .. } => {}
         }
-        let swap = button("swap", &SWAP, "Swap the two files").0.on_press(move |s: &mut State| s.swap_compared(id)).build(k);
+        if self.how == How::Folders {
+            let again = button("again", &AGAIN, "Compare again").0.on_press(move |s: &mut State| s.reload(id)).build(k);
+            out.push(again.key(format!("again-{id}")));
+        }
+        let what = if self.how == How::Folders { "Swap the two folders" } else { "Swap the two files" };
+        let swap = button("swap", &SWAP, what).0.on_press(move |s: &mut State| s.swap_compared(id)).build(k);
         out.push(swap.key(format!("swap-{id}")));
         out
     }
 
     fn search_hint(&self) -> Option<&'static str> {
-        matches!(self.shown, Shown::Table { .. }).then_some("Filter rows")
+        matches!(self.shown, Shown::Table { .. }).then_some(if self.how == How::Folders { "Filter files" } else { "Filter rows" })
     }
 
     fn search(&mut self, needle: &str) {
@@ -680,18 +789,11 @@ impl Body for Compare {
 
     fn poll(&mut self) -> bool {
         let mut changed = false;
-        let wait = self.waiting && cfg!(feature = "tooling");
+        let wait = self.busy() && cfg!(feature = "tooling");
         let mut next = if wait { self.receive.recv().ok() } else { self.receive.try_recv().ok() };
-        while let Some((ticket, found)) = next {
+        while let Some((ticket, news)) = next {
             if ticket == self.ticket {
-                self.waiting = false;
-                match found {
-                    Ok(f) => self.take(f),
-                    Err(e) => {
-                        self.how = self.wish.how.unwrap_or(self.how);
-                        self.error = Some(e);
-                    }
-                }
+                self.hear(news);
                 self.fit();
                 changed = true;
             }
@@ -705,7 +807,7 @@ impl Body for Compare {
     }
 
     fn busy(&self) -> bool {
-        self.waiting
+        self.waiting || self.reading.is_some()
     }
 
     fn resume(&mut self, old: &mut dyn Any) {
@@ -725,9 +827,37 @@ impl Body for Compare {
 }
 
 impl Compare {
+    fn hear(&mut self, news: News) {
+        match news {
+            News::Found(found) => {
+                self.waiting = false;
+                match *found {
+                    Ok(f) => self.take(f),
+                    Err(e) => {
+                        self.how = self.wish.how.unwrap_or(self.how);
+                        self.error = Some(e);
+                    }
+                }
+            }
+            News::Read(read) => {
+                if let Some(r) = &mut self.reading {
+                    r.done += read.len();
+                }
+                self.reading.take_if(|r| r.done >= r.of);
+                if let Shown::Table { table, .. } = &mut self.shown {
+                    table.told(&read);
+                }
+                if read.iter().any(|(_, same)| *same != Some(true)) {
+                    self.relist();
+                }
+            }
+        }
+    }
+
     fn set_beside(&mut self, on: bool) {
         self.beside = Some(on);
         self.version = next_version();
+        self.fitted = 0.0;
         self.fit();
     }
 
@@ -736,10 +866,22 @@ impl Compare {
         let (beside, width) = (self.is_beside(), self.width.get());
         let mode = if beside { DiffMode::Split } else { DiffMode::Unified };
         if let Shown::Table { table, state, .. } = &mut self.shown {
-            let again = beside && (self.fitted - width).abs() > 1.0;
+            let again = (beside || self.how == How::Folders) && (self.fitted - width).abs() > 1.0;
             if again {
                 self.fitted = width;
-                halve(table, state, width);
+                match (beside, self.how == How::Folders) {
+                    (true, false) => halve(table, state, width),
+                    // The names get what the sizes and dates leave.
+                    (true, true) => {
+                        for (side, room) in [("l", width / 2.0 - MARK_W), ("r", width / 2.0)] {
+                            let [size, date] = [SIZE_W / 2.0, DATE_W / 2.0 + 10.0];
+                            state.set_column_width(format!("{side}0"), (room - size - date).max(120.0));
+                            state.set_column_width(format!("{side}1"), size);
+                            state.set_column_width(format!("{side}2"), date);
+                        }
+                    }
+                    (false, _) => state.set_column_width("b0", (width - MARK_W - SIZE_W - DATE_W).max(200.0)),
+                }
             }
             return again;
         }
@@ -751,9 +893,13 @@ impl Compare {
 }
 
 impl State {
-    /// Shows two files beside each other in a new tab.
+    /// Shows two files or folders beside each other, in a new tab unless they are open.
     pub fn compare(&mut self, w: WinId, a: &Path, b: &Path) {
         let whole = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_owned());
+        let (a, b) = (whole(a), whole(b));
+        if self.show_pane_with(w, |p| p.path() == Some(&a) && p.with.as_ref() == Some(&b)) {
+            return;
+        }
         if self.pane(self.focused(w)).is_some() {
             self.win_mut(w).add_tab();
         }
@@ -762,9 +908,22 @@ impl State {
         win.settings_open = false;
         win.show_pane(id);
         if let Some(p) = self.pane_mut(id) {
-            p.with = Some(whole(b));
+            p.with = Some(b);
         }
-        self.load_as(id, &whole(a), 0, Some(Viewer::Compare));
+        self.load_as(id, &a, 0, Some(Viewer::Compare));
+    }
+
+    /// Opens a row of two folders: both files, or the one that there is.
+    fn open_compared(&mut self, w: WinId, id: PaneId, row: u32) {
+        let Some(c) = self.body::<Compare>(id) else { return };
+        let Shown::Table { table, .. } = &c.shown else { return };
+        let Some(r) = table.rows.get(row as usize).copied() else { return };
+        let path = |right: bool| table.cell(r, 0, right).map(|name| c.files[usize::from(right)].join(name));
+        match (path(false), path(true)) {
+            (Some(a), Some(b)) => self.compare(w, &a, &b),
+            (Some(one), None) | (None, Some(one)) => self.go_to(w, &one),
+            (None, None) => {}
+        }
     }
 
     fn swap_compared(&mut self, id: PaneId) {
@@ -802,6 +961,9 @@ impl State {
                 _ => {}
             });
         };
+        if first.is_dir() {
+            return self.choose_folders(w, Some(first), tx);
+        }
         let options = FileDialogOptions { title: format!("Compare {} with", file_name(&first)), ..Default::default() };
         tx.open_file(options, move |s: &mut State, result, _| {
             if let Ok(Some(b)) = result {
@@ -811,19 +973,32 @@ impl State {
     }
 }
 
+impl State {
+    pub fn choose_folders(&mut self, w: WinId, first: Option<PathBuf>, tx: &mut Tx) {
+        let title = first.as_ref().map_or("Pick the first of two folders".into(), |a| format!("Compare {} with", file_name(a)));
+        let near = first.as_ref().and_then(|a| a.parent()).map_or_else(|| self.win(w).files.root.clone(), Path::to_owned);
+        let options = FileDialogOptions { title, directory: Some(near), ..Default::default() };
+        tx.open_folder(options, move |s: &mut State, result, tx| match (first, result) {
+            (Some(a), Ok(Some(b))) => s.compare(w, &a, &b),
+            (None, Ok(Some(a))) => s.choose_folders(w, Some(a), tx),
+            _ => {}
+        });
+    }
+}
+
 /// The first word of the command that compares files.
 pub const COMMAND: &str = "--compare";
 
-/// `abp --compare A B`: hands both to the app, which shows them.
+/// `abp --compare A B`: hands both files or folders to the app, which shows them.
 pub fn command(args: &[std::ffi::OsString]) -> i32 {
     let [a, b] = args else {
-        eprintln!("abp: abp --compare FILE FILE");
+        eprintln!("abp: abp --compare FILE FILE, or two folders");
         return 2;
     };
     let mut url = String::from("abplus:compare?");
     for (i, f) in [a, b].into_iter().enumerate() {
         let path = std::path::absolute(f).unwrap_or_else(|_| f.into());
-        if !path.is_file() {
+        if !path.exists() {
             eprintln!("abp: {}: there is no such file", path.display());
             return 2;
         }
@@ -854,6 +1029,11 @@ static ALL: Icon = Icon {
     name: "ab-all-rows",
     view: 16.0,
     body: r#"<path d="M2.5 4H13.5M2.5 8H13.5M2.5 12H13.5" stroke="currentColor" stroke-linecap="round" fill="none"/>"#,
+};
+static AGAIN: Icon = Icon {
+    name: "ab-compare-again",
+    view: 16.0,
+    body: r#"<path d="M13 8A5 5 0 1 1 11.4 4.3M13 2.5V5H10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 static SWAP: Icon = Icon {
     name: "ab-swap",

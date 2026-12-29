@@ -151,11 +151,18 @@ those. Files in the side panel have "Compare with…" in their menu, two files i
 | Pictures | Side by side with one zoom, faded into each other, or with what differs in red |
 | Documents, PDFs, books, slides, web pages | By their words |
 | Archives | By their files and what is in them |
+| Two folders | By which files differ, are missing or are new. Double-click one to see what differs in it |
 | Code and text | Line by line, with the words that differ |
 | Everything else | By their bytes |
 
 Most files can also be compared as text or bytes; pick that under the names. The arrows, or N and Shift-N, go to the next and previous
-difference. The comparison follows both files when they change on disk. Nothing is ever changed in them.
+difference. The comparison of two files follows both when they change on disk. Nothing is ever changed in them.
+
+For folders, use File > Compare Folders…, "Compare with…" in the menu of a folder in the side panel, two folders in Finder, or
+`abp --compare old new`. Files of the same size are read to the end, so a change that keeps the size and the date is found too. The list
+fills while that goes on. A folder that only one side has is one row. Links are compared by where they lead. Files that are only in
+iCloud and what can't be read are marked "?" and not compared. `.git` folders and `.DS_Store` files are left out. Folders are not
+watched: the round arrow compares them again. Together they can have up to 500,000 files.
 
 ## Logs
 
@@ -207,7 +214,7 @@ listed.
 
 ## Quick Look
 
-Right-click files or folders in Finder and pick "Open in AB+" or "Convert with AB+…". Two files have "Compare in AB+". A file in a Git repository also has "Show Repository in AB+". macOS
+Right-click files or folders in Finder and pick "Open in AB+" or "Convert with AB+…". Two files or two folders have "Compare in AB+". A file in a Git repository also has "Show Repository in AB+". macOS
 leaves this off at first: press "Turn on…" under "Menu bar and Finder" in Settings, and turn on AB+ in the list that opens.
 
 Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once

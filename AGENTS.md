@@ -43,7 +43,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/convert.rs`: what a file can become, the command line, and where new files go. `src/convert/`: `dialog.rs` is its window,
   `table.rs` writes tables, `tree.rs` data, `page.rs` documents (as blocks read from HTML), `paper.rs` picks what a document goes through,
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
-- `src/compare.rs`: two files beside each other. `src/compare/diff.rs` finds what differs, on a worker.
+- `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
+  `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
@@ -76,6 +77,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The addresses `abplus:convert?file=…` and `abplus:compare?file=…&file=…`, which Finder's menu uses, can come from anywhere, so they
   only open a window.
 - A comparison is a `Pane` with a second path in `with`. Both files are read by `convert::Source`, which already knows what a file is.
+- Comparing folders opens only plain files, never follows links, and never reads a file that is only in iCloud, which would download it.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a
   lie, so loops end with the bytes, not with the count. `Placed` in `workbook.blood` holds cells by their place and limits the table.

@@ -392,7 +392,8 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
         Kind::Folder => {
             let menu = menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned())));
             let repo = s.repo_at(&m.path).is_some_and(|r| r == m.path);
-            if repo { menu.item(item("Show Repository", |s, w, p, _| s.open_repo(w, p))) } else { menu }.separator()
+            let menu = if repo { menu.item(item("Show Repository", |s, w, p, _| s.open_repo(w, p))) } else { menu };
+            menu.item(item("Compare with…", |s, w, p, tx| s.choose_compare(w, Some(p.to_owned()), tx))).separator()
         }
         Kind::Missing => menu,
     };
