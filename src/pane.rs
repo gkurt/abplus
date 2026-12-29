@@ -130,6 +130,8 @@ pub struct Pane {
     pub ahead: Past,
     /// How wide its title was drawn last.
     pub title_width: f32,
+    /// The first name of its path, after a click on one of them.
+    pub shown_from: Option<PathBuf>,
 }
 
 impl Pane {
@@ -187,6 +189,7 @@ impl Pane {
             history: Vec::new(),
             ahead: Vec::new(),
             title_width: 0.0,
+            shown_from: None,
         }
     }
 

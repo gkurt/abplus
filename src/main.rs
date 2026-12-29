@@ -543,6 +543,9 @@ impl State {
         if !again && self.ask_for(id, Then::Load { pane: id, path: path.to_owned(), sheet, viewer }) {
             return;
         }
+        if let Some(p) = self.pane_mut(id).filter(|_| !again) {
+            p.shown_from = None;
+        }
         if viewer.is_some_and(edit::is_editor) {
             let tabs = self.windows.iter_mut().flat_map(|w| &mut w.tabs);
             tabs.filter(|t| t.layout.contains(&id)).for_each(|t| t.passing = false);

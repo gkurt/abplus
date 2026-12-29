@@ -131,10 +131,10 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.win(w).files;
     let button = row()
         .key("root-name")
-        .h(ROW)
+        .h(crumbs::HEIGHT)
         .min_w(0.0)
         .shrink()
-        .px(CRUMB_PAD)
+        .px(crumbs::PAD)
         .gap(4.0)
         .center_y()
         .radius(6.0)
@@ -168,13 +168,16 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     }));
     let back = back_button(files.before.last().map(|p| place_name(p)), k).on_press(move |s: &mut State| s.root_back(w));
     let mut out = row().key("place").w_full().px(PAD).py(2.0).center_y().child(back.build(k).key("back"));
-    let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * CRUMB_PAD + 14.0;
-    let go: Go = Rc::new(move |s, dir, _| s.set_root(w, dir.to_owned()));
-    let all: Go = Rc::new(move |s, _, _| s.win_mut(w).files.places = true);
+    let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * crumbs::PAD + 14.0;
+    let go: Go = Rc::new(move |s, dir, first, _| {
+        s.set_root(w, dir.to_owned());
+        s.win_mut(w).files.shown_from = Some(first.to_owned());
+    });
+    let all: Go = Rc::new(move |s, _, _, _| s.win_mut(w).files.places = true);
     let room = s.settings.panel_width - 2.0 * PAD - 34.0 - last;
-    out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all)));
-    out = out.child(menu.build(k, layer)).child(el().grow(1.0));
-    out
+    out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all), files.shown_from.as_deref()));
+    let last = row().key(crumbs::key(&files.root)).min_w(0.0).shrink().center_y().child(menu.build(k, layer));
+    out.child(last).child(el().grow(1.0))
 }
 
 /// `to` is the name of what it leads to.
@@ -183,7 +186,6 @@ pub fn back_button(to: Option<String>, _: &Kit) -> IconButton {
     IconButton::new(&BACK).variant(IconButtonVariant::Ghost).help(help).disabled(to.is_none())
 }
 
-const CRUMB_PAD: f32 = 4.0;
 fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let (files, list) = (&s.win(w).files, &s.settings.favorites);
     let head = row()
@@ -356,13 +358,13 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
         let after = if *empty { 40.0 } else { 0.0 } + if repo.is_some() { 26.0 } else { 0.0 } + 14.0;
         let before = 4.0 * PAD + r.depth as f32 * STEP + ICON + GAP;
         let room = s.settings.panel_width - before - after - crumbs::wide(&last.name, font);
-        let go: Go = Rc::new(move |s, dir, tx| {
+        let go: Go = Rc::new(move |s, dir, _, tx| {
             tx.focus("files", false);
             s.win_mut(w).files.open_apart(dir);
             s.list(w, dir.to_owned());
             s.show_first(w, dir);
         });
-        names = names.children(crumbs::before(parts, room, font, look, &go, None));
+        names = names.children(crumbs::before(parts, room, font, look, &go, None, None));
         out = out.help(name.clone());
     }
     let shown = text(last.name.clone()).key("label").font(font).color(if last.hidden { ink.alpha(FADED) } else { ink });

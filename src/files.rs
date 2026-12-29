@@ -84,6 +84,8 @@ pub struct Files {
     pub found: Option<String>,
     /// Shows only the names that hold this.
     pub filter: TextEdit,
+    /// The first name of the path above the tree, after a click on one of them.
+    pub shown_from: Option<PathBuf>,
     /// The menu of enclosing folders is open.
     pub places: bool,
     /// The roots before this one, the last one at the end.
@@ -175,6 +177,7 @@ impl Files {
             before: Vec::new(),
             typed: None,
             preview: None,
+            shown_from: None,
             folded: false,
             drop_at: None,
             kinds: HashMap::new(),

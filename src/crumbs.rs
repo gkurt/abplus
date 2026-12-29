@@ -11,14 +11,22 @@ use crate::load::file_name;
 use crate::side::Look;
 use crate::{State, icons};
 
-const PAD: f32 = 3.0;
+pub const PAD: f32 = 3.0;
+pub const HEIGHT: f32 = 20.0;
 const ARROW: f32 = 8.0;
 const DOTS: f32 = 22.0;
 
-pub type Go = Rc<dyn Fn(&mut State, &Path, &mut Tx)>;
+/// Goes to a folder. The second path is the first that shows, to give to `before` as `kept`.
+pub type Go = Rc<dyn Fn(&mut State, &Path, &Path, &mut Tx)>;
 
 pub fn place_name(dir: &Path) -> String {
     if dir.parent().is_none() { "Computer".into() } else { file_name(dir) }
+}
+
+/// The key of a folder's name in a path, also when it is the last one. Rune moves elements with the same key, so a name stays where it is
+/// when it becomes the last.
+pub fn key(path: &Path) -> String {
+    format!("crumb:{}", path.display())
 }
 
 /// The folders on the way to `path`, `path` included. Those around the home folder are left out.
@@ -52,28 +60,36 @@ fn first(widths: &[f32], room: f32) -> usize {
     0
 }
 
+/// The number of the first part to show: `kept`, unless it is not in the path or there is no room for it.
+fn start(parts: &[Part], fits: usize, kept: Option<&Path>) -> usize {
+    let kept = kept.and_then(|k| parts.iter().position(|p| p.path == k));
+    kept.map_or(fits, |k| k.max(fits))
+}
+
 /// What goes before the last of `parts`, as far as it fits in `room`. The rest becomes "…", and `dots` says what a click on that does.
-pub fn before(parts: &[Part], room: f32, font: TextStyle, look: Look, go: &Go, dots: Option<Go>) -> Vec<El> {
+/// After a click on a name, `kept` holds back the names that there is room for now, which would push it away.
+pub fn before(parts: &[Part], room: f32, font: TextStyle, look: Look, go: &Go, dots: Option<Go>, kept: Option<&Path>) -> Vec<El> {
     let Some((_, before)) = parts.split_last() else { return Vec::new() };
     let widths: Vec<f32> = before.iter().map(|p| wide(&p.name, font)).collect();
-    let from = first(&widths, room);
+    let from = start(parts, first(&widths, room), kept);
+    let head = parts[from].path.clone();
     let mut out = Vec::new();
     if let Some(p) = from.checked_sub(1).map(|i| &before[i]) {
         let names = before[..from].iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" / ");
-        out.push(crumb("…", p.path.clone(), false, font, look, dots.unwrap_or_else(|| go.clone())).key("more").help(names));
+        out.push(crumb("…", p.path.clone(), false, font, look, dots.unwrap_or_else(|| go.clone()), head.clone()).key("more").help(names));
         out.push(arrow(look).key("arrow-more"));
     }
-    for (i, p) in before.iter().enumerate().skip(from) {
-        out.push(crumb(&p.name, p.path.clone(), p.hidden, font, look, go.clone()).key(format!("crumb-{i}")).help(p.path.display().to_string()));
-        out.push(arrow(look).key(format!("arrow-{i}")));
+    for p in &before[from..] {
+        out.push(crumb(&p.name, p.path.clone(), p.hidden, font, look, go.clone(), head.clone()).key(key(&p.path)).help(p.path.display().to_string()));
+        out.push(arrow(look).key(format!("arrow:{}", p.path.display())));
     }
     out
 }
 
-fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, go: Go) -> El {
+fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, go: Go, head: PathBuf) -> El {
     let ink = if hidden { look.muted.alpha(0.6) } else { look.muted };
     row()
-        .h(20.0)
+        .h(HEIGHT)
         .px(PAD)
         .shrink_by(0.0)
         .center_y()
@@ -83,7 +99,7 @@ fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, g
         .focusable(false)
         .label(name)
         .child(text(name).font(font).color(ink).nowrap().a11y_hidden())
-        .on_press(move |s: &mut State, tx: &mut Tx| go(s, &path, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| go(s, &path, &head, tx))
 }
 
 fn arrow(look: Look) -> El {
@@ -102,6 +118,16 @@ mod tests {
         assert_eq!(first(&[40.0, 40.0, 40.0], 80.0), 2);
         assert_eq!(first(&[40.0], 10.0), 1);
         assert_eq!(first(&[], 10.0), 0);
+    }
+
+    #[test]
+    fn a_clicked_name_stays_where_it_is() {
+        let parts = steps(Path::new("/a/b/c"));
+        assert_eq!(start(&parts, 1, None), 1);
+        // "… > b > c" becomes "… > b", though "a" would fit then.
+        assert_eq!(start(&parts[..3], 0, Some(Path::new("/a/b"))), 2);
+        assert_eq!(start(&parts, 3, Some(Path::new("/a/b"))), 3, "the room counts first");
+        assert_eq!(start(&parts, 1, Some(Path::new("/x"))), 1);
     }
 
     #[test]

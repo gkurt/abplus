@@ -211,20 +211,16 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let name = p.name().unwrap_or_else(|| "Empty".into());
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
-    if !p.history.is_empty() {
-        let to = p.history.last().map(|h| crumbs::place_name(&h.0));
-        bar = bar.child(side::back_button(to, k).shortcut(keys::BACK).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
+    // They stay when there is nowhere to go, so that the path doesn't move. A narrow panel has no room for that.
+    let (back, ahead) = (p.history.last().map(|h| crumbs::place_name(&h.0)), p.ahead.last().map(|h| crumbs::place_name(&h.0)));
+    let roomy = width >= 480.0 && !p.settings;
+    if roomy || back.is_some() {
+        bar = bar.child(side::back_button(back, k).shortcut(keys::BACK).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
     }
-    if let Some((to, _)) = p.ahead.last() {
-        bar = bar.child(
-            IconButton::new(&FORWARD)
-                .variant(IconButtonVariant::Ghost)
-                .help(format!("Forward to {}", crumbs::place_name(to)))
-                .shortcut(keys::FORWARD)
-                .on_press(move |s: &mut State| s.forward(id))
-                .build(k)
-                .key("forward"),
-        );
+    if roomy || ahead.is_some() {
+        let help = ahead.as_ref().map_or("Nothing to go forward to".to_owned(), |to| format!("Forward to {to}"));
+        let button = IconButton::new(&FORWARD).variant(IconButtonVariant::Ghost).help(help).shortcut(keys::FORWARD).disabled(ahead.is_none());
+        bar = bar.child(button.on_press(move |s: &mut State| s.forward(id)).build(k).key("forward").ml(-8.0));
     }
     bar = bar.child(
         col()
@@ -419,11 +415,19 @@ fn title(w: WinId, p: &Pane, name: String, ink: rune::Color, k: &Kit) -> El {
     let last = text(name.clone()).key("name").font(font).color(ink).min_w(0.0).truncate_middle();
     let Some(path) = p.path().filter(|x| p.with.is_none() && archive::origin(x).is_none()) else { return last.w_full() };
     let id = p.id;
-    let go: Go = Rc::new(move |s, dir, tx| if tx.mods().alt || tx.mods().cmd { s.open_kept(w, dir) } else { s.enter(w, id, dir) });
+    let go: Go = Rc::new(move |s, dir, first, tx| {
+        if tx.mods().alt || tx.mods().cmd {
+            return s.open_kept(w, dir);
+        }
+        s.enter(w, id, dir);
+        if let Some(p) = s.pane_mut(id) {
+            p.shown_from = Some(first.to_owned());
+        }
+    });
     let room = p.title_width - crumbs::wide(&name, font) - 8.0;
-    let before = crumbs::before(&crumbs::steps(path), room, k.ty.text_small, side::Look::new(k), &go, None);
-    let gap = if before.is_empty() { 0.0 } else { 3.0 };
-    row().key("path").w_full().min_w(0.0).center_y().children(before).child(last.pl(gap))
+    let before = crumbs::before(&crumbs::steps(path), room, k.ty.text_small, side::Look::new(k), &go, None, p.shown_from.as_deref());
+    let last = row().key(crumbs::key(path)).min_w(0.0).shrink().h(crumbs::HEIGHT).center_y().pl(crumbs::PAD).child(last);
+    row().key("path").w_full().min_w(0.0).center_y().children(before).child(last)
 }
 
 static FORWARD: Icon = Icon {
