@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use rune::tok::type_;
-use rune::{Align, Cx, El, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, Cx, El, Key, KeyEvent, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{
     Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, Kit, Markdown, SegmentedControl, Select, SelectAppearance, SplitPane, Table,
     TableColumn, TableState, TextInput, root,
@@ -165,6 +165,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
                     .placeholder(hint)
                     .width(Some(if width < 760.0 { 110.0 } else { 220.0 }))
                     .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
+                    // The field keeps Return to itself, and viewers use it to go to the next match.
+                    .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                        let body = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut());
+                        ev.key == Key::Enter && body.is_some_and(|b| b.on_key(ev, tx))
+                    })
                     .build(k)
                     .key(format!("filter-{id}")),
             );
@@ -230,7 +235,8 @@ fn summary(p: &Pane) -> String {
     let unit = if o.info.kind == Kind::Table { "row" } else { "line" };
     let mut out = o.info.format.clone();
     if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {
-        out += &format!("  ·  {more}");
+        // Source code names its language, which says more than the format.
+        out = if o.viewer == Viewer::Code { more } else { format!("{out}  ·  {more}") };
     }
     if has_lines(o) {
         let total = count(o.info.total, unit);
