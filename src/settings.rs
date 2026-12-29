@@ -155,7 +155,7 @@ pub const GROUPS: &[Group] = &[
     },
     Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx"], in_all: true },
     Group { name: "Pictures", extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"], in_all: true },
-    Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },
+    Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },
     Group { name: "Archives", extensions: &["zip", "tar", "tgz", "gz", "zst", "xz", "7z", "rar"], in_all: true },
     Group {
         name: "Code",

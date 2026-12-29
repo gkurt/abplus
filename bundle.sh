@@ -45,6 +45,20 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
       <dict><key>public.filename-extension</key><array><string>parquet</string></array></dict>
     </dict>
     <dict>
+      <key>UTTypeIdentifier</key><string>org.matroska.mkv</string>
+      <key>UTTypeDescription</key><string>Matroska video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>mkv</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.webmproject.webm</string>
+      <key>UTTypeDescription</key><string>WebM video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>webm</string></array></dict>
+    </dict>
+    <dict>
       <key>UTTypeIdentifier</key><string>local.lab.abplus.jsonl</string>
       <key>UTTypeDescription</key><string>JSON Lines</string>
       <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>

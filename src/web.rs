@@ -177,7 +177,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         };
         let page = parts.first().map_or(&*bytes, |p| &p.bytes);
         let (scripts, remote) = archive::wants(page);
-        Ok(Read { parts, mail, wants: (scripts, remote) })
+        Ok(Read { film: false, parts, mail, wants: (scripts, remote) })
     };
     let read = read();
     Ok(shown(source.path, read))
@@ -185,7 +185,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
 
 /// A video that WebKit plays by itself, with its own buttons.
 pub fn film(path: PathBuf) -> Make {
-    shown(path, Ok(Read { parts: Vec::new(), mail: None, wants: (false, false) }))
+    shown(path, Ok(Read { film: true, parts: Vec::new(), mail: None, wants: (false, false) }))
 }
 
 fn shown(path: PathBuf, read: Result<Read, String>) -> Make {
@@ -201,6 +201,7 @@ fn shown(path: PathBuf, read: Result<Read, String>) -> Make {
             web,
             slot,
             in_place,
+            film: read.film,
             mail: read.mail,
             wants: read.wants,
             scripts: false,
@@ -217,6 +218,7 @@ fn shown(path: PathBuf, read: Result<Read, String>) -> Make {
 }
 
 struct Read {
+    film: bool,
     parts: Vec<Part>,
     mail: Option<Mail>,
     /// Whether the page has scripts, and content from other sites.
@@ -253,6 +255,8 @@ struct Page {
     slot: NativeView,
     /// Shows a file on disk, rather than parts of one.
     in_place: bool,
+    /// It is a video, so there is nothing to search, zoom or allow.
+    film: bool,
     mail: Option<Mail>,
     wants: (bool, bool),
     scripts: bool,
@@ -401,6 +405,9 @@ impl Body for Page {
         let id = pane.id;
         self.width.set(width);
         let mut out = Vec::new();
+        if self.film {
+            return out;
+        }
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         if self.now.can_go_back {
             out.push(button(&BACK, "Back to the page before").on_press(with(id, |p| p.back())).build(k).key("web-back"));
@@ -433,7 +440,7 @@ impl Body for Page {
     }
 
     fn search_hint(&self) -> Option<&'static str> {
-        Some(if self.mail.is_some() { "Find in mail" } else { "Find in page" })
+        (!self.film).then_some(if self.mail.is_some() { "Find in mail" } else { "Find in page" })
     }
 
     fn reload(&mut self) -> bool {
