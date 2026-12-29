@@ -78,6 +78,8 @@ pub struct Stash {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Status {
     pub root: PathBuf,
+    /// Where Git keeps what it knows, which is elsewhere for a second worktree.
+    pub dir: PathBuf,
     /// `None` when a commit is checked out rather than a branch.
     pub branch: Option<String>,
     /// `None` before the first commit.
@@ -405,6 +407,7 @@ pub fn status(root: &Path) -> Result<Status, String> {
         ];
         s.doing = marks.iter().find(|(file, _)| own.join(file).exists()).map(|m| m.1);
         let changed = |p: PathBuf| fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
+        s.dir.clone_from(&own);
         s.fetched = changed(own.join("FETCH_HEAD")).max(changed(common.join("FETCH_HEAD")));
     }
     let remotes = run(root, &extra, ["remote"]).map(text).unwrap_or_default();
@@ -567,7 +570,9 @@ pub fn fetch(root: &Path) -> Result<(), String> {
 }
 
 struct Watched {
+    /// When to look again even if nothing hints at a change.
     next: Instant,
+    hints: Vec<Stamp>,
     last: Option<Arc<Status>>,
 }
 
@@ -596,29 +601,44 @@ pub fn watch(roots: &[PathBuf]) {
     let all = all.get_or_insert_default();
     all.retain(|r, _| roots.contains(r));
     for r in roots {
-        all.entry(r.clone()).or_insert(Watched { next: Instant::now() + EVERY, last: None });
+        all.entry(r.clone()).or_insert(Watched { next: Instant::now(), hints: Vec::new(), last: None });
     }
     THREAD.call_once(|| {
         thread::spawn(look);
     });
 }
 
+/// Something in a repository has changed on disk.
+pub fn look_soon(path: &Path) {
+    WATCHED.lock().unwrap().iter_mut().flatten().filter(|(r, _)| path.starts_with(r)).for_each(|(_, w)| w.next = Instant::now());
+}
+
+/// Files that change when Git does something, and those that are listed as changed. Looking at them is quick.
+fn hints(s: &Status) -> Vec<Stamp> {
+    let own = ["index", "HEAD", "logs/HEAD", "FETCH_HEAD"].map(|f| s.dir.join(f));
+    own.into_iter().chain(s.changes.iter().take(200).map(|c| s.root.join(&c.path))).map(|p| stamp(&p)).collect()
+}
+
 fn look() {
     loop {
         thread::sleep(Duration::from_millis(500));
-        let now = Instant::now();
-        let due: Vec<PathBuf> = {
+        let all: Vec<_> = {
             let all = WATCHED.lock().unwrap();
-            all.iter().flatten().filter(|(_, w)| now >= w.next).map(|(r, _)| r.clone()).collect()
+            all.iter().flatten().map(|(r, w)| (r.clone(), w.next, w.last.clone(), w.hints.clone())).collect()
         };
-        for root in due {
+        for (root, next, last, before) in all {
+            if Instant::now() < next && last.is_none_or(|l| hints(&l) == before) {
+                continue;
+            }
             let start = Instant::now();
             let found = status(&root).ok().map(Arc::new);
+            let hints = found.as_deref().map(hints).unwrap_or_default();
             let mut all = WATCHED.lock().unwrap();
             let Some(w) = all.as_mut().and_then(|a| a.get_mut(&root)) else { continue };
             // A large repository takes long and keeps several cores busy, so it is looked at less often.
             let pause = if AWAY.load(Ordering::Relaxed) { (EVERY * 2).max(start.elapsed() * 200) } else { EVERY.max(start.elapsed() * 50) };
             w.next = Instant::now() + pause;
+            w.hints = hints;
             let Some(found) = found.filter(|f| w.last.as_ref() != Some(f)) else { continue };
             w.last = Some(found.clone());
             drop(all);
@@ -891,6 +911,15 @@ mod tests {
         let log = commits(&here, &s).unwrap();
         assert_eq!(log.iter().map(|c| (&*c.subject, c.ours)).collect::<Vec<_>>(), [("Second", true), ("First", false)]);
         assert_eq!(log[1].refs, ["origin/main"]);
+        let before = hints(&s);
+        assert_eq!(before, hints(&s));
+        fs::write(here.join("a.txt"), "again\n").unwrap();
+        assert_ne!(before, hints(&s), "an edit of a listed file");
+        let before = hints(&s);
+        done(command(&here, &[]).unwrap().args(["add", "b.txt"])).unwrap();
+        assert_ne!(before, hints(&s), "something was staged");
+        done(command(&here, &[]).unwrap().args(["rm", "-q", "--cached", "b.txt"])).unwrap();
+        fs::write(here.join("a.txt"), "one\n3\nfour\n").unwrap();
         let file = |path: &str, staged, new| patch(&here, &What::File { path: path.into(), from: None, staged, new }).unwrap().text;
         assert!(file("a.txt", false, false).contains("+four"));
         assert!(file("b.txt", false, true).contains("+new"));

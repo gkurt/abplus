@@ -760,10 +760,17 @@ impl Body for Repo {
             out = out.child(notice(t, k));
         }
         // Beside each other when there is room, else one over the other.
-        let axis = if width < 640.0 { SplitAxis::Vertical } else { SplitAxis::Horizontal };
+        let narrow = width < 640.0;
+        let axis = if narrow { SplitAxis::Vertical } else { SplitAxis::Horizontal };
+        // The names of all four lists fit.
+        let least = match narrow {
+            true => 120.0,
+            false if self.status.stashes.is_empty() || width < 720.0 => 250.0,
+            false => 398.0,
+        };
         let split = SplitPane::new(axis, self.ratio, self.side(id, k), self.detail(s, id, k))
             .key(format!("repo-split-{id}"))
-            .min_sizes(if width < 640.0 { 120.0 } else { 250.0 }, if width < 640.0 { 120.0 } else { 280.0 })
+            .min_sizes(least, if narrow { 120.0 } else { 280.0 })
             .label("Resize the list")
             .on_change(move |s: &mut State, r| on(s, id, |x| x.ratio = r))
             .on_double_press(move |s: &mut State| on(s, id, |x| x.ratio = 0.4))

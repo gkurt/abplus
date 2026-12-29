@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crate::pane::{Pane, PaneId};
 use crate::viewer::Viewer;
 use crate::window::WinId;
-use crate::{APP, State};
+use crate::{APP, State, git};
 
 const EVERY: Duration = Duration::from_millis(500);
 
@@ -101,6 +101,7 @@ pub fn watch_folder(w: WinId, path: &Path) {
 
 impl State {
     fn changed_on_disk(&mut self, who: Who, path: PathBuf) {
+        git::look_soon(&path);
         match who {
             Who::Folder(w) if self.win(w).files.open_folders().contains(&path) => self.list(w, path),
             Who::Pane(id) if self.pane(id).and_then(Pane::path) == Some(&path) => self.reload(id),
