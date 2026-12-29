@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, ImageZoom, 
 
 use crate::pane::{Pane, PaneId};
 use crate::view::message;
-use crate::viewer::{Body, Make};
+use crate::viewer::{Body, Make, extension};
 use crate::web::{NOTHING, Now, Part, Web};
 use crate::{State, keys};
 
@@ -34,6 +34,15 @@ pub fn make(svg: Option<Vec<u8>>) -> Make {
             map: Cell::new([0.0; 4]),
         })
     })
+}
+
+/// Whether a name is that of a picture, for going from one to the next.
+pub fn shows(name: &str) -> bool {
+    const ENDINGS: [&str; 21] = [
+        "avif", "bmp", "cr2", "dng", "gif", "heic", "heif", "icns", "ico", "jfif", "jp2", "jpeg", "jpg", "jxl", "nef", "png", "psd", "svg", "tif",
+        "tiff", "webp",
+    ];
+    ENDINGS.contains(&&*extension(name))
 }
 
 /// An SVG file in WebKit.
@@ -165,7 +174,8 @@ impl Body for Picture {
             None => still().key("pixels"),
         };
         let shown = Preview::pane(move |s: &mut State| zoom(s, id), natural, face)
-            .key(format!("picture-{id}"))
+            // The next picture in the same panel has to be measured anew.
+            .key(format!("picture-{id}-{}", pane.open.as_ref().map_or(0, |o| o.version)))
             .padding(EDGE)
             .label("Picture")
             .on_key(move |s: &mut State, ev, tx| zoom_key(zoom(s, id), ev, tx))
@@ -184,6 +194,13 @@ impl Body for Picture {
         let id = pane.id;
         let mut out = Vec::new();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
+        if width > 520.0 {
+            let step = |i: &'static Icon, help: &str, key: &str, by: isize| {
+                button(i, help).shortcut(key).on_press(move |s: &mut State| _ = s.step_among(id, by, shows)).build(k).key(format!("step{by}"))
+            };
+            out.push(step(&crate::book::BACK, "Previous picture", "←", -1));
+            out.push(step(&crate::book::NEXT, "Next picture", "→", 1));
+        }
         if width > 420.0 {
             out.push(
                 button(&crate::web::ZOOM_OUT, "Smaller")

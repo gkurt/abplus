@@ -3,17 +3,20 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use rune::{Color, DragPayload, El, Icon, Key, KeyEvent, PayloadHoverPhase, PointerPress, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, TextInput, context_menu};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, TextInput};
 
-use crate::files::{self, Entry, Kind, RowMenu, home, id};
-use crate::icons;
+use crate::crumbs::{self, Go, place_name};
+use crate::fileops::{From, grips};
+use crate::files::{self, Entry, Kind, home, id};
 use crate::load::file_name;
 use crate::view::{notice, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{Done, Dragged, State};
+use crate::{checkouts, folder_icons, icons};
 
 pub const ROW: f32 = 28.0;
 pub const ICON: f32 = 16.0;
@@ -34,7 +37,7 @@ pub struct Look {
     pub ink: Color,
     pub muted: Color,
     guide: Color,
-    hover: Color,
+    pub hover: Color,
     chosen: Color,
     accent: Color,
     /// The lines for the levels show while the pointer is on this.
@@ -57,8 +60,16 @@ impl Look {
         }
     }
 
+    pub fn chosen(&self) -> Color {
+        self.chosen
+    }
+
     pub fn art(&self, art: &'static icons::Art) -> El {
-        icon(&art.icon, ICON).color(Color::srgb(if self.dark { art.dark } else { art.light })).a11y_hidden()
+        self.art_of(art, ICON)
+    }
+
+    pub fn art_of(&self, art: &'static icons::Art, size: f32) -> El {
+        icon(&art.icon, size).color(Color::srgb(if self.dark { art.dark } else { art.light })).a11y_hidden()
     }
 }
 
@@ -77,21 +88,29 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .window_drag()
         .child(theme_button(k))
         .child(panel_button(w, k));
-    let mut out = col()
-        .key("side")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .fill(k.c.bg_base)
-        .child(head)
-        .child(favorites(s, w, look, k))
-        .child(place(s, w, look, k, layer))
-        .children(crate::repo::side_row(s, w, k));
+    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(lists(s, w, k));
+    let checkouts = s.win(w).checkouts;
+    if !checkouts {
+        out = out.child(place(s, w, look, k, layer)).children(crate::repo::side_row(s, w, k));
+    }
     if let Some(e) = &files.error {
         out = out.child(notice(e, k));
     }
-    layer.extend(files.menu.as_ref().map(|m| row_menu(s, w, m, k)).into_iter().flatten());
-    out.child(tree(s, w, look, k)).child(foot(s, w, k))
+    if let Some(doing) = &s.win(w).acting {
+        out = out.child(notice(doing, k));
+    }
+    out.child(if checkouts { checkouts::view(s, w, look, k) } else { tree(s, w, look, k) }).child(foot(s, w, k))
+}
+
+/// What the panel lists: the files of a folder, or all Git repositories.
+fn lists(s: &State, w: WinId, k: &Kit) -> El {
+    let on = usize::from(s.win(w).checkouts);
+    let pick = SegmentedControl::new(&["Files", "Repositories"], Some(on))
+        .key("lists")
+        .label("What the side panel lists")
+        .width(None)
+        .on_pick(move |s: &mut State, i, _| s.show_checkouts(w, i == 1));
+    row().key("lists-row").w_full().px(PAD).pt(2.0).pb(6.0).child(pick.build(k).w_full())
 }
 
 /// The folder that the tree shows, after the ones around it as far as they fit. Its menu has all of them.
@@ -121,30 +140,25 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     for dir in dirs {
         let here = dir == files.root;
-        menu =
-            menu.item(MenuItem::new(place_name(&dir)).key(id(&dir)).lead(look.art(&icons::FOLDER)).checked(here).on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(place_name(&dir)).key(id(&dir)).lead(look.art(folder_icons::of(&dir, here))).checked(here).on_select(
+            move |s: &mut State| {
                 s.win_mut(w).files.places = false;
                 if !here {
                     s.set_root(w, dir.clone());
                 }
-            }));
+            },
+        ));
     }
     menu = menu.separator().item(MenuItem::new("Choose Folder…").shortcut("⇧⌘O").on_select_tx(move |s: &mut State, tx: &mut Tx| {
         s.win_mut(w).files.places = false;
         s.choose_folder(w, tx);
     }));
     let mut out = row().key("place").w_full().pl(PAD + CRUMB_PAD).pr(PAD).py(2.0).center_y();
-    let crumbs = crumbs(&files.root, s.settings.panel_width - 2.0 * PAD - 34.0, k);
-    let outermost = crumbs.first().copied().unwrap_or(&files.root);
-    if let Some(left_out) = outermost.parent().filter(|_| outermost != home()) {
-        let open = move |s: &mut State| s.win_mut(w).files.places = true;
-        out = out.child(crumb("…".into(), look, k).key("more").help(left_out.display().to_string()).on_press(open)).child(slash(look));
-    }
-    for dir in crumbs {
-        let to = dir.to_owned();
-        let link = crumb(place_name(dir), look, k).key(format!("crumb:{}", dir.display())).help(dir.display().to_string());
-        out = out.child(link.on_press(move |s: &mut State| s.set_root(w, to.clone()))).child(slash(look));
-    }
+    let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * CRUMB_PAD + 14.0;
+    let go: Go = Rc::new(move |s, dir, _| s.set_root(w, dir.to_owned()));
+    let all: Go = Rc::new(move |s, _, _| s.win_mut(w).files.places = true);
+    let room = s.settings.panel_width - 2.0 * PAD - 34.0 - last;
+    out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all)));
     out = out.child(menu.build(k, layer)).child(el().grow(1.0));
     if let Some(up) = files.root.parent().map(ToOwned::to_owned) {
         out = out.child(
@@ -160,45 +174,6 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 const CRUMB_PAD: f32 = 4.0;
-const SLASH: f32 = 8.0;
-
-/// The folders around `root` that fit in front of its name, the outermost first. Those around the home folder are left out.
-fn crumbs<'a>(root: &'a Path, width: f32, k: &Kit) -> Vec<&'a Path> {
-    let wide = |name: &str, font| rune::text::measure(name, &[], font, None).0;
-    let mut left = width - wide(&place_name(root), k.ty.text_small_medium) - 3.0 * CRUMB_PAD - 14.0;
-    let own = home();
-    let around: Vec<&Path> = if root == own { Vec::new() } else { root.ancestors().skip(1).collect() };
-    let mut out = Vec::new();
-    for dir in around {
-        let this = wide(&place_name(dir), k.ty.text_small) + 2.0 * CRUMB_PAD + SLASH;
-        // Room for the dots, unless this is the outermost.
-        let more = if dir == own || dir.parent().is_none() { 0.0 } else { 26.0 };
-        if left < this + more {
-            break;
-        }
-        left -= this;
-        out.push(dir);
-        if dir == own {
-            break;
-        }
-    }
-    out.reverse();
-    out
-}
-
-fn crumb(name: String, look: Look, k: &Kit) -> El {
-    let words = text(name.clone()).font(k.ty.text_small).color(look.muted).nowrap();
-    row().h(ROW).px(CRUMB_PAD).shrink_by(0.0).center_y().radius(6.0).hover(look.hover).role("button").label(name).child(words)
-}
-
-fn slash(look: Look) -> El {
-    icon(&icons::CHEVRON, SLASH).color(look.muted.alpha(0.7)).icon_rotation(-std::f32::consts::FRAC_PI_2).shrink_by(0.0).a11y_hidden()
-}
-
-fn place_name(dir: &Path) -> String {
-    if dir.parent().is_none() { "Computer".into() } else { file_name(dir) }
-}
-
 fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let (files, list) = (&s.win(w).files, &s.settings.favorites);
     let head = row()
@@ -266,22 +241,31 @@ fn drop_zone(e: El, w: WinId, at: impl Fn(f32) -> usize + Copy + 'static) -> El 
 }
 
 fn favorite(s: &State, w: WinId, path: &Path, look: Look, k: &Kit) -> El {
-    let (name, kind, files) = (place_name(path), s.kind_of(w, path), &s.win(w).files);
+    let (name, kind) = (place_name(path), s.kind_of(w, path));
     let missing = kind == Kind::Missing;
-    let art = if kind == Kind::Folder { &icons::FOLDER } else { icons::of(&name) };
-    let pointed = files.menu.as_ref().is_some_and(|m| m.favorite && m.path == path);
+    let art = if kind == Kind::Folder { folder_icons::of(path, false) } else { icons::of(&name) };
+    let pointed = s.win(w).menu.as_ref().is_some_and(|m| m.from == From::Favorites && m.path == path);
     let mut out = line(format!("favorite:{}", path.display()), 0, false, pointed, look)
         .label(name.clone())
         .child(look.art(art).key("icon").opacity(if missing { 0.4 } else { 1.0 }))
         .child(name_text(&name, k).color(if missing { look.muted.alpha(0.6) } else { look.ink }))
-        .child(star(path, true, look));
+        .child(star(path, look));
     if missing {
         out = out.help(format!("{} is not there now", path.display()));
     } else {
         let to = path.to_owned();
-        out = out.role("button").on_press(move |s: &mut State, tx: &mut Tx| s.open_row(w, &to, tx.mods().cmd));
+        out = out.role("button").on_press(move |s: &mut State, tx: &mut Tx| {
+            let dir = kind == Kind::Folder;
+            if tx.mods().cmd {
+                s.open_kept(w, &to);
+            } else if dir {
+                s.set_root(w, to.clone());
+            } else {
+                s.peek(w, &to, false);
+            }
+        });
     }
-    grips(out, w, path, &name, kind, true)
+    grips(out, w, path, &name, kind, From::Favorites)
 }
 
 fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
@@ -326,45 +310,32 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     let files = &s.win(w).files;
     let Some((entry, r)) = files.tree.row(i).and_then(|(n, r)| Some((files.entries.get(n)?, r))) else { return el() };
     let Entry { path, name, parts, dir, empty, bare, repo, error } = entry;
-    let pointed = files.menu.as_ref().is_some_and(|m| !m.favorite && m.path == *path);
+    let pointed = s.win(w).menu.as_ref().is_some_and(|m| m.from == From::Tree && m.path == *path);
     let mut out = TreeItemAria::from_row(&r).label(name).apply(line(id(path), r.depth, r.selected, pointed, look));
-    out = match r.expanded {
-        Some(open) if !empty => out.child(chevron(open, ICON, look)),
-        // There is nothing to open here, or a filter leaves nothing.
-        _ if *dir => out.child(look.art(&icons::FOLDER)),
-        _ => out.child(look.art(icons::of(name)).key("icon").opacity(if parts[0].hidden { FADED } else { 1.0 })),
-    };
+    let last = parts.last().expect("a row stands for something");
+    let art = if *dir { folder_icons::of(path, r.expanded == Some(true) && !empty) } else { icons::of(name) };
+    out = out.child(look.art(art).key("icon").opacity(if last.hidden { FADED } else { 1.0 }));
     let font = if r.matched { k.ty.text_small_medium } else { k.ty.text_small };
     let ink = if r.selected || r.matched { k.c.text_base } else { look.ink };
-    let shade = |hidden: bool| if hidden { ink.alpha(FADED) } else { ink };
-    out = match &parts[..] {
-        [one] => out.child(name_text(name, k).font(font).color(shade(one.hidden))),
-        many => out.child(row().key("chips").grow(1.0).min_w(0.0).gap(3.0).center_y().children(many.iter().enumerate().map(|(i, p)| {
-            let chip = row()
-                .key(format!("chip-{i}"))
-                .h(20.0)
-                .px(6.0)
-                .min_w(18.0)
-                .shrink()
-                .center_y()
-                .radius(5.0)
-                .fill(look.guide.alpha(0.16))
-                .hover(look.chosen)
-                .child(text(p.name.clone()).font(font).color(shade(p.hidden)).min_w(0.0).truncate_middle().a11y_hidden());
-            // The last one is what the row itself opens.
-            if i + 1 == many.len() {
-                return chip;
-            }
-            let dir = p.path.clone();
-            chip.role("button").focusable(false).label(format!("Open {} by itself", p.name)).on_press(move |s: &mut State, tx: &mut Tx| {
-                tx.focus("files", false);
-                s.win_mut(w).files.open_apart(&dir);
-                s.list(w, dir.clone());
-            })
-        }))),
-    };
-    if parts.iter().any(|p| p.hidden) {
-        out = out.help("Hidden in Finder");
+    let mut names = row().key("names").grow(1.0).min_w(0.0).center_y();
+    if parts.len() > 1 {
+        let after = if *empty { 40.0 } else { 0.0 } + if repo.is_some() { 26.0 } else { 0.0 } + 14.0;
+        let before = 4.0 * PAD + r.depth as f32 * STEP + ICON + GAP;
+        let room = s.settings.panel_width - before - after - crumbs::wide(&last.name, font);
+        let go: Go = Rc::new(move |s, dir, tx| {
+            tx.focus("files", false);
+            s.win_mut(w).files.open_apart(dir);
+            s.list(w, dir.to_owned());
+            s.peek(w, dir, true);
+        });
+        names = names.children(crumbs::before(parts, room, font, look, &go, None));
+        out = out.help(name.clone());
+    }
+    let shown = text(last.name.clone()).key("label").font(font).color(if last.hidden { ink.alpha(FADED) } else { ink });
+    let shown = shown.grow(1.0).min_w(0.0).truncate_middle().a11y_hidden();
+    out = out.child(names.child(if parts.len() > 1 { shown.pl(3.0) } else { shown.help_when_truncated(last.name.clone()) }));
+    if parts.len() == 1 && last.hidden {
+        out = out.help(format!("{name} is hidden in Finder"));
     }
     if *empty {
         let what = if *bare || s.settings.hidden { "Empty" } else { "Only hidden files" };
@@ -391,18 +362,23 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
         out = out.child(text("Can't read").font(k.ty.text_xsmall).color(look.muted)).help(e.clone());
     }
     out = out.children(crate::repo::mark(s.mark(path), k));
-    let (to, dir) = (path.clone(), *dir);
-    out = out.child(star(path, s.settings.favorites.contains(path), look)).on_press(move |s: &mut State, tx: &mut Tx| {
-        let key = id(&to);
-        let open = s.win_mut(w).files.tree.click_row(&key, dir, Default::default());
-        tx.focus("files", false);
-        match open {
-            Some(true) => s.unfold(w, &to),
-            Some(false) => s.win_mut(w).files.closed(&to),
-            None => s.open_row(w, &to, tx.mods().cmd),
-        }
-    });
-    grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, false)
+    let (to, kept, dir) = (path.clone(), path.clone(), *dir);
+    out = out
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.focus("files", false);
+            if tx.mods().cmd {
+                s.win_mut(w).files.tree.select(&id(&to));
+                return s.open_kept(w, &to);
+            }
+            s.press_row(w, &to, dir);
+        })
+        .on_double_press(move |s: &mut State| {
+            s.keep_tab(w);
+            if dir {
+                s.fold(w, &kept, false);
+            }
+        });
+    grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, From::Tree)
 }
 
 /// An empty row with its lines for the levels above it.
@@ -443,10 +419,9 @@ pub fn name_text(name: &str, k: &Kit) -> El {
 }
 
 /// Shows on the row under the pointer.
-fn star(path: &Path, on: bool, look: Look) -> El {
-    let what = if on { "Remove from Favorites" } else { "Add to Favorites" };
+fn star(path: &Path, look: Look) -> El {
+    let what = "Remove from Favorites";
     let to = path.to_owned();
-    let glyph = if on { &rune_kit::glyphs::STAR_FILLED } else { &rune_kit::glyphs::STAR };
     row()
         .key("star")
         .size(22.0, 22.0)
@@ -458,70 +433,8 @@ fn star(path: &Path, on: bool, look: Look) -> El {
         .label(what)
         .role("button")
         .help(what)
-        .child(icon(glyph, 14.0).color(look.muted))
+        .child(icon(&rune_kit::glyphs::STAR_FILLED, 14.0).color(look.muted))
         .on_press(move |s: &mut State| s.star(&to))
-}
-
-/// What rows in both lists do: they can be dragged, and have a menu.
-fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, favorite: bool) -> El {
-    let (drag, out, menu) = (path.to_owned(), path.to_owned(), path.to_owned());
-    e.drag_out(move |_: &State| Some(crate::drag::file_item(out.clone())))
-        .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone()))))
-        .drag_preview_label(name)
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _| {
-            s.win_mut(w).files.menu = Some(RowMenu { path: menu.clone(), kind, favorite, at });
-        })
-}
-
-fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
-    let item = |name: &str, act: fn(&mut State, WinId, &Path, &mut Tx)| {
-        let path = m.path.clone();
-        MenuItem::new(name).on_select_tx(move |s: &mut State, tx: &mut Tx| {
-            s.win_mut(w).files.menu = None;
-            act(s, w, &path, tx);
-        })
-    };
-    let starred = s.settings.favorites.contains(&m.path);
-    let mut menu = context_menu("row-menu", el(), Some(m.at))
-        .label("File actions")
-        .focus_return("files")
-        .on_close(move |s: &mut State| s.win_mut(w).files.menu = None);
-    menu = match m.kind {
-        Kind::File => {
-            menu.item(item("Open", |s, w, p, _| s.open_row(w, p, false))).item(item("Open in New Tab", |s, w, p, _| s.load_in_tab(w, p))).separator()
-        }
-        Kind::Folder => {
-            let menu = menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned())));
-            let repo = s.repo_at(&m.path).is_some_and(|r| r == m.path);
-            let menu = if repo { menu.item(item("Show Repository", |s, w, p, _| s.open_repo(w, p))) } else { menu };
-            menu.item(item("Compare with…", |s, w, p, tx| s.choose_compare(w, Some(p.to_owned()), tx))).separator()
-        }
-        Kind::Missing => menu,
-    };
-    menu = menu.item(item(if starred { "Remove from Favorites" } else { "Add to Favorites" }, |s, _, p, _| s.star(p))).separator();
-    if m.kind == Kind::File {
-        if let Some(open) = s.comparable(w).filter(|o| **o != m.path) {
-            menu = menu.item(item(&format!("Compare with “{}”", file_name(open)), |s, w, p, _| {
-                if let Some(open) = s.comparable(w).cloned() {
-                    s.compare(w, &open, p);
-                }
-            }));
-        }
-        menu = menu.item(item("Compare with…", |s, w, p, tx| s.choose_compare(w, Some(p.to_owned()), tx)));
-        menu = menu.item(item("Convert…", |s, w, p, _| s.ask_convert(w, vec![p.to_owned()]))).separator();
-    }
-    if m.kind != Kind::Missing {
-        menu = menu.item(item("Reveal in Finder", |s, w, p, tx| {
-            if let Err(e) = tx.reveal_path(p) {
-                s.win_mut(w).files.error = Some(format!("Can't show {}: {e}", file_name(p)));
-            }
-        }));
-    }
-    menu = menu.item(item("Copy Path", |_, _, p, tx| tx.copy(id(p)))).item(item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))));
-    let mut out = Vec::new();
-    let trigger = menu.build(k, &mut out);
-    out.insert(0, trigger);
-    out
 }
 
 fn foot(s: &State, w: WinId, k: &Kit) -> El {
@@ -541,7 +454,7 @@ fn foot(s: &State, w: WinId, k: &Kit) -> El {
         .center_y()
         .child(
             TextInput::new(&win.files.filter)
-                .placeholder("Filter files")
+                .placeholder(if win.checkouts { "Filter repositories" } else { "Filter files" })
                 .leading_icon(&rune_kit::glyphs::SEARCH)
                 .leading_icon_size(14.0)
                 .clear_button()
@@ -567,16 +480,34 @@ fn foot(s: &State, w: WinId, k: &Kit) -> El {
 fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let files = &mut s.win_mut(w).files;
     let before = files.tree.cursor().map(|c| (c.to_owned(), files.tree.is_expanded(c)));
+    if let Some((id, _)) = &before
+        && (matches!(ev.key, Key::Command(_)) || ev.mods.cmd)
+        && s.file_key(w, Path::new(id), ev)
+    {
+        return true;
+    }
+    let files = &mut s.win_mut(w).files;
     let entries = &files.entries;
     match files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx) {
         TreeKey::Ignored => return false,
-        TreeKey::Open(id) => s.open_row(w, Path::new(&id), ev.mods.cmd),
+        TreeKey::Open(id) => {
+            if ev.mods.cmd {
+                s.open_kept(w, Path::new(&id));
+            } else {
+                s.peek(w, Path::new(&id), false);
+            }
+        }
         TreeKey::Handled => {
             let Some((id, was)) = before else { return true };
-            match (was, files.tree.is_expanded(&id)) {
-                (false, true) => s.unfold(w, Path::new(&id)),
-                (true, false) => files.closed(Path::new(&id)),
-                _ => {}
+            let open = files.tree.is_expanded(&id);
+            if was != open {
+                s.fold(w, Path::new(&id), !open);
+            }
+            if ev.key == Key::Enter {
+                s.peek(w, Path::new(&id), true);
+            }
+            if matches!(ev.key, Key::Up | Key::Down) {
+                s.browse_pictures(w);
             }
         }
     }
@@ -584,9 +515,35 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 impl State {
-    /// Opens a file, or makes a folder the root of the panel.
-    fn open_row(&mut self, w: WinId, path: &Path, new_tab: bool) {
-        if new_tab { self.load_in_tab(w, path) } else { self.load(w, path) }
+    /// A click on a row. It shows the file or folder, and opens a folder in the tree. The next click on the same folder closes it.
+    fn press_row(&mut self, w: WinId, path: &Path, dir: bool) {
+        let tree = &mut self.win_mut(w).files.tree;
+        let key = id(path);
+        let (was_open, was_chosen) = (tree.is_expanded(&key), tree.is_selected(&key));
+        tree.select(&key);
+        if dir {
+            self.fold(w, path, was_open && was_chosen);
+        }
+        self.peek(w, path, dir);
+    }
+
+    /// Closes or opens a folder's row.
+    fn fold(&mut self, w: WinId, dir: &Path, closed: bool) {
+        self.win_mut(w).files.tree.set_expanded(&id(dir), !closed);
+        if closed {
+            self.win_mut(w).files.closed(dir);
+        } else {
+            self.unfold(w, dir);
+        }
+    }
+
+    /// The arrow keys in the tree go from picture to picture while one is in front.
+    fn browse_pictures(&mut self, w: WinId) {
+        let on = |p: &Path| crate::picture::shows(&file_name(p));
+        let Some(next) = self.win(w).files.tree.cursor().map(PathBuf::from).filter(|p| on(p)) else { return };
+        if self.pane(self.focused(w)).and_then(|p| p.path()).is_some_and(|p| on(p)) {
+            self.peek(w, &next, false);
+        }
     }
 
     /// Reads a folder that has just been opened, and the ones that share its row.
@@ -607,7 +564,7 @@ impl State {
         }
     }
 
-    fn star(&mut self, path: &Path) {
+    pub fn star(&mut self, path: &Path) {
         if self.settings.favorites.iter().any(|f| f == path) {
             self.settings.favorites.retain(|f| f != path);
             self.save_settings();

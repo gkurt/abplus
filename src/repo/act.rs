@@ -7,12 +7,12 @@ use rune_kit::diff::{LineRange, Side};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVariant, Kit, MenuItem, TextArea, TextInput, context_menu};
 
 use super::{BRANCH, Done, Item, List, RED, Repo, ink, on, short};
+use crate::State;
 use crate::files::home;
 use crate::git::{self, Doing, Join, Op, Programs, Trouble, What};
 use crate::load::file_name;
 use crate::pane::PaneId;
 use crate::view::selection;
-use crate::{State, icons};
 
 /// Something to answer before anything happens.
 pub enum Ask {
@@ -1025,7 +1025,7 @@ fn message_of(s: &mut State, id: PaneId) -> &mut TextEdit {
 }
 
 pub fn tree_icon(k: &Kit) -> El {
-    crate::side::file_icon(&icons::FOLDER, k)
+    crate::side::file_icon(crate::folder_icons::of(std::path::Path::new(""), false), k)
 }
 
 pub fn branch_icon(k: &Kit) -> El {

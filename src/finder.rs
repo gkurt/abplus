@@ -21,7 +21,7 @@ const SHOWN: usize = 100;
 const ROW: f32 = 40.0;
 
 /// Folders full of files that nobody opens by name.
-const SKIP: [&str; 6] = ["node_modules", "__pycache__", "DerivedData", "Pods", "bower_components", "venv"];
+pub const SKIP: [&str; 6] = ["node_modules", "__pycache__", "DerivedData", "Pods", "bower_components", "venv"];
 
 /// The files that can be found: those of `recent` first, then all under `root`.
 #[derive(Default)]
@@ -89,7 +89,7 @@ pub fn read(root: PathBuf, recent: Vec<PathBuf>, hidden: bool) -> Index {
     out
 }
 
-fn is_bundle(path: &Path) -> bool {
+pub fn is_bundle(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| ["app", "framework", "photoslibrary", "bundle", "xcodeproj", "musiclibrary", "tvlibrary"].iter().any(|b| e == *b))
 }

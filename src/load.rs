@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, git, html, logs, model, picture};
+use crate::{archive, edit, folder, git, html, logs, model, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -36,6 +36,9 @@ impl Loaded {
 /// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
 pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
     if path.is_dir() {
+        if want != Some(Viewer::Repo) {
+            return folder::load(path);
+        }
         let name = file_name(path);
         if git::root(path).as_deref() != Some(path) {
             return Err("it is a folder without a Git repository".into());
@@ -43,7 +46,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         let doc = Doc::open(Bytes::Owned(Vec::new()), &name, 0, Mode::Hex)?;
         let info = Info { format: "Git repository".into(), ..doc.info()? };
         let make = viewer::prepare(Viewer::Repo, Source { path: path.to_owned(), name, doc: doc.clone() })?;
-        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: vec![Viewer::Repo], make });
+        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: folder::choices(path), make });
     }
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
@@ -76,9 +79,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             choices.insert(choices.len() - 1, Viewer::Log);
         }
     }
-    if choices[0] != Viewer::Hex {
-        choices.extend(edit::editors(path, &info, &choices));
-    }
+    choices.extend(edit::editors(path, &info, &choices));
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
     if viewer == Viewer::Reader {
@@ -115,7 +116,9 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Book | Viewer::Notebook | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
-        Viewer::Edit | Viewer::Cells | Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => Mode::Hex,
+        Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => {
+            Mode::Hex
+        }
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
@@ -137,7 +140,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         } else if viewer == Viewer::Log && !format.starts_with("JSON") {
             format = "Log".into();
         }
-        out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, mode)?;
+        let bytes = if viewer == Viewer::Hex { Bytes::as_is(path) } else { Bytes::read(path) };
+        out.doc = Doc::open(bytes.map_err(|e| e.to_string())?, &name, 0, mode)?;
         // A file with no other viewer says why.
         let note = if out.choices[0] == Viewer::Hex { out.info.note } else { String::new() };
         // The format stays what the file is, not how it is shown.
@@ -224,10 +228,15 @@ pub fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-/// The visible file `by` places from `path` in its folder, by name.
-pub fn neighbour(path: &Path, by: isize) -> Option<PathBuf> {
-    let mut files: Vec<PathBuf> =
-        path.parent()?.read_dir().ok()?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file() && !file_name(p).starts_with('.')).collect();
+/// The visible file `by` places from `path` in its folder, by name, among those that `suits` takes.
+pub fn neighbour(path: &Path, by: isize, suits: fn(&str) -> bool) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = path
+        .parent()?
+        .read_dir()
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| !file_name(p).starts_with('.') && suits(&file_name(p)) && p.is_file())
+        .collect();
     files.sort_by(|a, b| rune_kit::natural_cmp(&file_name(a), &file_name(b)));
     let at = files.iter().position(|p| p == path)?;
     files.into_iter().nth(at.checked_add_signed(by)?)

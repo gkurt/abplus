@@ -34,7 +34,7 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
 
-A folder with a Git repository opens as a [repository](#git-repositories).
+A folder opens as a grid of what is in it, and one with a Git repository also as a [repository](#git-repositories).
 
 A file compressed with gzip, zstd or xz opens as what is inside it.
 
@@ -58,7 +58,7 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
 - **Notebook** for Jupyter, **Book** for EPUB, **3D** for models and **Font** for fonts
 - **Slides** for PowerPoint and OpenDocument presentations, **Document** for Word, RTF and OpenDocument text
-- **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
+- **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file. **Edit bytes** changes one
 
 A tree is written the way its file is: JSON with its brackets and commas, YAML with its dashes, XML with its tags. Click a row
 to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
@@ -66,7 +66,7 @@ and fold, Cmd-G goes to the next match of a search. A tree holds up to 20 millio
 up to a million rows at once.
 
 A picture zooms with a pinch, Cmd and the scroll wheel, or the buttons. Drag to move it, or drag the small map that shows while
-it is larger than the panel. 1 shows it in full size and Cmd-0 fits it to the panel. SVG files stay sharp and play their animations.
+it is larger than the panel. The arrow keys go to the next and previous picture in the folder, or move a zoomed one. 1 shows it in full size and Cmd-0 fits it to the panel. SVG files stay sharp and play their animations.
 
 Text can be selected and copied in tables, trees, code, logs, PDF and web pages, Markdown and documents. Links open in the browser when clicked, and links to
 other files open in AB+.
@@ -141,7 +141,7 @@ abp --convert types page.html                # what it can become
 ## Editing
 
 Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code or a table in CSV or TSV. Press it again to go back to
-looking. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. All other formats stay view-only.
+looking. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
 
 **Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
 
@@ -157,9 +157,14 @@ looking. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. All other formats
 Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
 file and its permissions stay, too. Tables can have up to 200 MB.
 
+**Bytes** of any file up to 64 MB can be edited with "Edit bytes" in the list of viewers, or with the pencil in the **Hex** viewer. Type hex
+digits, or click the characters on the right (or press Tab) and type text. Typing changes bytes in place. Turn on "Insert" to add and remove
+them. Changed bytes are orange until they are saved. Cmd-F finds text, bytes such as `ff d8`, or goes to a place such as `@1f0`. The line at the
+bottom has the numbers that start at the chosen byte.
+
 A dot in the tab marks unsaved edits, and AB+ asks before they would be lost. When another program changes the file meanwhile, your
-edits stay, and saving asks which of the two to keep. Compressed files, files in archives and text that is not in UTF-8 or UTF-16 can't
-be edited, and there is no "Save As" or "Replace".
+edits stay, and saving asks which of the two to keep. Files in archives can't be edited. Of compressed files, and of text that is not in
+UTF-8 or UTF-16, only the bytes can, and there is no "Save As" or "Replace".
 
 ## Comparing
 
@@ -270,8 +275,9 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 
 | Do this | To get this |
 |---|---|
-| Click a file in the side panel | It opens in the panel in use |
-| Cmd-click it, or drop it on the strip of tabs | A new tab |
+| Click a file or folder in the side panel | It opens in a tab for looking, with its name in italics. The next one takes its place |
+| Double-click it, or that tab, or edit the file | The tab stays |
+| Cmd-click it, or drop it on the strip of tabs | A new tab that stays |
 | Drag it, or a tab, to the edge of a panel | A split |
 | Drag a tab out of the window | A window of its own |
 | Drag a tab to another window's strip | It moves there |
@@ -296,12 +302,36 @@ the end. Playing media are left alone.
 
 ## Side panel
 
-Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.
-Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all.
+Favorites sit above the folder tree. Add one from the menu of a row, or by dragging it there.
+Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all. Files and folders
+have the same path above them.
 
-Folders that hold only another folder share a row. Click one of the names to open that folder by itself; closing it puts the row back.
-An orange mark is a Git repository, and a click on it shows the repository. Empty folders say so. Hidden files, which Settings can show,
+Click a folder to open it in the tree and to see what it holds as a grid on the right. Click it again to close it. In the grid, a click chooses
+and a double click opens: a folder in the same place, a file in a tab. The arrow keys, Return and Cmd-Up work, too. Pictures, films, PDFs and
+documents show what is in them.
+
+Folders that hold only another folder share a row. Click one of the names to open that folder by itself; closing it puts the row back. When
+they don't all fit, the first ones become "…", and the tooltip has them all.
+Folders have an icon for what they are for, such as source code, tests or pictures. An orange mark is a Git repository, and a click on it
+shows the repository. Empty folders say so. Hidden files, which Settings can show,
 have a paler name. In your home folder and Library, folders get no Git mark, because macOS would ask before AB+ may look into them.
+
+Right-click a file or folder for what can be done with it. Hold Option for other commands in the same menu:
+
+| Command | With Option |
+|---|---|
+| Open in New Tab | Open in New Window |
+| Copy (Cmd-C) | Copy Path |
+| Paste (Cmd-V), with the name of what is pasted | Move it here (Option-Cmd-V) |
+| Copy Path | Copy Name |
+| Move to Trash (Cmd-Delete) | Delete Immediately (Option-Cmd-Delete), which asks first |
+
+Copying works with Finder both ways, and never replaces a file: the new one is called "copy". For files copied in another app, the menu says
+only how many there are until macOS lets AB+ see the clipboard.
+
+**Repositories** lists the Git repositories in your home folder, the ones used last first. Click one to see it, or the folder at the end of its row to
+see its files. The number on a row is how many more worktrees it has, and a click shows them. AB+ looks for repositories when you open the
+list, in the background, and remembers them. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
 
 Cmd-B hides the panel and Cmd-Shift-O picks a folder. The button at the top switches between
 light and dark (Shift-Cmd-L).
@@ -336,8 +366,8 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
-  viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs` and `files.rs` are the side
-  panel, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+  viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs`, `files.rs` and `checkouts.rs` are the side
+  panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.

@@ -427,12 +427,12 @@ impl Body for Book {
     }
 }
 
-static BACK: Icon = Icon {
+pub static BACK: Icon = Icon {
     name: "ab-chapter-back",
     view: 16.0,
     body: r#"<path d="M10 3.500L5.500 8L10 12.500" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-static NEXT: Icon = Icon {
+pub static NEXT: Icon = Icon {
     name: "ab-chapter-next",
     view: 16.0,
     body: r#"<path d="M6 3.500L10.500 8L6 12.500" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,

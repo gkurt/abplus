@@ -3,10 +3,9 @@
 //! Reading a repository never runs programs that it names. Changing one can need them: hooks that check a commit, or
 //! filters without which a file would be stored wrong. So those run only in repositories that the person has allowed.
 
-use std::ffi::{CStr, CString, OsStr, c_char};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,6 +13,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use super::{Status, command_with, harmless, own_settings, run, runs_on_fetch, status, text};
+use crate::fileops::trash;
 use crate::settings::side_file;
 
 /// How to join two sides that both have commits of their own.
@@ -166,25 +166,6 @@ impl Op {
             _ => {}
         }
         out
-    }
-}
-
-/// Whether macOS moved a file to the Trash, or why not.
-fn trash(path: &Path) -> Result<(), String> {
-    unsafe extern "C" {
-        fn ab_trash(path: *const c_char) -> *mut c_char;
-        fn free(what: *mut std::ffi::c_void);
-    }
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    // SAFETY: the path outlives the call, and the answer is null or a text that is ours to free.
-    unsafe {
-        let why = ab_trash(path.as_ptr());
-        if why.is_null() {
-            return Ok(());
-        }
-        let said = CStr::from_ptr(why).to_string_lossy().into_owned();
-        free(why.cast());
-        Err(said)
     }
 }
 

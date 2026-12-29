@@ -109,6 +109,8 @@ pub struct Pane {
     pub saving: bool,
     /// The person has given up the edits.
     pub discard: bool,
+    /// How wide its title was drawn last.
+    pub title_width: f32,
 }
 
 impl Pane {
@@ -134,6 +136,7 @@ impl Pane {
             before: None,
             saving: false,
             discard: false,
+            title_width: 0.0,
         }
     }
 

@@ -32,7 +32,8 @@ pub struct SavedWindow {
     /// Its place and size, in points.
     pub at: [f64; 4],
     active: usize,
-    tabs: Vec<Saved>,
+    /// Each with whether it is only for looking.
+    tabs: Vec<(Saved, bool)>,
 }
 
 /// A panel, or two parts beside each other.
@@ -69,7 +70,7 @@ impl Session {
                 }
                 "tab" => {
                     if let (Some(tab), Some(w)) = (Saved::parse(&mut lines, 0), out.windows.last_mut()) {
-                        w.tabs.push(tab);
+                        w.tabs.push((tab, rest == "passing"));
                     }
                 }
                 _ => {}
@@ -170,8 +171,8 @@ impl State {
             let [x, y, width, height] = w.at;
             let active = tabs.iter().position(|t| t.id == w.active).unwrap_or(0);
             out += &format!("window {x} {y} {width} {height} {active}\n");
-            for root in tabs.iter().filter_map(|t| t.layout.root()) {
-                out += "tab\n";
+            for (t, root) in tabs.iter().filter_map(|t| Some((t, t.layout.root()?))) {
+                out += if t.passing { "tab passing\n" } else { "tab\n" };
                 self.print_node(root, &mut out);
             }
         }
@@ -225,10 +226,10 @@ impl State {
 
     fn fill(&mut self, w: WinId, saved: SavedWindow) {
         let mut tabs = Vec::new();
-        for tab in saved.tabs {
+        for (tab, passing) in saved.tabs {
             let layout = DockLayout::from_root(Some(tab.open(&mut self.panes)));
             let focus = layout.panes().first().map_or(0, |p| **p);
-            tabs.push(Tab { id: next_version(), layout, focus, solo: None });
+            tabs.push(Tab { id: next_version(), layout, focus, solo: None, passing });
         }
         let win = self.win_mut(w);
         win.active = tabs.get(saved.active).or(tabs.first()).map_or(0, |t| t.id);
@@ -284,7 +285,7 @@ mod tests {
     #[test]
     fn a_session_comes_back() {
         let text = "window 10 20 1100 720 1\ntab\nfile Table\t2\t/a b.xlsx\ntab\nsplit right 0.25\nfile Code\t0\t/x.rs\nsplit down 0.5\n\
-                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\ntab\nsettings\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
+                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\ntab passing\nsettings\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
         let session = Session::parse(text);
         assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 3, 1));
         let mut s = State::new();

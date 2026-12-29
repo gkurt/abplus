@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use rune::tok::type_;
 use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, row, text};
@@ -12,11 +13,12 @@ use rune_kit::{
 };
 
 use crate::core::Kind;
+use crate::crumbs::{self, Go};
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, convert, edit, finder, keys, links, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, convert, edit, fileops, finder, keys, links, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -63,11 +65,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     layer.extend(finder::view(s, w, &k));
     convert::dialog::view(s, w, &k, &mut layer);
+    fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
-    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste(move |s: &mut State, text, _| {
+    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste_content(move |s: &mut State, what, tx| {
         let id = s.focused(w);
+        // Files go to the folder that is chosen in the tree, or that is in front.
+        let in_tree = tx.focused() == Some("files");
+        let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
+        if let Some(path) = folder {
+            let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
+            return s.paste_files(w, &into, false);
+        }
         if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
-            b.paste(text);
+            b.paste(what.text());
         }
     })
 }
@@ -180,7 +190,12 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
             .grow(1.0)
             .min_w(90.0)
             .gap(1.0)
-            .child(text(name).key("name").font(k.ty.text_small_medium).color(ink).w_full().truncate_middle())
+            .on_layout(move |s: &mut State, r| {
+                if let Some(p) = s.pane_mut(id) {
+                    p.title_width = r[2];
+                }
+            })
+            .child(title(w, p, name, ink, k))
             .children(about),
     );
     // In a narrow panel these get a row of their own.
@@ -285,7 +300,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
                     .key("save"),
             );
         }
-        if let Some(on) = p.open.as_ref().filter(|o| o.choices.iter().any(|v| edit::is_editor(*v))).map(|o| edit::is_editor(o.viewer)) {
+        if let Some(on) = p.open.as_ref().filter(|_| p.other().is_some()).map(|o| edit::is_editor(o.viewer)) {
             size = size.child(
                 button(&edit::PENCIL, if on { "Stop editing" } else { "Edit" }, keys::EDIT)
                     .pressed(on)
@@ -294,7 +309,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
                     .key("edit"),
             );
         }
-        if width >= 420.0 && p.open.as_ref().is_some_and(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Compare)) {
+        if width >= 420.0 && p.open.as_ref().is_some_and(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare)) {
             size = size.child(
                 button(&CONVERT, "Convert", keys::CONVERT)
                     .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -334,6 +349,21 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         );
     }
     col().w_full().child(bar).children(below)
+}
+
+/// The name of what a panel shows, after the folders that it is in.
+fn title(w: WinId, p: &Pane, name: String, ink: rune::Color, k: &Kit) -> El {
+    let font = k.ty.text_small_medium;
+    let last = text(name.clone()).key("name").font(font).color(ink).min_w(0.0).truncate_middle();
+    let Some(path) = p.path().filter(|x| p.with.is_none() && archive::origin(x).is_none()) else { return last.w_full() };
+    let go: Go = Rc::new(move |s, dir, _| {
+        s.peek(w, dir, true);
+        s.show_in_tree(w, dir);
+    });
+    let room = p.title_width - crumbs::wide(&name, font) - 8.0;
+    let before = crumbs::before(&crumbs::steps(path), room, k.ty.text_small, side::Look::new(k), &go, None);
+    let gap = if before.is_empty() { 0.0 } else { 3.0 };
+    row().key("path").w_full().min_w(0.0).center_y().children(before).child(last.pl(gap))
 }
 
 static CONVERT: Icon = Icon {
@@ -407,6 +437,9 @@ fn summary(p: &Pane) -> String {
     let Some(o) = &p.open else { return String::new() };
     if o.viewer == Viewer::Compare {
         return o.info.format.clone();
+    }
+    if o.viewer == Viewer::Folder {
+        return o.body.as_ref().map(|b| b.summary()).unwrap_or_default();
     }
     if o.viewer == Viewer::Repo {
         return format!("{}  ·  {}", o.info.format, o.path.display());

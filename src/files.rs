@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use rune::{PointerPress, TextEdit};
+use rune::TextEdit;
 use rune_kit::headless::tree::TreeState;
 use rune_kit::natural_cmp;
 
@@ -50,6 +50,8 @@ pub struct Item {
     pub empty: bool,
     /// A folder that is a Git repository.
     pub repo: bool,
+    /// When it was changed, in seconds.
+    pub changed: i64,
 }
 
 /// What a favorite is on disk.
@@ -58,15 +60,6 @@ pub enum Kind {
     File,
     Folder,
     Missing,
-}
-
-/// The menu of a row.
-pub struct RowMenu {
-    pub path: PathBuf,
-    pub kind: Kind,
-    /// It was asked for in the favorites.
-    pub favorite: bool,
-    pub at: PointerPress,
 }
 
 pub struct Files {
@@ -89,7 +82,6 @@ pub struct Files {
     pub found: Option<String>,
     /// Shows only the names that hold this.
     pub filter: TextEdit,
-    pub menu: Option<RowMenu>,
     /// The menu of enclosing folders is open.
     pub places: bool,
     /// The favorites are folded.
@@ -124,9 +116,10 @@ pub fn list(dir: &Path, hidden: bool) -> Result<Vec<Item>, String> {
             let about = fs::metadata(&path).ok();
             let is_dir = about.as_ref().is_some_and(fs::Metadata::is_dir);
             let flags = fs::symlink_metadata(&path).map_or(0, |m| m.st_flags());
+            let changed = about.as_ref().map_or(0, |m| m.mtime());
             let empty = is_dir && about.is_some_and(|m| Some(m.dev()) == counts && m.nlink() == 2 && m.st_flags() & NOT_HERE == 0);
             let repo = is_dir && !empty && !private && git::is_root(&path);
-            Some(Item { name, dir: is_dir, hidden: dotted || flags & HIDDEN != 0, empty, repo })
+            Some(Item { name, dir: is_dir, hidden: dotted || flags & HIDDEN != 0, empty, repo, changed })
         })
         .collect();
     out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
@@ -170,7 +163,6 @@ impl Files {
             target: None,
             found: None,
             filter: TextEdit::new(""),
-            menu: None,
             places: false,
             folded: false,
             drop_at: None,
@@ -188,7 +180,7 @@ impl Files {
     }
 
     /// The folder whose row stands for `dir`.
-    fn row_of<'a>(&'a self, dir: &'a Path) -> &'a Path {
+    pub fn row_of<'a>(&'a self, dir: &'a Path) -> &'a Path {
         self.joined.get(dir).map_or(dir, PathBuf::as_path)
     }
 
@@ -270,9 +262,10 @@ impl Files {
             return Some(dir);
         }
         // A hidden file has no row.
+        let row = id(self.row_of(&target));
         self.tree.clear_selection();
-        self.tree.select(&id(&target));
-        self.found = Some(id(&target));
+        self.tree.select(&row);
+        self.found = Some(row);
         self.target = None;
         None
     }

@@ -45,12 +45,15 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
 - `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
-- `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text, and
-  `grid.rs` cells, which `sheet.rs` holds.
+- `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
+  `hex.rs` bytes, and `grid.rs` cells, which `sheet.rs` holds.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
+  `src/folder_icons.rs` has the icons of folders, `src/crumbs.rs` draws every path, and `src/checkouts.rs` lists the Git repositories.
+- `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files from macOS.
+- `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
   colours, `check.sh` tests both without Finder.
@@ -83,6 +86,12 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   a person's file: it finds changes by others, and swaps in a whole file.
 - What replaces or closes a panel asks first with `ask_first` or `ask_for`, and gives a `Then` to go on with. Don't store an editor as
   the viewer of a type: files open for looking.
+- A tab with `passing` is only for looking: `State::peek` puts the next file in it. `open_kept` and `keep_tab` make tabs that stay.
+- `on_layout` tells nothing when another file takes the same place, so a viewer that measures itself needs a key of its own for each file.
+- Reading the clipboard can make macOS ask the person. `ab_clipboard_files` reads it unasked only when macOS allows that, and otherwise the
+  menu says how many files there are.
+- Copies are made in a hidden folder beside their place and moved with `settle`, which never writes over a file.
+- `checkouts.rs` goes through 180,000 folders in about 8 seconds, so it runs only when the list is opened, and never starts `git`.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,

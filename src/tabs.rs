@@ -8,7 +8,7 @@ use crate::load::file_name;
 use crate::view::panel_button;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, icons, keys, repo, side};
+use crate::{Dragged, State, folder_icons, icons, keys, repo, side};
 
 pub const STRIP: f32 = 44.0;
 const TAB_H: f32 = 30.0;
@@ -107,6 +107,11 @@ fn art(s: &State, t: &Tab, ink: Color, k: &Kit) -> El {
     if p.viewer() == Some(Viewer::Repo) {
         return own(&repo::BRANCH);
     }
+    if p.viewer() == Some(Viewer::Folder)
+        && let Some(path) = p.path()
+    {
+        return side::file_icon(folder_icons::of(path, true), k);
+    }
     p.path().map_or_else(|| own(&PAGE), |path| side::file_icon(icons::of(&file_name(path)), k))
 }
 
@@ -128,7 +133,14 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .radius(7.0)
         .hover_group()
         .child(art(s, t, ink, k).key("icon").shrink_by(0.0))
-        .child(text(name.clone()).font(k.ty.text_small).color(ink).grow(1.0).min_w(0.0).truncate_middle());
+        .child(
+            text(name.clone())
+                .font(if t.passing { k.ty.text_small.italic() } else { k.ty.text_small })
+                .color(ink)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_middle(),
+        );
     if width > 86.0 || active {
         let close = IconButton::new(k.glyph.close)
             .help("Close tab")
@@ -140,9 +152,10 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
     }
     chip = if active { chip.fill(k.c.page).border(1.0, k.c.border_base) } else { chip.hover_fill(k.c.page) };
     let chip = chip
-        .help(name.clone())
+        .help(if t.passing { format!("{name}. Double-click to keep this tab") } else { name.clone() })
         .drag_preview_label(name)
         .on_press(move |s: &mut State| s.show_tab(w, id))
+        .on_double_press(move |s: &mut State| s.keep_tab(w))
         .on_middle_press(move |s: &mut State| s.close_tab(w, id))
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::Tab(id))))
         .on_payload_drag_start(move |s: &mut State, _, tx| s.tab_drag_started(id, tx))

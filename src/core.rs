@@ -61,6 +61,14 @@ impl Deref for Bytes {
 impl Bytes {
     /// Small files are read, so that an editor saving over one can't change it under the parser.
     pub fn read(path: &Path) -> io::Result<Bytes> {
+        Ok(match Bytes::as_is(path)? {
+            Bytes::Owned(v) => Bytes::Owned(to_utf8(v)),
+            mapped => mapped,
+        })
+    }
+
+    /// Without turning UTF-16 into UTF-8.
+    pub fn as_is(path: &Path) -> io::Result<Bytes> {
         const MAP_FROM: u64 = 64 << 20;
         let file = fs::File::open(path)?;
         if file.metadata()?.len() >= MAP_FROM {
@@ -71,7 +79,7 @@ impl Bytes {
             // SAFETY: the map is read-only, and nothing else can reach the copy.
             return Ok(Bytes::Mapped(unsafe { memmap2::Mmap::map(&file)? }));
         }
-        Ok(Bytes::Owned(to_utf8(fs::read(path)?)))
+        Ok(Bytes::Owned(fs::read(path)?))
     }
 }
 

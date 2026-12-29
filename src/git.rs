@@ -904,19 +904,16 @@ impl State {
         self.repos.version = next_version();
     }
 
+    /// Goes to the tab that has a repository. Returns whether there is one.
+    pub fn show_repo(&mut self, w: WinId, root: &Path) -> bool {
+        self.show_pane_with(w, |p| p.path().is_some_and(|x| x == root) && p.viewer() == Some(Viewer::Repo))
+    }
+
     /// Shows a repository in a tab, or goes to the tab that has it.
     pub fn open_repo(&mut self, w: WinId, root: &Path) {
-        if self.show_open(w, root) {
-            return;
+        if !self.show_repo(w, root) {
+            self.show_in(w, root, Some(Viewer::Repo), None, false);
         }
-        if self.pane(self.focused(w)).is_some() {
-            self.win_mut(w).add_tab();
-        }
-        if self.pane(self.focused(w)).is_none() {
-            let id = self.add_pane();
-            self.win_mut(w).show_pane(id);
-        }
-        self.load_as(self.focused(w), root, 0, Some(Viewer::Repo));
     }
 }
 

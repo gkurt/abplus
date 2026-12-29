@@ -1,5 +1,6 @@
 //! Windows, and the tabs in them. Every window shares one `State`.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPlacement};
@@ -7,6 +8,7 @@ use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
 use crate::edit::Then;
+use crate::fileops::FileMenu;
 use crate::files::{self, Files};
 use crate::finder::Finder;
 use crate::pane::{Pane, PaneId, next_version};
@@ -43,6 +45,8 @@ pub struct Tab {
     pub focus: PaneId,
     /// The panel that fills the window, over the others and the side panel.
     pub solo: Option<PaneId>,
+    /// It is for looking: the next file picked in the side panel takes its place.
+    pub passing: bool,
 }
 
 impl Tab {
@@ -74,6 +78,13 @@ pub struct Win {
     pub strip_drop: Option<usize>,
     pub finder: Option<Finder>,
     pub convert: Option<crate::convert::dialog::Convert>,
+    pub menu: Option<FileMenu>,
+    /// The side panel lists the Git repositories instead of files.
+    pub checkouts: bool,
+    /// The person is asked whether to delete this for good.
+    pub deleting: Option<PathBuf>,
+    /// What is being done to files.
+    pub acting: Option<String>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
     /// Its last tab is gone, so it closes.
@@ -99,6 +110,10 @@ impl Win {
             strip_drop: None,
             finder: None,
             convert: None,
+            menu: None,
+            checkouts: false,
+            deleting: None,
+            acting: None,
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
             closing: false,
             handle: None,
@@ -121,7 +136,7 @@ impl Win {
     pub fn add_tab(&mut self) -> TabId {
         let id = next_version();
         let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
-        self.tabs.insert(at, Tab { id, layout: DockLayout::empty(), focus: 0, solo: None });
+        self.tabs.insert(at, Tab { id, layout: DockLayout::empty(), focus: 0, solo: None, passing: false });
         self.active = id;
         id
     }
@@ -208,7 +223,8 @@ impl State {
     /// Moves a tab to place `at` in a window, which can be the one it is in.
     pub fn move_tab(&mut self, tab: TabId, w: WinId, at: usize) {
         let from = self.win(w).tabs.iter().position(|t| t.id == tab);
-        let Some(t) = self.take_tab(tab) else { return };
+        let Some(mut t) = self.take_tab(tab) else { return };
+        t.passing = false;
         // Taking it out moved the ones after it.
         let at = if from.is_some_and(|f| f < at) { at - 1 } else { at };
         let win = self.win_mut(w);
@@ -232,7 +248,7 @@ impl State {
         let mut target = target;
         for id in from.layout.panes().into_iter().copied() {
             let Some(t) = self.win_mut(w).tab_mut() else { return };
-            t.solo = None;
+            (t.solo, t.passing) = (None, false);
             if let DockOutcome::Replaced { previous } = t.layout.apply_drop(id, &target, 0.5) {
                 // What was there gets a tab of its own.
                 let win = self.win_mut(w);
@@ -480,6 +496,27 @@ mod tests {
         let tab = s.win(w).active;
         s.close_tab(w, tab);
         assert_eq!((s.win(w).tabs.len(), s.has_settings()), (2, false));
+    }
+
+    #[test]
+    fn a_tab_for_looking_is_used_again_until_it_is_kept() {
+        let (mut s, w, _) = state(&[1]);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let shown = |s: &State| (s.win(w).tabs.len(), s.pane(s.focused(w)).unwrap().path().unwrap().file_name().unwrap().to_owned());
+        s.peek(w, &dir.join("people.csv"), false);
+        s.peek(w, &dir, true);
+        assert_eq!(shown(&s), (2, "samples".into()));
+        s.keep_tab(w);
+        s.peek(w, &dir.join("notes.md"), false);
+        assert_eq!(shown(&s), (3, "notes.md".into()));
+        // What is open already is not opened again, and opening it to stay keeps it.
+        s.open_kept(w, &dir.join("notes.md"));
+        assert_eq!(shown(&s), (3, "notes.md".into()));
+        s.peek(w, &dir.join("dot.png"), false);
+        assert_eq!(shown(&s), (4, "dot.png".into()));
+        // Editing keeps it, too.
+        s.load_as(s.focused(w), &dir.join("dot.png"), 0, Some(crate::viewer::Viewer::Bytes));
+        assert!(!s.win(w).tab().unwrap().passing);
     }
 
     #[test]

@@ -3,15 +3,20 @@
 mod access;
 mod archive;
 mod book;
+mod checkouts;
 mod code;
 mod compare;
 mod convert;
 mod core;
+mod crumbs;
 mod data;
 mod drag;
 mod edit;
+mod fileops;
 mod files;
 mod finder;
+mod folder;
+mod folder_icons;
 mod font;
 mod git;
 mod html;
@@ -96,6 +101,16 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
+    /// Something was done to files.
+    Acted {
+        win: WinId,
+        result: Result<Option<PathBuf>, String>,
+    },
+    /// The repositories on this Mac. Not `whole` are those that were known before.
+    Checkouts {
+        list: Vec<checkouts::Checkout>,
+        whole: bool,
+    },
     /// How a Git repository stands.
     Repo {
         root: PathBuf,
@@ -169,10 +184,13 @@ pub struct State {
     /// For handlers of a field that is gone.
     pub no_text: TextEdit,
     pub repos: git::Repos,
+    pub checkouts: checkouts::Checkouts,
     /// A change of default apps is under way.
     pub changing: bool,
     pub change_result: Option<String>,
     pub apps: openin::Apps,
+    /// The file that was copied here, and the number that macOS gave to that.
+    pub copied: Option<(std::ffi::c_long, PathBuf)>,
     /// The files opened last, newest first.
     pub recent: Vec<PathBuf>,
     /// The session as it was last written. `None` keeps it from being written.
@@ -229,9 +247,11 @@ impl State {
             no_diff: DiffState::default(),
             no_text: TextEdit::new(""),
             repos: git::Repos::default(),
+            checkouts: checkouts::Checkouts::default(),
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
+            copied: None,
             recent: Vec::new(),
             saved: None,
             to_restore: Vec::new(),
@@ -327,6 +347,73 @@ impl State {
         self.load(w, path);
     }
 
+    /// Shows a file or folder that was picked in the side panel. The next one takes its place, unless the tab is kept.
+    pub fn peek(&mut self, w: WinId, path: &Path, dir: bool) {
+        if !self.show_here(w, path, dir) {
+            self.show_in(w, path, dir.then_some(Viewer::Folder), self.passing_tab(w), true);
+        }
+    }
+
+    /// The same for a repository.
+    pub fn peek_repo(&mut self, w: WinId, root: &Path) {
+        if !self.show_repo(w, root) {
+            self.show_in(w, root, Some(Viewer::Repo), self.passing_tab(w), true);
+        }
+    }
+
+    fn passing_tab(&self, w: WinId) -> Option<TabId> {
+        self.win(w).tabs.iter().find(|t| t.passing).map(|t| t.id)
+    }
+
+    /// Goes to the tab with a file or folder, or gives it one that stays.
+    pub fn open_kept(&mut self, w: WinId, path: &Path) {
+        let dir = path.is_dir();
+        if !self.show_here(w, path, dir) {
+            self.show_in(w, path, dir.then_some(Viewer::Folder), None, false);
+        }
+        self.keep_tab(w);
+        self.follow(w);
+    }
+
+    /// Goes to the tab of this window that has a file, or the grid of a folder.
+    fn show_here(&mut self, w: WinId, path: &Path, dir: bool) -> bool {
+        let suits = |id: &&PaneId| {
+            let is = |p: &Pane| p.with.is_none() && p.path().is_some_and(|x| x == path) && (!dir || p.viewer() == Some(Viewer::Folder));
+            self.pane(**id).is_some_and(is)
+        };
+        let found = self.win(w).tabs.iter().find_map(|t| Some((t.id, *t.layout.panes().into_iter().find(suits)?)));
+        let Some((tab, pane)) = found else { return false };
+        self.win_mut(w).active = tab;
+        if let Some(t) = self.win_mut(w).tab_mut() {
+            t.focus = pane;
+        }
+        true
+    }
+
+    /// Opens something in a tab: `tab`, the empty one in front, or a new one.
+    pub fn show_in(&mut self, w: WinId, path: &Path, viewer: Option<Viewer>, tab: Option<TabId>, passing: bool) {
+        match tab {
+            Some(tab) => self.win_mut(w).active = tab,
+            None if self.pane(self.focused(w)).is_some() => _ = self.win_mut(w).add_tab(),
+            None => {}
+        }
+        if self.pane(self.focused(w)).is_none() {
+            let id = self.add_pane();
+            self.win_mut(w).show_pane(id);
+        }
+        if let Some(t) = self.win_mut(w).tab_mut() {
+            t.passing = passing;
+        }
+        self.load_as(self.focused(w), path, 0, viewer);
+    }
+
+    /// The tab in front stays when another file is picked.
+    pub fn keep_tab(&mut self, w: WinId) {
+        if let Some(t) = self.win_mut(w).tab_mut() {
+            t.passing = false;
+        }
+    }
+
     fn add_pane(&mut self) -> PaneId {
         let id = next_version();
         self.panes.push(Pane::new(id));
@@ -358,7 +445,7 @@ impl State {
             split => {
                 let id = self.add_pane();
                 if let Some(t) = self.win_mut(w).tab_mut() {
-                    t.solo = None;
+                    (t.solo, t.passing) = (None, false);
                     t.layout.apply_drop(id, &split, 0.5);
                     t.focus = id;
                 }
@@ -397,7 +484,7 @@ impl State {
     /// Shows a panel's file in another viewer, which becomes the one for its type.
     pub fn pick_viewer(&mut self, id: PaneId, viewer: Viewer) {
         let Some(path) = self.pane(id).and_then(Pane::path).cloned() else { return };
-        if !edit::is_editor(viewer) {
+        if !edit::is_editor(viewer) && !path.is_dir() {
             self.settings.viewers.insert(viewer::extension(&load::file_name(&path)), viewer);
             self.save_settings();
         }
@@ -412,6 +499,10 @@ impl State {
     fn load_with(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>, again: bool) {
         if !again && self.ask_for(id, Then::Load { pane: id, path: path.to_owned(), sheet, viewer }) {
             return;
+        }
+        if viewer.is_some_and(edit::is_editor) {
+            let tabs = self.windows.iter_mut().flat_map(|w| &mut w.tabs);
+            tabs.filter(|t| t.layout.contains(&id)).for_each(|t| t.passing = false);
         }
         let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
@@ -517,6 +608,8 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Acted { win, result } => self.acted(win, result),
+            Done::Checkouts { list, whole } => self.checkouts_found(list, whole),
             Done::Repo { root, result } => {
                 self.repos.reading -= 1;
                 self.repo_read(root, result);
@@ -562,7 +655,7 @@ impl State {
                 return;
             }
         };
-        if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Compare) {
+        if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare) {
             self.note_recent(&path);
         }
         let Some(pane) = self.pane_mut(id) else { return };
@@ -658,6 +751,7 @@ impl State {
 
     pub fn set_root(&mut self, w: WinId, root: PathBuf) {
         self.win_mut(w).files.set_root(root.clone());
+        self.win_mut(w).checkouts = false;
         self.settings.root = Some(root.clone());
         self.save_settings();
         self.list(w, root);
@@ -672,9 +766,19 @@ impl State {
         }
     }
 
-    fn show_in_tree(&mut self, w: WinId, file: &Path) {
-        // What comes out of an archive is in a folder that nobody looks for, and a repository is a folder.
-        if archive::origin(file).is_some() || file.is_dir() {
+    pub fn show_in_tree(&mut self, w: WinId, file: &Path) {
+        // What comes out of an archive is in a folder that nobody looks for.
+        if archive::origin(file).is_some() {
+            return;
+        }
+        // A folder doesn't move the root of the tree.
+        if file.is_dir() {
+            let files = &mut self.win_mut(w).files;
+            if file != files.root
+                && let Some(dir) = files.reveal(file)
+            {
+                self.list(w, dir);
+            }
             return;
         }
         let Some(folder) = file.parent() else { return };
@@ -800,6 +904,7 @@ impl State {
             && (self.listing > 0
                 || self.finding > 0
                 || self.repos.reading > 0
+                || self.checkouts.looking
                 || self.changing
                 || settings
                 || self.apps.waiting()
@@ -858,10 +963,18 @@ impl State {
 
     /// Moves to the file before or after this one in its folder.
     fn step(&mut self, w: WinId, by: isize) {
-        let path = self.pane(self.focused(w)).and_then(|p| p.open.as_ref()).map(|o| o.path.clone());
-        if let Some(next) = path.and_then(|p| load::neighbour(&p, by)) {
-            self.load(w, &next);
+        self.step_among(self.focused(w), by, |_| true);
+    }
+
+    /// The same among the files whose names `suits` takes. Returns whether there was one.
+    pub fn step_among(&mut self, id: PaneId, by: isize, suits: fn(&str) -> bool) -> bool {
+        let path = self.pane(id).filter(|p| p.with.is_none()).and_then(Pane::path).cloned();
+        let Some(next) = path.filter(|p| !p.is_dir()).and_then(|p| load::neighbour(&p, by, suits)) else { return false };
+        self.load_as(id, &next, 0, None);
+        if let Some(w) = self.window_with(id) {
+            self.show_in_tree(w, &next);
         }
+        true
     }
 }
 
@@ -873,6 +986,12 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.win(w).convert.is_some() {
         return false;
+    }
+    if s.win(w).deleting.is_some() {
+        if ev.key == Key::Escape {
+            s.win_mut(w).deleting = None;
+        }
+        return ev.key == Key::Escape;
     }
     // The menu takes this first, except in headless runs.
     if ev.key == Key::Command('p') {
@@ -889,6 +1008,16 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('f') => tx.focus(format!("filter-{focus}"), true),
         _ => {
             let took = p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx));
+            let by = match ev.key {
+                _ if took || ev.mods != rune::Mods::default() => 0,
+                Key::Left | Key::Up => -1,
+                Key::Right | Key::Down => 1,
+                _ => 0,
+            };
+            if by != 0 && s.pane(focus).and_then(Pane::viewer) == Some(Viewer::Picture) {
+                s.step_among(focus, by, picture::shows);
+                return true;
+            }
             return took || (ev.key == Key::Escape && s.leave_solo(w, tx));
         }
     }

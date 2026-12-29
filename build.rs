@@ -24,6 +24,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     build_objc(&out, "defaults", &["AppKit", "FinderSync", "UniformTypeIdentifiers"]);
     build_objc(&out, "drag", &["AppKit"]);
+    build_objc(&out, "fileops", &["AppKit", "QuickLookThumbnailing"]);
     build_objc(&out, "openin", &["AppKit", "UniformTypeIdentifiers"]);
     build_objc(&out, "font", &["AppKit", "CoreText"]);
     build_objc(&out, "media", &["AVFoundation", "AudioToolbox", "CoreMedia", "VideoToolbox"]);

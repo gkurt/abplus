@@ -49,14 +49,20 @@ fn hash(bytes: &[u8]) -> u64 {
 
 /// The text of a file, without the mark at its start.
 pub fn read(path: &Path, most: u64) -> Result<(Kept, String), String> {
+    let (kept, bytes) = read_bytes(path, most)?;
+    let (encoding, text) = decode(&bytes)?;
+    Ok((Kept { encoding, ..kept }, text))
+}
+
+/// The bytes of a file as they are.
+pub fn read_bytes(path: &Path, most: u64) -> Result<(Kept, Vec<u8>), String> {
     let stamp = stamp(path);
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > most {
         return Err(format!("AB+ edits files of up to {} MB here", most >> 20));
     }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    let (encoding, text) = decode(&bytes)?;
-    Ok((Kept { path: path.to_owned(), encoding, stamp, hash: hash(&bytes) }, text))
+    Ok((Kept { path: path.to_owned(), encoding: Encoding::Utf8, stamp, hash: hash(&bytes) }, bytes))
 }
 
 fn decode(bytes: &[u8]) -> Result<(Encoding, String), String> {
@@ -102,6 +108,10 @@ impl Kept {
 
     /// Writes `text` in place of the file. `over` also when another program has changed it.
     pub fn save(&self, text: &str, over: bool) -> Result<Kept, Trouble> {
+        self.save_bytes(&encode(self.encoding, text), over)
+    }
+
+    pub fn save_bytes(&self, bytes: &[u8], over: bool) -> Result<Kept, Trouble> {
         let failed = |e: io::Error| Trouble::Failed(format!("{} can't be saved: {e}", file_name(&self.path)));
         // A link stays, and the file it leads to changes.
         let path = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
@@ -113,9 +123,8 @@ impl Kept {
                 _ => return Err(Trouble::Changed),
             }
         }
-        let bytes = encode(self.encoding, text);
-        write(&path, &bytes).map_err(failed)?;
-        Ok(Kept { path: self.path.clone(), encoding: self.encoding, stamp: stamp(&self.path), hash: hash(&bytes) })
+        write(&path, bytes).map_err(failed)?;
+        Ok(Kept { path: self.path.clone(), encoding: self.encoding, stamp: stamp(&self.path), hash: hash(bytes) })
     }
 }
 

@@ -43,17 +43,21 @@ pub enum Viewer {
     Media,
     Text,
     Hex,
-    /// A Git repository. The only one for a folder.
+    /// A Git repository.
     Repo,
+    /// What a folder holds.
+    Folder,
     /// Two files, with what differs.
     Compare,
     /// Text that can be changed.
     Edit,
     /// The cells of delimited text, which can be changed.
     Cells,
+    /// The bytes of any file, which can be changed.
+    Bytes,
 }
 
-pub const ALL: [Viewer; 22] = [
+pub const ALL: [Viewer; 24] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -73,9 +77,11 @@ pub const ALL: [Viewer; 22] = [
     Viewer::Text,
     Viewer::Hex,
     Viewer::Repo,
+    Viewer::Folder,
     Viewer::Compare,
     Viewer::Edit,
     Viewer::Cells,
+    Viewer::Bytes,
 ];
 
 impl Viewer {
@@ -100,9 +106,11 @@ impl Viewer {
             Viewer::Text => "Plain text",
             Viewer::Hex => "Hex",
             Viewer::Repo => "Repository",
+            Viewer::Folder => "Folder",
             Viewer::Compare => "Comparison",
             Viewer::Edit => "Edit text",
             Viewer::Cells => "Edit cells",
+            Viewer::Bytes => "Edit bytes",
         }
     }
 
@@ -224,6 +232,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Repo => repo::prepare(source).map(Some),
         Viewer::Edit => edit::text::prepare(source).map(Some),
         Viewer::Cells => edit::grid::prepare(source).map(Some),
+        Viewer::Bytes => edit::hex::prepare(source).map(Some),
         _ => Ok(None),
     }
 }
@@ -323,7 +332,7 @@ mod tests {
         assert_eq!(of("shop.sqlite"), [Table, Hex]);
         assert_eq!(of("files.zip"), [Archive, Table, Hex]);
         let whole = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/files.zip")).unwrap();
-        let cut = Doc::open(Bytes::Owned(whole[..200].into()), "cut.zip", 0, Mode::Auto).unwrap();
+        let cut = Doc::open(crate::core::Bytes::Owned(whole[..200].into()), "cut.zip", 0, Mode::Auto).unwrap();
         assert_eq!(choices(&cut.info().unwrap(), "cut.zip"), [Hex]);
         assert_eq!(of("files.tgz"), [Archive, Table, Hex]);
         assert_eq!(of("book.xlsx"), [Table, Hex]);

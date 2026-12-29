@@ -116,7 +116,9 @@ impl State {
     pub fn convert_open(&mut self, w: WinId, tx: &mut Tx) {
         let focus = self.focused(w);
         let Some(p) = self.pane(focus) else { return };
-        let Some(o) = p.open.as_ref().filter(|o| o.viewer != Viewer::Repo) else { return self.choose_convert(w, false, tx) };
+        let Some(o) = p.open.as_ref().filter(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Folder)) else {
+            return self.choose_convert(w, false, tx);
+        };
         let table = o.viewer == Viewer::Table;
         let rows = (table && (!p.filter.text.is_empty() || p.sort != Sort::None)).then(|| (p.filter.text.clone(), p.sort));
         let sheet = (table && o.info.sheets.len() > 1).then_some(o.info.sheet);

@@ -3,6 +3,7 @@
 
 pub mod file;
 pub mod grid;
+pub mod hex;
 mod sheet;
 pub mod text;
 
@@ -60,15 +61,21 @@ pub struct Waiting {
 /// The editors for a file, the best one first.
 pub fn editors(path: &Path, info: &Info, choices: &[Viewer]) -> Vec<Viewer> {
     let name = file_name(path);
-    // What is in a compressed file or an archive has no place to be saved in.
-    if info.kind == Kind::ForeignText || !choices.contains(&Viewer::Text) || plain_name(&name) != name || archive::origin(path).is_some() {
+    // What is in an archive has no place to be saved in.
+    if archive::origin(path).is_some() {
         return Vec::new();
     }
-    if grid::delimiter(info).is_some() { vec![Viewer::Cells, Viewer::Edit] } else { vec![Viewer::Edit] }
+    let bytes = hex::takes(path).then_some(Viewer::Bytes);
+    // The same goes for the text in a compressed file.
+    if info.kind == Kind::ForeignText || !choices.contains(&Viewer::Text) || plain_name(&name) != name {
+        return bytes.into_iter().collect();
+    }
+    let cells = grid::delimiter(info).is_some().then_some(Viewer::Cells);
+    cells.into_iter().chain([Viewer::Edit]).chain(bytes).collect()
 }
 
 pub fn is_editor(viewer: Viewer) -> bool {
-    matches!(viewer, Viewer::Edit | Viewer::Cells)
+    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes)
 }
 
 impl Pane {
@@ -78,13 +85,16 @@ impl Pane {
     }
 
     /// The viewer that the pencil goes to from here: an editor, or back.
-    fn other(&self) -> Option<Option<Viewer>> {
+    pub fn other(&self) -> Option<Option<Viewer>> {
         let o = self.open.as_ref()?;
         if is_editor(o.viewer) {
             return Some(self.before);
         }
+        if o.viewer == Viewer::Hex {
+            return o.choices.contains(&Viewer::Bytes).then_some(Some(Viewer::Bytes));
+        }
         let text = matches!(o.viewer, Viewer::Text | Viewer::Code);
-        o.choices.iter().copied().filter(|v| is_editor(*v) && !(text && *v == Viewer::Cells)).map(Some).next()
+        o.choices.iter().copied().filter(|v| is_editor(*v) && *v != Viewer::Bytes && !(text && *v == Viewer::Cells)).map(Some).next()
     }
 }
 
@@ -150,7 +160,7 @@ impl State {
         }
     }
 
-    fn window_with(&self, id: PaneId) -> Option<WinId> {
+    pub fn window_with(&self, id: PaneId) -> Option<WinId> {
         self.windows.iter().find(|w| w.tabs.iter().any(|t| t.layout.contains(&id))).map(|w| w.id)
     }
 
@@ -419,12 +429,12 @@ mod tests {
             let l = crate::load::load(&samples.join(name), 0, None, &Default::default()).unwrap();
             l.choices.into_iter().filter(|v| is_editor(*v)).collect::<Vec<_>>()
         };
-        assert_eq!(editors("people.csv"), [Viewer::Cells, Viewer::Edit]);
+        assert_eq!(editors("people.csv"), [Viewer::Cells, Viewer::Edit, Viewer::Bytes]);
         for name in ["notes.md", "tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
-            assert_eq!(editors(name), [Viewer::Edit], "{name}");
+            assert_eq!(editors(name), [Viewer::Edit, Viewer::Bytes], "{name}");
         }
         for name in ["people.csv.gz", "book.xlsx", "letter.docx", "dot.png", "raw.bin", "files.zip", "page.pdf", "shop.sqlite"] {
-            assert_eq!(editors(name), [], "{name}");
+            assert_eq!(editors(name), [Viewer::Bytes], "{name}");
         }
     }
 

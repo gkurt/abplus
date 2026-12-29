@@ -748,12 +748,12 @@ static ADD_COLUMN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3 2.5V13.5H7.5V2.5ZM9.5 8H14M11.75 5.75V10.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
-static UNDO: Icon = Icon {
+pub static UNDO: Icon = Icon {
     name: "ab-undo",
     view: 16.0,
     body: r#"<path d="M5.5 3L2.5 6L5.5 9M2.5 6H9.5A3.75 3.75 0 0 1 9.5 13.5H6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
-static REDO: Icon = Icon {
+pub static REDO: Icon = Icon {
     name: "ab-redo",
     view: 16.0,
     body: r#"<path d="M10.5 3L13.5 6L10.5 9M13.5 6H6.5A3.75 3.75 0 0 0 6.5 13.5H10" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,

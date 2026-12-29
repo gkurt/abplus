@@ -522,7 +522,7 @@ fn free_but(folder: &Path, stem: &str, ending: &str, taken: impl Fn(&str) -> boo
 }
 
 /// Moves a file, but never over another one.
-fn settle(from: &Path, to: &Path) -> Result<(), String> {
+pub fn settle(from: &Path, to: &Path) -> Result<(), String> {
     unsafe extern "C" {
         fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> c_int;
     }
