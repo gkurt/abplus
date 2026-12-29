@@ -29,6 +29,14 @@ const SIDE: f32 = 230.0;
 /// Books whose place is remembered.
 const MOST_PLACES: usize = 300;
 
+/// For `viewer::tests::try_files`.
+#[cfg(test)]
+pub fn check(path: &std::path::Path) -> Result<String, String> {
+    let b = epub::read(&fs::read(path).map_err(|e| e.to_string())?)?;
+    let html = b.parts.iter().filter(|p| p.mime.starts_with("text/html")).count();
+    Ok(format!("{} by {}: {} chapters, {} lines, {html} pages as HTML", b.title, b.author, b.chapters.len(), b.entries.len()))
+}
+
 pub fn prepare(source: Source) -> Result<Make, String> {
     let read = source.doc.text().and_then(|b| epub::read(&b)).map_err(|e| format!("This book can't be shown: {e}"));
     let path = source.path;

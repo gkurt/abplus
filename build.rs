@@ -38,6 +38,7 @@ fn main() {
 fn build_objc(out: &Path, name: &str, frameworks: &[&str]) {
     let source = format!("src/{name}.m");
     println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=src/meshopt.h");
     let (object, library) = (out.join(format!("{name}.o")), out.join(format!("lib{name}.a")));
     let clang = Command::new("clang").args(["-c", "-O2", "-fobjc-arc", "-mmacosx-version-min=15.0", &source, "-o"]).arg(&object).status();
     assert!(clang.is_ok_and(|s| s.success()), "{source} did not compile");

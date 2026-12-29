@@ -189,6 +189,10 @@ impl State {
         if !self.quitting && self.saved.is_some() {
             Session::save(&self.print_session());
         }
+        if !self.quitting {
+            // For those that remember where the reader was.
+            self.panes.iter_mut().filter_map(|p| p.open.as_mut()?.body.as_mut()).for_each(|b| b.shown(false));
+        }
         self.quitting = true;
         // Rune keeps one handler for this, so what else has to happen at the end goes here too.
         archive::leave();

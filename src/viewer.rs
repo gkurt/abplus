@@ -125,7 +125,8 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     if ext == "ipynb" {
         out.push(Viewer::Notebook);
     }
-    if model::shows(&ext) {
+    // Compilers write files of this name too.
+    if model::shows(&ext) && !(ext == "obj" && hex) {
         out.push(Viewer::Model);
     }
     if font::shows(&ext) && hex {
@@ -301,6 +302,23 @@ mod tests {
         assert_eq!(extension("Makefile"), "");
         for v in ALL {
             assert_eq!(Viewer::parse(v.name()), Some(v));
+        }
+    }
+
+    /// `ABP_TRY=list` reads each file in a list of paths, to try the readers on files from elsewhere.
+    #[test]
+    #[ignore = "a tool, not a test"]
+    fn try_files() {
+        for line in std::fs::read_to_string(std::env::var("ABP_TRY").unwrap()).unwrap().lines() {
+            let start = std::time::Instant::now();
+            let path = Path::new(line);
+            let said = match &*extension(line) {
+                "epub" => book::check(path),
+                "ipynb" => notebook::check(path),
+                _ => model::check(path),
+            };
+            let took = start.elapsed().as_millis();
+            println!("{took:>6} ms  {}  {}", path.file_name().unwrap().to_string_lossy(), said.unwrap_or_else(|e| format!("ERROR {e}")));
         }
     }
 }

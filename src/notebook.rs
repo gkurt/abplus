@@ -330,6 +330,13 @@ fn build(text: &[u8], folder: Option<&Path>) -> Result<Read, String> {
     Ok(Read { parts, slides: Vec::new(), note: String::new(), about })
 }
 
+/// For `viewer::tests::try_files`.
+#[cfg(test)]
+pub fn check(path: &Path) -> Result<String, String> {
+    build(&fs::read(path).map_err(|e| e.to_string())?, path.parent())
+        .map(|r| format!("{}, {} parts, {} bytes", r.about, r.parts.len(), r.parts[0].bytes.len()))
+}
+
 pub fn prepare(source: Source) -> Result<Make, String> {
     let read = || {
         let text = source.doc.text()?;

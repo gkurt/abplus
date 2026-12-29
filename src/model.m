@@ -5,6 +5,7 @@
 #import <ModelIO/ModelIO.h>
 #import <SceneKit/ModelIO.h>
 #import <SceneKit/SceneKit.h>
+#include "meshopt.h"
 
 typedef struct {
     const char *name;
@@ -57,6 +58,7 @@ static float at(NSArray *numbers, NSUInteger i, float otherwise) {
     NSData *chunk;
     NSURL *folder;
     NSMutableDictionary<NSNumber *, NSData *> *buffers;
+    NSMutableDictionary<NSNumber *, NSData *> *unpacked;
     NSMutableDictionary<NSNumber *, NSImage *> *images;
     NSMutableDictionary<NSNumber *, SCNMaterial *> *materials;
     NSMutableDictionary<NSNumber *, SCNNode *> *nodes;
@@ -78,7 +80,34 @@ static float at(NSArray *numbers, NSUInteger i, float otherwise) {
 }
 
 - (NSData *)view:(id)index {
-    NSDictionary *view = nth(json, @"bufferViews", index);
+    NSDictionary *view = nth(json, @"bufferViews", index), *packed = map(map(view[@"extensions"])[@"EXT_meshopt_compression"]);
+    if (!packed) return [self slice:view];
+    NSData *had = unpacked[index];
+    if (had) return had;
+    NSData *from = [self slice:packed];
+    NSUInteger count = number(packed[@"count"]).unsignedIntegerValue, stride = number(packed[@"byteStride"]).unsignedIntegerValue;
+    NSString *mode = string(packed[@"mode"]), *filter = string(packed[@"filter"]);
+    if (!from.length || !count || !stride || stride > 256 || count > MOST * 4 / stride) return nil;
+    NSMutableData *out = [NSMutableData dataWithLength:count * stride];
+    if ([mode isEqual:@"ATTRIBUTES"]) {
+        if (!meshopt_attributes(from.bytes, from.length, out.mutableBytes, count, stride)) return nil;
+        if ([filter isEqual:@"OCTAHEDRAL"] && (stride == 4 || stride == 8)) meshopt_directions(out.mutableBytes, count, stride);
+        if ([filter isEqual:@"QUATERNION"] && stride == 8) meshopt_turns(out.mutableBytes, count);
+        if ([filter isEqual:@"EXPONENTIAL"]) meshopt_powers(out.mutableBytes, count * stride / 4);
+    } else {
+        NSMutableData *all = [NSMutableData dataWithLength:count * 4];
+        BOOL triangles = [mode isEqual:@"TRIANGLES"];
+        if (stride != 2 && stride != 4) return nil;
+        if (!(triangles ? meshopt_triangles : meshopt_indices)(from.bytes, from.length, all.mutableBytes, count)) return nil;
+        if (stride == 4) out = all;
+        else for (NSUInteger i = 0; i < count; i++) ((uint16_t *)out.mutableBytes)[i] = (uint16_t)((uint32_t *)all.mutableBytes)[i];
+    }
+    if (!unpacked) unpacked = [NSMutableDictionary new];
+    unpacked[index] = out;
+    return out;
+}
+
+- (NSData *)slice:(NSDictionary *)view {
     NSNumber *which = number(view[@"buffer"]);
     if (!view || !which) return nil;
     NSData *whole = buffers[which];
@@ -479,10 +508,18 @@ static SCNScene *read_gltf(NSURL *file, NSError **why) {
     g->json = json ? map([NSJSONSerialization JSONObjectWithData:json options:0 error:nil]) : nil;
     if (!g->json) { *why = trouble(@"it is damaged"); return nil; }
     for (id need in list(g->json[@"extensionsRequired"])) {
-        if ([@[ @"KHR_draco_mesh_compression", @"EXT_meshopt_compression" ] containsObject:need]) {
+        if ([need isEqual:@"KHR_draco_mesh_compression"]) {
             *why = trouble([NSString stringWithFormat:@"its shapes are packed in a way that AB+ can't read (%@)", need]);
             return nil;
         }
+    }
+    if (!list(g->json[@"nodes"]).count) {
+        // Shapes that are meant for another program to place.
+        NSMutableArray *all = [NSMutableArray new];
+        for (NSUInteger i = 0; i < list(g->json[@"meshes"]).count; i++) [all addObject:@{ @"mesh" : @(i) }];
+        NSMutableDictionary *more = [g->json mutableCopy];
+        more[@"nodes"] = all;
+        g->json = more;
     }
     SCNScene *scene = [SCNScene scene];
     NSArray *roots = list((nth(g->json, @"scenes", g->json[@"scene"] ?: @0))[@"nodes"]);

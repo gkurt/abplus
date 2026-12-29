@@ -133,6 +133,12 @@ pub fn help(args: &[OsString]) -> i32 {
     }
 }
 
+/// For `viewer::tests::try_files`.
+#[cfg(test)]
+pub fn check(path: &Path) -> Result<String, String> {
+    read(path, &extension(&path.to_string_lossy())).map(|(_, a)| format!("{:?} {} {:?}", a.facts, a.unit, a.clips))
+}
+
 /// Runs the reader and waits for it.
 fn converted(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     // The tests are another program, which can't be the reader.
@@ -597,6 +603,14 @@ mod tests {
             fs::write(dir.join("a.gltf"), text).unwrap();
             read(&dir.join("a.gltf"), "gltf").map(|r| r.1.facts.triangles)
         };
+        let packed = |bytes: &str, mode: &str| {
+            format!(
+                r#"{{"nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"accessors":[{{"bufferView":0,"count":3,"type":"VEC3","componentType":5126}}],"bufferViews":[{{"buffer":0,"byteLength":36,"byteStride":12,"extensions":{{"EXT_meshopt_compression":{{"buffer":0,"byteLength":40,"byteStride":12,"count":3,"mode":"{mode}"}}}}}}],"buffers":[{{"uri":"data:;base64,{bytes}"}}]}}"#
+            )
+        };
+        for (first, mode) in [("oP", "ATTRIBUTES"), ("oA", "ATTRIBUTES"), ("4f", "TRIANGLES"), ("0f", "INDICES"), ("AA", "")] {
+            let _ = gltf(&packed(&format!("{first}{}", "//8/".repeat(13)), mode));
+        }
         for bad in [
             "{}",
             "[]",
