@@ -16,7 +16,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let mut root = col().key("root").w_full().h_full().fill(k.c.page);
     if s.open.is_some() {
-        root = root.child(toolbar(s, cx.titlebar_inset(), &k));
+        root = root.child(toolbar(s, cx.titlebar_inset(), cx.window_size().0, &k));
     }
     if let Some(e) = &s.error {
         root = root.child(notice(e, &k));
@@ -45,10 +45,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// `inset` is the room that the window's own buttons take at the start.
-fn toolbar(s: &State, inset: f32, k: &Kit) -> El {
+fn toolbar(s: &State, inset: f32, width: f32, k: &Kit) -> El {
     let Some(o) = &s.open else { return el() };
-    let mut bar = row().key("toolbar").w_full().h(44.0).pr(12.0).pl(inset + 12.0).gap(10.0).center_y().window_drag();
-    bar = bar.child(text(summary(s, o)).key("summary").font(k.ty.text_small).color(k.c.text_muted).grow(1.0));
+    let mut bar = row().key("toolbar").w_full().h(52.0).pr(12.0).pl(inset + 12.0).gap(10.0).center_y().window_drag();
+    // The window draws over its own title bar, so the file's name goes here.
+    bar = bar.child(
+        col().key("title").grow(1.0).min_w(0.0).gap(1.0)
+            .child(text(file_name(&o.path)).key("name").font(k.ty.text_small_medium).color(k.c.text_base).w_full().truncate_middle())
+            .child(text(summary(s, o)).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate()),
+    );
     if o.info.sheets.len() > 1 {
         let names = &o.info.sheets;
         bar = bar.child(
@@ -67,7 +72,7 @@ fn toolbar(s: &State, inset: f32, k: &Kit) -> El {
         bar = bar.child(
             TextInput::new(&s.filter)
                 .placeholder(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" })
-                .width(Some(220.0))
+                .width(Some(if width < 760.0 { 110.0 } else { 220.0 }))
                 .on_edit(|s: &mut State| &mut s.filter)
                 .build(k)
                 .key("filter"),
