@@ -47,7 +47,7 @@ main .slide { width: calc(max(160px, min(100cqw - 40px, (100vh - 40px) * var(--w
 .x { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 7.5cqw; }
 .t { flex: none; }
 .tb { border-collapse: collapse; table-layout: fixed; white-space: pre-wrap; overflow-wrap: break-word; }
-.tb td { vertical-align: top; }
+:where(.tb) td { vertical-align: top; }
 
 /* Documents. */
 .sheet { position: relative; isolation: isolate; box-sizing: border-box; max-width: calc(100vw - 24px); margin: 16px auto; background: #fff; color: #000;

@@ -381,7 +381,7 @@ pub fn Out.css(o: Out) -> str {
 }
 
 pub fn Out.end_page(mut o: Out, title: str, notes: str, hidden: bool) {
-    o.done += o.html.len()
+    o.done += o.html.len() + notes.len()
     let html = std.mem.replace(mut o.html, std.bytes.Bytes.new())
     o.pages.push(Page { title: title.clone(), notes: notes.clone(), hidden, html: std.bytes.Bytes.into_vec(move html) })
 }

@@ -17,7 +17,7 @@ pub fn open(file: [u8], name: str, sheet: u64) -> Doc {
     if !is_text(file) {
         let ext = extension(name)
         if ext == "doc" { return plain(.ForeignText, "Word 97", .Nothing) }
-        let d = plain(.Text, binary_name(file), .Hex)
+        let d = plain(.Text, if is_ole(file) && is_presentation(name) { "PowerPoint 97, as binary" } else { binary_name(file) }, .Hex)
         return d
     }
     open_text(file, name)
@@ -35,7 +35,7 @@ pub fn open_as_text(file: [u8], name: str) -> Doc {
 }
 
 pub fn is_presentation(name: str) -> bool {
-    match extension(name) { "pptx" | "ppsx" | "potx" | "pptm" | "ppsm" | "potm" => true, _ => false }
+    match extension(name) { "pptx" | "ppsx" | "potx" | "pptm" | "ppsm" | "potm" | "ppt" | "pps" | "pot" => true, _ => is_odp_name(name) }
 }
 
 pub fn open_as_hex(file: [u8]) -> Doc { plain(.Text, "Hex", .Hex) }
@@ -63,6 +63,7 @@ priv fn container(file: [u8], name: str, sheet: u64) -> Option<Doc> {
     if has_prefix(file, 0, b"PAR1") || has_prefix(file, 0, b"PARE") { return .Some(open_parquet(file)) }
     if is_zip(file) { return .Some(open_zip(file, name, sheet)) }
     if is_tar(file) { return .Some(open_tar(file)) }
+    if open_xls(file, name, sheet) is .Some(d) { return .Some(d) }
     .None
 }
 

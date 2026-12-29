@@ -110,13 +110,15 @@ pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
         _ => {}
     }
     if list.members.any({ m => m.path == "xl/workbook.xml" }) { return open_excel(file, sheet) }
+    if is_ods(file, name) { return open_ods(file, sheet) }
+    if preview_of(file, name, list) is .Some(d) { return d }
     let grid = Grid.new()
     for m in list.members {
         grid.text(m.path)
         grid.text("${m.size}")
         grid.text("${m.packed}")
     }
-    let d = grid.finish(if is_presentation(name) { "PowerPoint" } else { "ZIP archive" }, ["Name", "Size#", "Compressed#"])
+    let d = grid.finish(if is_odp_name(name) { "OpenDocument slides" } else if is_presentation(name) { "PowerPoint" } else { "ZIP archive" }, ["Name", "Size#", "Compressed#"])
     d.note = list.note.clone()
     d
 }
@@ -129,6 +131,25 @@ priv fn open_excel(file: [u8], sheet: u64) -> Doc {
     opts.max_entries = 1_000_000
     let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "Excel", std.text.show(e)) } }
     try { open_workbook(archive, opts, sheet)? } catch { WorkbookError.Bad(why) => damaged(file, "Excel", why) }
+}
+
+/// Apple's own formats are not documented, but Pages, Numbers and Keynote put a picture or a PDF of the document in the file.
+priv fn preview_of(file: [u8], name: str, list: Listing) -> Option<Doc> {
+    let app = match extension(name) { "pages" => "Pages", "numbers" => "Numbers", "key" => "Keynote", _ => { return .None } }
+    for (path, kind) in [("QuickLook/Preview.pdf", Kind.Pdf), ("preview.jpg", Kind.Image)] {
+        for m in list.members {
+            if m.path != path { continue }
+            let u = unpack(file, true, m.at, m.packed, m.size, m.method, m.crc)
+            if u.error != "" || u.len == 0 { continue }
+            let own = if u.bytes is .Some(b) { b.clone() } else { file[u.at..u.at + u.len].to_vec() }
+            if !has_prefix(own, 0, if kind == Kind.Pdf { b"%PDF-".to_vec() } else { b"\xff\xd8\xff".to_vec() }) { continue }
+            let d = plain(kind, app, .Nothing)
+            d.own = .Some(move own)
+            d.note = "Only the preview in this ${app} file is shown.${if kind == Kind.Pdf { "" } else { " It is a picture of the first page." }}"
+            return .Some(move d)
+        }
+    }
+    .None
 }
 
 // SQLite -----------------------------------------------------------------------------------------

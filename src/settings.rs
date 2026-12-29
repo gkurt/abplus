@@ -147,13 +147,17 @@ pub struct Group {
 
 /// HTML is left out: on macOS its default app is tied to the default browser.
 pub const GROUPS: &[Group] = &[
-    Group { name: "Tables and data", extensions: &["csv", "tsv", "psv", "xlsx", "sqlite", "sqlite3", "db", "parquet"], in_all: true },
+    Group { name: "Tables and data", extensions: &["csv", "tsv", "psv", "xlsx", "xls", "ods", "sqlite", "sqlite3", "db", "parquet"], in_all: true },
     Group {
         name: "JSON and config",
         extensions: &["json", "jsonl", "ndjson", "geojson", "yaml", "yml", "toml", "ini", "conf", "plist", "xml"],
         in_all: true,
     },
-    Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx", "epub", "ipynb"], in_all: true },
+    Group {
+        name: "Documents",
+        extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx", "ppt", "pps", "odp", "epub", "ipynb"],
+        in_all: true,
+    },
     Group { name: "Pictures", extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"], in_all: true },
     Group { name: "3D models", extensions: &["glb", "gltf", "stl", "obj", "ply", "3mf", "usdz", "dae"], in_all: true },
     Group { name: "Fonts", extensions: &["ttf", "otf", "ttc", "woff", "woff2"], in_all: false },

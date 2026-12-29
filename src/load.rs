@@ -66,7 +66,20 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
     let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
+    if matches!(viewer, Viewer::Pages | Viewer::Picture) && viewer::is_preview(&out.info) {
+        let own = out.doc.text()?.into_owned();
+        out.doc = Doc::open(Bytes::Owned(own), "preview", 0, Mode::Hex)?;
+        out.make = match viewer {
+            Viewer::Picture => Some(picture::make(None)),
+            _ => viewer::prepare(viewer, Source { path: path.to_owned(), name, doc: out.doc.clone() })?,
+        };
+        return Ok(out);
+    }
     if viewer == Viewer::Archive {
+        if viewer::is_preview(&out.info) {
+            out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, Mode::Hex)?;
+            out.info.note.clear();
+        }
         let own = match out.doc.text()? {
             Cow::Owned(own) => Some(own),
             Cow::Borrowed(_) => None,

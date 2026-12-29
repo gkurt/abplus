@@ -1,0 +1,150 @@
+/// OpenDocument spreadsheets (`.ods`): one part holds all sheets, and says how often a row or a cell repeats.
+namespace viewcore
+
+priv const ODS_KIND: [u8; 46] = b"application/vnd.oasis.opendocument.spreadsheet"
+
+/// The first file of the package names its kind, unpacked. A name settles it for those that leave it out.
+pub fn is_ods(file: [u8], name: str) -> bool {
+    has_prefix(file, 38, ODS_KIND) || match extension(name) { "ods" | "ots" => true, _ => false }
+}
+
+pub fn open_ods(file: [u8], sheet: u64) -> Doc {
+    let opts = zip.Options.default()
+    opts.max_archive_bytes = 4_294_967_296
+    opts.max_entry_bytes = 1_073_741_824
+    opts.max_inflated_bytes = 1_099_511_627_776
+    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "OpenDocument", std.text.show(e)) } }
+    try { ods_table(archive, opts, sheet)? } catch { WorkbookError.Bad(why) => damaged(file, "OpenDocument", why) }
+}
+
+priv fn ods_table(a: zip.Archive, opts: zip.Options, sheet: u64) -> Doc fails { WorkbookError } {
+    if odf_locked(a, opts) { fail WorkbookError.Bad("it is locked with a password") }
+    let content = part(a, opts, "content.xml")?
+    let read = ods_sheet(content, sheet)?
+    if read.names.len() == 0 { fail WorkbookError.Bad("it has no sheets") }
+    let at = std.num.min(sheet, read.names.len() - 1)
+    if at != sheet { read = ods_sheet(content, at)? }
+    let OdsRead { names, cells } = move read
+    let d = Placed.finish(move cells, "OpenDocument table")
+    d.sheets = move names
+    d.sheet = at
+    d
+}
+
+/// Whether the parts are encrypted. The list of parts itself never is.
+priv fn odf_locked(a: zip.Archive, opts: zip.Options) -> bool {
+    let list = try { a.bytes("META-INF/manifest.xml", opts)? } catch { _e => { return false } }
+    std.bytes.find(list, 0, list.len(), b"encryption-data") < list.len()
+}
+
+priv struct OdsRead { names: Vec<str>, cells: Placed }
+
+/// Reads the names of all sheets and the cells of one of them.
+priv fn ods_sheet(content: [u8], sheet: u64) -> OdsRead fails { WorkbookError } {
+    let names: Vec<str> = []
+    let cells = Placed.new()
+    // Cells also stand in the list of changes, before the sheets, and in tables inside of a cell.
+    let depth = 0u64
+    let (row, column) = (0u64, 0u64)
+    let (rows, columns) = (1u64, 1u64)
+    let first = 0u64
+    let in_cell = false
+    // Comments and drawings in a cell have texts that aren't the cell's.
+    let aside = 0u64
+    let value = ""
+    let shown = false
+    let said = std.bytes.Bytes.new()
+    let paragraphs = 0u64
+    scan(content, { buf, t =>
+        let start = t.kind is .StartTag
+        let single = t.kind is .EmptyTag
+        let end = t.kind is .EndTag
+        if start || single || end {
+            let name = std.text.from_utf8_lossy(buf[t.name_start..t.name_end])
+            match name {
+                "table:table" => {
+                    if start {
+                        if depth == 0 { names.push(ods_attr(buf, t, "table:name")); row = 0 }
+                        depth += 1
+                    } else if end && depth > 0 { depth -= 1 } else if single && depth == 0 { names.push(ods_attr(buf, t, "table:name")) }
+                }
+                "office:annotation" | "draw:frame" | "draw:g" | "draw:custom-shape" | "table:shapes" => { if start { aside += 1 } else if end && aside > 0 { aside -= 1 } }
+                _ if depth != 1 || aside > 0 || names.len() != sheet + 1 => {}
+                "table:table-row" => {
+                    if !end { column = 0; first = cells.cells.len(); rows = ods_count(buf, t, "table:number-rows-repeated") }
+                    if !start {
+                        cells.repeat(first, rows - 1)
+                        row += rows
+                    }
+                }
+                "table:table-cell" | "table:covered-table-cell" => {
+                    if !end {
+                        columns = ods_count(buf, t, "table:number-columns-repeated")
+                        let (v, there) = ods_value(buf, t)
+                        value = v
+                        shown = there
+                        said.clear()
+                        paragraphs = 0
+                        in_cell = start
+                    }
+                    if !start {
+                        in_cell = false
+                        if shown || said.len() == 0 { cells.put(row, column, std.bytes.of_str(value), columns) } else { cells.put(row, column, said.view_of(), columns) }
+                        column += columns
+                    }
+                }
+                "text:p" | "text:h" => { if in_cell && !end { if paragraphs > 0 { said.push_byte('\n') }; paragraphs += 1 } }
+                "text:s" => { if in_cell && !end { for i in 0..std.num.min(ods_count(buf, t, "text:c"), 1000) { said.push_byte(' ') } } }
+                "text:tab" => { if in_cell && !end { said.push_byte('\t') } }
+                "text:line-break" => { if in_cell && !end { said.push_byte('\n') } }
+                _ => {}
+            }
+        } else if t.kind is .Text && in_cell && aside == 0 && paragraphs > 0 { said.push_str(xml.decode(t.content(buf))) }
+    })?
+    OdsRead { names: move names, cells: move cells }
+}
+
+/// By the whole name, as `calcext:value-type` stands beside `office:value-type`.
+priv fn ods_attr(buf: [u8], t: xml.Token, name: str) -> str {
+    if t.attr_qualified(buf, name) is .Some(v) { v.value(buf) } else { "" }
+}
+
+priv fn ods_count(buf: [u8], t: xml.Token, name: str) -> u64 { std.num.clamp(whole(ods_attr(buf, t, name)), 1, 4_000_000_000) }
+
+/// The value that a cell keeps beside its text, and whether to show it instead of the text.
+priv fn ods_value(buf: [u8], t: xml.Token) -> (str, bool) {
+    match ods_attr(buf, t, "office:value-type") {
+        "float" | "currency" => { let v = ods_attr(buf, t, "office:value"); let there = v != ""; (v, there) }
+        "percentage" => {
+            let v = ods_attr(buf, t, "office:value")
+            let n = try { std.num.parse_f64(v)? } catch { _e => { return (v, false) } }
+            ("${dec(n * 100.0)}%", true)
+        }
+        "date" => {
+            let v = ods_attr(buf, t, "office:date-value").replace("T", " ")
+            let there = v != ""
+            let whole_seconds = if v.contains(".") { v.split(".")[0].clone() } else { v }
+            (if whole_seconds.ends_with(" 00:00:00") { whole_seconds[0..whole_seconds.len() - 9].clone() } else { whole_seconds }, there)
+        }
+        "time" => { let v = ods_time(ods_attr(buf, t, "office:time-value")); let there = v != ""; (v, there) }
+        "boolean" => { let v = ods_attr(buf, t, "office:boolean-value"); (if v == "true" { "TRUE" } else { "FALSE" }, v != "") }
+        "string" => (ods_attr(buf, t, "office:string-value"), false)
+        _ => ("", false)
+    }
+}
+
+/// `PT14H30M05.5S` as `14:30:05`.
+priv fn ods_time(v: str) -> str {
+    if !v.contains("PT") { return "" }
+    let parts = [0u64, 0, 0]
+    let n = 0u64
+    let fraction = false
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if b == '.' || b == ',' { fraction = true }
+        if b >= '0' && b <= '9' && !fraction && n < 100_000_000 { n = n * 10 + (b - '0').to_u64() }
+        let which = match b { 'H' => 0u64, 'M' => 1, 'S' => 2, _ => 3 }
+        if which < 3 { parts[which] = n; n = 0; fraction = false }
+    }
+    "${if v.starts_with("-") { "-" } else { "" }}${two(parts[0])}:${two(parts[1])}:${two(parts[2])}"
+}

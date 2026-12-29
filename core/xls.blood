@@ -1,0 +1,260 @@
+/// Workbooks of Excel 97 to 2003 (`.xls`): records of type, length and data in a compound file.
+namespace viewcore
+
+priv const XLS_OLD: str = "it was saved by Excel 95 or older. Excel or LibreOffice can save it as .xlsx"
+priv const XLS_LOCKED: str = "it is locked with a password"
+priv const XLS_CONTINUE: u64 = 0x3c
+
+/// A record's type and where its data is. `whole` is false when the file ends in it.
+@derive(Copy)
+priv struct XlsRecord { ty: u64, from: u64, end: u64, whole: bool }
+
+priv struct XlsSheet { name: str, at: u64 }
+
+/// The strings that the cells of all sheets share.
+priv struct XlsStrings { bytes: std.bytes.Bytes, ends: Vec<u64> }
+
+pub fn is_xls_name(name: str) -> bool { match extension(name) { "xls" | "xlt" => true, _ => false } }
+
+/// The workbook in a compound file, or `None` when it holds something else.
+pub fn open_xls(file: [u8], name: str, sheet: u64) -> Option<Doc> {
+    let excel = is_xls_name(name)
+    if !is_ole(file) {
+        // Before Excel 5 the records were a file of their own.
+        let bare = excel && file.len > 8 && file[0] == 9 && (file[1] == 0 || file[1] == 2 || file[1] == 4 || file[1] == 8) && file[3] == 0
+        return if bare { .Some(damaged(file, "Excel", XLS_OLD)) } else { .None }
+    }
+    let o = try { Ole.open(file)? } catch { OfficeError.Bad(why) => { return if excel { .Some(damaged(file, "Excel", why)) } else { .None } } }
+    let table = excel || extension(name).starts_with("xl")
+    if o.has("EncryptedPackage") && table { return .Some(damaged(file, "Excel", XLS_LOCKED)) }
+    let .Some(book) = o.stream(file, "Workbook") else {
+        if o.has("Book") { return .Some(damaged(file, "Excel", XLS_OLD)) }
+        return if excel { .Some(damaged(file, "Excel", "there is no workbook in it")) } else { .None }
+    }
+    .Some(try { xls_table(book, sheet)? } catch { OfficeError.Bad(why) => damaged(file, "Excel", why) })
+}
+
+priv fn xls_record(b: [u8], at: u64) -> Option<XlsRecord> {
+    if at + 4 > b.len { return .None }
+    let end = at + 4 + u16_at(b, at + 2)
+    .Some(XlsRecord { ty: u16_at(b, at), from: at + 4, end: std.num.min(end, b.len), whole: end <= b.len })
+}
+
+priv fn xls_table(b: [u8], sheet: u64) -> Doc fails { OfficeError } {
+    let .Some(start) = xls_record(b, 0) else { fail OfficeError.Bad("the file is damaged or cut short") }
+    if start.ty != 0x809 || start.end - start.from < 4 { fail OfficeError.Bad(if start.ty & 0xff == 9 { XLS_OLD } else { "the file is damaged" }) }
+    if u16_at(b, start.from) < 0x600 { fail OfficeError.Bad(XLS_OLD) }
+
+    let sheets: Vec<XlsSheet> = []
+    let strings = XlsStrings { bytes: std.bytes.Bytes.new(), ends: [] }
+    let from_1904 = false
+    let codes: Map<u64, bool> = Map.new()
+    let formats: Vec<u64> = []
+    let at = start.end
+    let cut = true
+    while xls_record(b, at) is .Some(r) {
+        if !r.whole { break }
+        at = r.end
+        let len = r.end - r.from
+        match r.ty {
+            0x0a => { cut = false; break }
+            0x2f => { fail OfficeError.Bad(XLS_LOCKED) }
+            0x22 => { if len >= 2 { from_1904 = u16_at(b, r.from) == 1 } }
+            // Charts and macros are in the list too.
+            0x85 => { if len >= 8 && b[r.from + 5] & 15 == 0 {
+                let t = XlsText { at: r.from + 6, end: r.end }
+                sheets.push(XlsSheet { name: t.string(b, 1), at: u32_at(b, r.from) })
+            } }
+            0x41e => { if len >= 5 {
+                let t = XlsText { at: r.from + 2, end: r.end }
+                codes.insert(u16_at(b, r.from), is_date_format(t.string(b, 2)))
+            } }
+            0xe0 => { if len >= 4 { formats.push(u16_at(b, r.from + 2)) } }
+            0xfc => { if len >= 8 { at = xls_strings(b, r, mut strings) } }
+            _ => {}
+        }
+    }
+    if sheets.len() == 0 { fail OfficeError.Bad(if cut { "the file is damaged or cut short" } else { "it has no sheets with cells" }) }
+    let dates = [codes.lookup(f) ?? is_date_id(f) for f in formats]
+    let which = std.num.min(sheet, sheets.len() - 1)
+    let cells = Placed.new()
+    let whole = xls_cells(b, sheets[which].at, strings, dates, from_1904, mut cells)
+    let d = cells.finish("Excel 97")
+    if (cut || !whole) && d.note == "" { d.note = "This file is damaged or cut short, so cells can be missing." }
+    d.sheets = [s.name.clone() for s in sheets]
+    d.sheet = which
+    d
+}
+
+/// Returns where the records after the strings start.
+priv fn xls_strings(b: [u8], r: XlsRecord, mut out: XlsStrings) -> u64 {
+    let t = XlsText { at: r.from + 8, end: r.end }
+    let left = u32_at(b, r.from + 4)
+    while left > 0 && t.more(b) {
+        t.string_into(b, 2, mut out.bytes)
+        out.ends.push(out.bytes.len())
+        left -= 1
+    }
+    t.end
+}
+
+/// Reads the cells of the sheet at `start`. Returns whether it got to the sheet's end.
+priv fn xls_cells(b: [u8], start: u64, strings: XlsStrings, dates: Vec<bool>, from_1904: bool, mut out: Placed) -> bool {
+    let at = start
+    // Charts in a sheet are written as sheets of their own, with their own numbers.
+    let depth = 0u64
+    let waiting: Option<(u64, u64)> = .None
+    while xls_record(b, at) is .Some(r) {
+        if !r.whole || (depth == 0 && r.ty != 0x809) { return false }
+        at = r.end
+        if r.ty == 0x809 { depth += 1; continue }
+        if r.ty == 0x0a {
+            depth -= 1
+            if depth == 0 { return true }
+            continue
+        }
+        if depth > 1 { continue }
+        let len = r.end - r.from
+        if r.ty == 0x207 {
+            if waiting is .Some((row, column)) { if len >= 3 {
+                let t = XlsText { at: r.from, end: r.end }
+                out.put(row, column, std.bytes.of_str(t.string(b, 2)), 1)
+            } }
+            waiting = .None
+            continue
+        }
+        if len < 6 { continue }
+        let (row, column) = (u16_at(b, r.from), u16_at(b, r.from + 2))
+        let style = u16_at(b, r.from + 4)
+        match r.ty {
+            0x203 => { if len >= 14 { out.put(row, column, std.bytes.of_str(xls_number(b, r.from + 6, style, dates, from_1904)), 1) } }
+            0x27e => { if len >= 10 { out.put(row, column, std.bytes.of_str(xls_packed(u32_at(b, r.from + 6), style, dates, from_1904)), 1) } }
+            0xbd => {
+                for i in 0..(len - 6) / 6 {
+                    let one = r.from + 4 + i * 6
+                    out.put(row, column + i, std.bytes.of_str(xls_packed(u32_at(b, one + 2), u16_at(b, one), dates, from_1904)), 1)
+                }
+            }
+            0xfd => { if len >= 10 {
+                let n = u32_at(b, r.from + 6)
+                if n < strings.ends.len() {
+                    let from = if n == 0 { 0u64 } else { strings.ends[n - 1] }
+                    out.put(row, column, strings.bytes.view_of()[from..strings.ends[n]], 1)
+                }
+            } }
+            0x204 | 0xd6 => { if len >= 9 {
+                let t = XlsText { at: r.from + 6, end: r.end }
+                out.put(row, column, std.bytes.of_str(t.string(b, 2)), 1)
+            } }
+            0x205 => { if len >= 8 { out.put(row, column, std.bytes.of_str(if b[r.from + 7] != 0 { xls_error(b[r.from + 6]) } else { xls_bool(b[r.from + 6]) }), 1) } }
+            0x06 => { if len >= 14 {
+                let v = r.from + 6
+                waiting = .None
+                if u16_at(b, v + 6) != 0xffff { out.put(row, column, std.bytes.of_str(xls_number(b, v, style, dates, from_1904)), 1) } else {
+                    match b[v] {
+                        0 => waiting = .Some((row, column))
+                        1 => out.put(row, column, std.bytes.of_str(xls_bool(b[v + 2])), 1)
+                        2 => out.put(row, column, std.bytes.of_str(xls_error(b[v + 2])), 1)
+                        _ => {}
+                    }
+                }
+            } }
+            _ => {}
+        }
+    }
+    false
+}
+
+priv fn xls_bool(v: u8) -> str { if v == 0 { "FALSE" } else { "TRUE" } }
+
+priv fn xls_error(code: u8) -> str {
+    match code {
+        0 => "#NULL!", 7 => "#DIV/0!", 0x0f => "#VALUE!", 0x17 => "#REF!", 0x1d => "#NAME?", 0x24 => "#NUM!", 0x2a => "#N/A"
+        _ => "#ERROR"
+    }
+}
+
+priv fn xls_number(b: [u8], at: u64, style: u64, dates: Vec<bool>, from_1904: bool) -> str {
+    xls_shown(std.f64.from_bits(std.bytes.load_u64_le(b, at)), style, dates, from_1904)
+}
+
+/// A number in 30 bits: a whole one, or the upper part of a longer one. Either can be hundredths.
+priv fn xls_packed(v: u64, style: u64, dates: Vec<bool>, from_1904: bool) -> str {
+    let upper = v & 0xffff_fffc
+    let n = if v & 2 == 0 { std.f64.from_bits(upper << 32) } else { (upper >> 2).to_f64() - (if upper >> 31 == 1 { 1_073_741_824.0 } else { 0.0 }) }
+    xls_shown(if v & 1 == 1 { n / 100.0 } else { n }, style, dates, from_1904)
+}
+
+priv fn xls_shown(n: f64, style: u64, dates: Vec<bool>, from_1904: bool) -> str {
+    if style < dates.len() && dates[style] && std.f64.is_finite(n) { return date_text(n, from_1904) }
+    if n > -1.0e15 && n < 1.0e15 && std.f64.trunc(n) == n { "${n.to_i64()}" } else { "${n}" }
+}
+
+// Strings ----------------------------------------------------------------------------------------
+
+/// Reads through a record and the ones that continue it.
+@derive(Copy)
+priv struct XlsText { at: u64, end: u64 }
+
+/// Whether there is a byte to read, here or in the next record.
+priv fn XlsText.more(mut t: XlsText, b: [u8]) -> bool {
+    while t.at >= t.end {
+        let .Some(r) = xls_record(b, t.end) else { return false }
+        if r.ty != XLS_CONTINUE { return false }
+        t.at = r.from
+        t.end = r.end
+    }
+    true
+}
+
+/// A number of `size` bytes, with zeros for those that are missing.
+priv fn XlsText.number(mut t: XlsText, b: [u8], size: u64) -> u64 {
+    let out = 0u64
+    for i in 0..size {
+        if !t.more(b) { return out }
+        out = out | b[t.at].to_u64() << (i * 8)
+        t.at += 1
+    }
+    out
+}
+
+priv fn XlsText.skip(mut t: XlsText, b: [u8], count: u64) {
+    let left = count
+    while left > 0 && t.more(b) {
+        let n = std.num.min(left, t.end - t.at)
+        t.at += n
+        left -= n
+    }
+}
+
+/// A string after its length, which is a number of `size` bytes.
+priv fn XlsText.string(mut t: XlsText, b: [u8], size: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    t.string_into(b, size, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn XlsText.string_into(mut t: XlsText, b: [u8], size: u64, mut out: std.bytes.Bytes) {
+    let left = t.number(b, size)
+    let flags = t.number(b, 1)
+    let runs = if flags & 8 != 0 { t.number(b, 2) } else { 0 }
+    let extra = if flags & 4 != 0 { t.number(b, 4) } else { 0 }
+    let wide = flags & 1 != 0
+    let high = 0u32
+    while left > 0 {
+        if t.at >= t.end {
+            if !t.more(b) { break }
+            // The rest can be of another width.
+            wide = b[t.at] & 1 != 0
+            t.at += 1
+            continue
+        }
+        if wide && t.end - t.at == 1 { t.at = t.end; continue }
+        push_utf16(mut out, if wide { std.bytes.load_u16_le(b, t.at).to_u32() } else { b[t.at].to_u32() }, mut high)
+        t.at += if wide { 2 } else { 1 }
+        left -= 1
+    }
+    if high != 0 { push_scalar(mut out, 0xfffd) }
+    // Formatting, and how Japanese text is said.
+    t.skip(b, runs * 4 + extra)
+}
