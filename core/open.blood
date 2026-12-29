@@ -56,7 +56,7 @@ priv fn open_text(file: [u8], name: str) -> Doc {
 /// Every format whose own signature or directory says what it is.
 priv fn container(file: [u8], name: str, sheet: u64) -> Option<Doc> {
     if has_prefix(file, 0, b"SQLite format 3\x00") { return .Some(open_sqlite(file, sheet)) }
-    if has_prefix(file, 0, b"PAR1") { return .Some(open_parquet(file)) }
+    if has_prefix(file, 0, b"PAR1") || has_prefix(file, 0, b"PARE") { return .Some(open_parquet(file)) }
     if is_zip(file) { return .Some(open_zip(file, name, sheet)) }
     if is_tar(file) { return .Some(open_tar(file)) }
     .None

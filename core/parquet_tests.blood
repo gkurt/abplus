@@ -1,0 +1,164 @@
+namespace viewcore
+
+priv fn from_hex(s: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let _ = try { b.push_hex_decoded(s)? } catch { _e => 0u64 }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Three rows of a number and a list of text, written by pyarrow: 7 and ["a", null], null and [],
+/// 9 and null.
+priv const SMALL: str = "504152311506151415145c150615021506150015041500121c000000030507000000090000001506151415145c150815061506150015061504121c0000000302031b0001000000611504195c35001806736368656d611504001502250218016e00350218016c150215064c3c000000350418046c697374150200150c25021807656c656d656e7425004c1c0000001606191c192c26001c1502192506001918016e15001606164416442608491c150015001502003c29061926020400000026001c150c192506001938016c046c69737407656c656d656e741500160816441644264c491c150015001502003c16021926060219460202020200000016880116062608168801002820706172717565742d6370702d6172726f772076657273696f6e2032372e302e30192c1c00001c000000e900000050415231"
+
+priv fn row(d: Doc, file: [u8], r: u64) -> str {
+    let rec = Record.new()
+    d.read(file, r, mut rec)
+    let cells: Vec<str> = []
+    for c in 0..rec.len() { cells.push(std.text.from_utf8_lossy(rec.field(c))) }
+    std.text.join(cells, "|")
+}
+
+test "a parquet file is a table of its rows" {
+    let f = from_hex(SMALL)
+    let d = open(f, "x.parquet", 0)
+    assert d.kind == Kind.Table
+    assert d.format == "Parquet"
+    assert d.note == ""
+    assert d.total(f) == 3
+    assert d.columns[0].name == "n"
+    assert d.columns[0].numeric
+    assert !d.columns[1].numeric
+    assert row(d, f, 0) == "7|[\"a\",null]"
+    assert row(d, f, 1) == "|[]"
+    assert row(d, f, 2) == "9|"
+}
+
+test "a parquet file sorts and filters" {
+    let f = from_hex(SMALL)
+    let d = open(f, "x.parquet", 0)
+    d.arrange(f, "", 0, .Down)
+    assert d.source_row(0) == 2
+    assert d.source_row(2) == 1
+    d.arrange(f, "A", 0, .None)
+    assert d.shown(f) == 1
+    assert d.source_row(0) == 0
+}
+
+test "a cut off parquet file says so" {
+    let f = from_hex(SMALL)
+    let d = open(f.view_of()[..f.len() - 20], "x.parquet", 0)
+    assert d.note.contains("its end is missing")
+    let e = open(b"PARE00000000PARE", "x.parquet", 0)
+    assert e.note.contains("it is encrypted")
+}
+
+test "a parquet file with any byte changed never stops the reader" {
+    let whole = from_hex(SMALL)
+    for i in 4..whole.len() - 4 {
+        for b in [0u8, 1, 127, 255] {
+            let f = whole.clone()
+            f[i] = b
+            let d = open(f, "x.parquet", 0)
+            for r in 0..std.num.min(d.total(f), 5) { assert row(d, f, r).len() < 10_000 }
+        }
+    }
+}
+
+priv fn runs(d: [u8], width: u64, count: u64) -> str {
+    let out: Vec<u32> = []
+    try { read_runs(d, width, count, mut out)? } catch { ParquetError.Bad(_) => { return "damaged" } }
+    let parts: Vec<str> = []
+    for v in out { parts.push("${v}") }
+    std.text.join(parts, " ")
+}
+
+test "runs and packed numbers" {
+    // The example of the format's description: 0 to 7 in 3 bits each.
+    assert runs(b"\x03\x88\xc6\xfa", 3, 8) == "0 1 2 3 4 5 6 7"
+    assert runs(b"\x08\x05\x03\x88\xc6\xfa", 3, 7) == "5 5 5 5 0 1 2"
+    assert runs(b"\x03\x88", 3, 8) == "damaged"
+    assert runs(b"\x08", 3, 4) == "damaged"
+}
+
+test "levels from the first writers" {
+    let out: Vec<u32> = []
+    let ok = try { read_old_levels(b"\x05\x39\x77", 3, 8, mut out)?; true } catch { ParquetError.Bad(_) => false }
+    assert ok
+    for i in 0..8u64 { assert out[i] == i.to_u32() }
+}
+
+test "differences" {
+    // 1 to 5, and 7 5 3 1 2 3 4 5, from the format's description.
+    let at = 0u64
+    let a = try { read_deltas(b"\x80\x01\x04\x05\x02\x02\x00\x00\x00\x00", mut at, 5)? } catch { ParquetError.Bad(_) => { let none: Vec<i64> = []; none } }
+    assert a.len() == 5
+    assert a[4] == 5
+    at = 0
+    let b = try { read_deltas(b"\x80\x01\x04\x08\x0e\x03\x02\x00\x00\x00\xc0\x3f\x00\x00\x00\x00\x00\x00", mut at, 8)? } catch { ParquetError.Bad(_) => { let none: Vec<i64> = []; none } }
+    assert b.len() == 8
+    assert b[3] == 1
+    assert b[7] == 5
+}
+
+test "the three ways to write the old LZ4" {
+    let text = b"to be or not to be, to be or not to be, to be or not to be"
+    let block = try { lz4.compress_block(text)? } catch { _e => { let none: Vec<u8> = []; none } }
+    let framed = lz4.compress_frame(text)
+    let hadoop: Vec<u8> = []
+    hadoop.push_u32_be(text.len().to_u32())
+    hadoop.push_u32_be(block.len().to_u32())
+    hadoop.push_bytes(block)
+    for packed in [block, framed, hadoop] {
+        let out: Vec<u8> = []
+        assert old_lz4(packed, text.len(), mut out)
+        assert out.view_of() == text[..]
+    }
+}
+
+priv fn shown_as(form: Form, v: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    push_value(form, v, mut b)
+    std.text.from_utf8_lossy(b)
+}
+
+priv fn long(n: i64) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_u64_le(n.to_u64())
+    v
+}
+
+test "days and times" {
+    let day = std.bytes.Bytes.new()
+    push_day(-719_529, mut day)
+    assert std.text.from_utf8_lossy(day) == "-0001-12-31"
+    let ms = Form.Stamp { per_second: 1000, utc: true }
+    assert shown_as(ms, long(-1)) == "1969-12-31 23:59:59.999 UTC"
+    assert shown_as(ms, long(1_798_554_600_000)) == "2026-12-29 14:30:00 UTC"
+    // The ends of what fits must not overflow.
+    assert shown_as(.Stamp { per_second: 1_000_000_000, utc: false }, long(std.i64.MIN)) == "1677-09-21 00:12:43.145224192"
+    assert shown_as(ms, long(std.i64.MIN)).len() > 0
+    assert shown_as(.Time { per_second: 1_000_000 }, long(3_600_000_500)) == "01:00:00.000500"
+    assert shown_as(.OldStamp, b"\x00\x00\x00\x00\x00\x00\x00\x00\x8c\x3d\x25\x00") == "1970-01-01 00:00:00"
+    assert shown_as(.Interval, b"\x01\x00\x00\x00\x02\x00\x00\x00\xe8\x03\x00\x00") == "1 months 2 days 00:00:01"
+}
+
+test "decimals of any length" {
+    let two = Form.Decimal { scale: 2, little: false }
+    assert shown_as(two, b"\x00") == "0.00"
+    assert shown_as(two, b"\xff") == "-0.01"
+    assert shown_as(two, b"\x80") == "-1.28"
+    assert shown_as(.Decimal { scale: 0, little: false }, b"\x01\x00\x00\x00\x00\x00\x00\x00\x00") == "18446744073709551616"
+    assert shown_as(.Decimal { scale: 3, little: true }, long(-1500)) == "-1.500"
+    let most = std.Vec.filled<u8>(64, 255)
+    most[0] = 127
+    assert shown_as(.Decimal { scale: 100, little: false }, most).len() == 155
+}
+
+test "bytes, and text in quotes" {
+    assert shown_as(.Bytes, b"\x00\xff") == "00ff"
+    assert shown_as(.Bytes, std.Vec.filled<u8>(65, 0)) == "65 bytes"
+    assert shown_as(.Uuid, b"0123456789abcdef") == "30313233-3435-3637-3839-616263646566"
+    let b = std.bytes.Bytes.new()
+    push_quoted(b"a\"\\\n\x01", mut b)
+    assert std.text.from_utf8_lossy(b) == "\"a\\\"\\\\\\n\\u0001\""
+}

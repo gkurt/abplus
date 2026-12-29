@@ -258,13 +258,13 @@ static NSData *table(Input *in, NSData *data, BOOL cut) {
         BOOL n = take(&r, 1) != 0;
         if (c < MAX_COLUMNS) { [names addObject:column]; numeric[c] = n; }
     }
-    BOOL archive = [format containsString:@"archive"], parquet = [format hasPrefix:@"Parquet"];
-    NSString *what = archive ? @"item" : parquet ? @"column" : @"row";
+    BOOL archive = [format containsString:@"archive"];
+    NSString *what = archive ? @"item" : @"row";
     NSMutableArray *about = [NSMutableArray array];
     if (cut) [about addObject:[NSString stringWithFormat:@"The first %@", many(MIN(total, MAX_ROWS), what)]];
     else if (total > MAX_ROWS) [about addObject:[NSString stringWithFormat:@"The first %d of %@", MAX_ROWS, many(total, what)]];
     else [about addObject:many(total, what)];
-    if (!archive && !parquet) [about addObject:width > MAX_COLUMNS ? [NSString stringWithFormat:@"the first %d of %@", MAX_COLUMNS, many(width, @"column")] : many(width, @"column")];
+    if (!archive) [about addObject:width > MAX_COLUMNS ? [NSString stringWithFormat:@"the first %d of %@", MAX_COLUMNS, many(width, @"column")] : many(width, @"column")];
     [about addObject:size_text(in.size)];
     NSMutableData *page = start([in format:format], [about componentsJoinedByString:@" · "]);
     // Where the start of a file stops says nothing about the file.
@@ -279,7 +279,7 @@ static NSData *table(Input *in, NSData *data, BOOL cut) {
             Reader f = field(&r);
             if (c >= names.count) continue;
             ab_markup(page, numeric[c] ? "<td class=r>" : "<td>");
-            if ((archive || parquet) && numeric[c]) escape_string(page, size_text(string(f).longLongValue));
+            if (archive && numeric[c]) escape_string(page, size_text(string(f).longLongValue));
             else ab_escape(page, f.at, f.end - f.at, MAX_CELL);
         }
     }

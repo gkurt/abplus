@@ -23,6 +23,8 @@ pub enum Source {
     Lines { starts: Vec<u64> }
     /// Cells built while opening. `ends[i]` is where cell `i` stops in `bytes`.
     Cells { bytes: Vec<u8>, ends: Vec<u64> }
+    /// Rows of the document's `parquet`.
+    Parquet
     /// A dump of 16 bytes a row.
     Hex
     /// Nothing to list.
@@ -47,10 +49,11 @@ pub struct Doc {
     /// Tables in a database or sheets in a workbook, and the one shown.
     pub sheets: Vec<str>
     pub sheet: u64
+    pub parquet: Option<Parquet>
 }
 
 pub fn plain(kind: Kind, format: str, move source: Source) -> Doc {
-    Doc { kind, format: format.clone(), note: "", columns: [], source: move source, own: .None, order: .None, header: false, sheets: [], sheet: 0 }
+    Doc { kind, format: format.clone(), note: "", columns: [], source: move source, own: .None, order: .None, header: false, sheets: [], sheet: 0, parquet: .None }
 }
 
 /// Collects cells, row by row.
@@ -86,6 +89,7 @@ pub fn Doc.total(d: Doc, file: [u8]) -> u64 {
         .Delimited { starts, .. } => starts.len()
         .Lines { starts } => starts.len()
         .Cells { ends, .. } => if d.columns.len() == 0 { 0u64 } else { ends.len() / d.columns.len() }
+        .Parquet => if d.parquet is .Some(p) { p.total() } else { 0u64 }
         .Hex => (d.bytes(file).len + 15) / 16
         .Nothing => 0u64
     }
@@ -102,6 +106,22 @@ pub fn Doc.shown(d: Doc, file: [u8]) -> u64 {
 pub fn Doc.source_row(d: Doc, at: u64) -> u64 {
     if d.order is .Some(o) { return o[at].to_u64() }
     at
+}
+
+/// Rows that a filter or a sort goes through.
+pub fn Doc.searched(d: Doc, file: [u8]) -> u64 {
+    if d.parquet is .Some(p) { return p.searched }
+    d.total(file)
+}
+
+/// Gets rows `from..to` of the source ready for `read`. Only a Parquet file needs it: its columns
+/// are packed apart from each other, and too large to unpack all at once.
+pub fn Doc.load(mut d: Doc, file: [u8], from: u64, to: u64) needs { std.tasks.Tasks } {
+    if std.mem.replace(mut d.parquet, .None) is .Some(p) {
+        p.trim(d.order.is_some())
+        p.load(d.bytes(file), from, to)
+        d.parquet = .Some(move p)
+    }
 }
 
 /// Reads row `r` of the source, counted without the header, into `rec`.
@@ -125,15 +145,21 @@ pub fn Doc.read(d: Doc, file: [u8], r: u64, mut rec: Record) {
                 rec.push(bytes.view_of()[from..ends[at]])
             }
         }
+        .Parquet => { if d.parquet is .Some(p) { p.read(i, mut rec) } }
         .Hex => rec.push(hex_line(data, i))
         .Nothing => {}
     }
 }
 
 /// The fields of one row, in one buffer that is reused.
-pub struct Record { priv bytes: std.bytes.Bytes, priv ends: Vec<u64> }
+pub struct Record {
+    priv bytes: std.bytes.Bytes
+    priv ends: Vec<u64>
+    /// A field that is slow to write can stop once it has this many bytes.
+    pub enough: u64
+}
 
-pub fn Record.new() -> Record { Record { bytes: std.bytes.Bytes.new(), ends: [] } }
+pub fn Record.new() -> Record { Record { bytes: std.bytes.Bytes.new(), ends: [], enough: std.u64.MAX } }
 pub fn Record.len(r: Record) -> u64 { r.ends.len() }
 pub fn Record.clear(mut r: Record) { r.bytes.clear(); r.ends.clear() }
 pub fn Record.push(mut r: Record, field: [u8]) {

@@ -225,17 +225,9 @@ pub fn date_text(serial: f64, from_1904: bool) -> str {
     if days == 0 && !from_1904 { return time }
     // Excel counts a 29 February 1900 that never was, so days before March 1900 are one off.
     let since_1970 = days.to_i64() - (if from_1904 { 24_107i64 } else if days < 60 { 25_568i64 } else { 25_569i64 })
-    // Days to a date in the proleptic Gregorian calendar, from years that start in March.
-    let z = (since_1970 + 719_468).to_u64()
-    let era = z / 146_097
-    let doe = z - era * 146_097
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    let mp = (5 * doy + 2) / 153
-    let day = doy - (153 * mp + 2) / 5 + 1
-    let month = if mp < 10 { mp + 3 } else { mp - 9 }
-    let year = yoe + era * 400 + (if month <= 2 { 1u64 } else { 0u64 })
-    let date = "${year}-${two(month)}-${two(day)}"
+    let day = std.bytes.Bytes.new()
+    push_day(since_1970, mut day)
+    let date = std.text.from_utf8_lossy(day)
     if rest == 0 { date } else { "${date} ${time}" }
 }
 

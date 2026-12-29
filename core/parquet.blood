@@ -1,0 +1,526 @@
+/// Parquet files as a table. Each column is stored by itself, in groups of rows and then in pages.
+/// Pages are unpacked when their rows are asked for, and the ones used last are kept.
+namespace viewcore
+
+/// Unpacked bytes to keep while reading along, and while rows come from all over the file.
+priv const KEPT: u64 = 268_435_456
+priv const KEPT_TO_SEARCH: u64 = 1_073_741_824
+priv const MAX_SEARCHED: u64 = 20_000_000
+priv const UNREADABLE: str = "can't be read"
+
+pub struct Parquet {
+    priv footer: Footer
+    /// For each of `footer.places`, one more than its index in `open`, or 0.
+    priv opened: Vec<u32>
+    priv open: Vec<Chunk>
+    priv kept: u64
+    /// Counts the calls to `load`, to tell which pages were used last.
+    priv now: u64
+    /// Rows that a filter or a sort goes through.
+    pub searched: u64
+}
+
+/// The pages of one column in one group, as far as they were looked at.
+priv struct Chunk {
+    place: u64
+    pages: Vec<Slice>
+    /// Where the next page header is.
+    next: u64
+    entries: u64
+    rows: u64
+    /// There are no more pages, or `why` says what is wrong with the next one.
+    done: bool
+    why: str
+    /// The header of the page with the dictionary.
+    words: Option<PageHeader>
+    dictionary: Values
+    has_dictionary: bool
+}
+
+/// One page and its rows, which are counted from the start of the group.
+priv struct Slice {
+    header: PageHeader
+    first: u64
+    rows: u64
+    /// Entries at its start that belong to the last row of the page before.
+    lead: u64
+    page: Option<Page>
+    why: str
+    used: u64
+}
+
+pub fn open_parquet(file: [u8]) -> Doc {
+    let footer = try { read_footer(file)? } catch { ParquetError.Bad(why) => { return damaged(file, "Parquet", why) } }
+    let opened = std.Vec.filled<u32>(footer.places.len(), 0)
+    let p = Parquet { footer: move footer, opened: move opened, open: [], kept: 0, now: 0, searched: 0 }
+    p.searched = p.fits()
+    // Without threads, which only the C functions can start.
+    provide { std.tasks.Tasks.Deterministic } { p.load(file, 0, std.num.min(p.total(), 200)) }
+    p.guess_text()
+    let d = plain(.Table, "Parquet", .Parquet)
+    for c in p.footer.nodes[0].children {
+        let numeric = if p.footer.nodes[c].role is .Value { leaf } { p.footer.nodes[c].rep == 0 && p.footer.leaves[leaf].form.numeric() } else { false }
+        d.columns.push(Column { name: p.footer.nodes[c].name.clone(), numeric })
+    }
+    d.note = p.trouble()
+    if p.searched < p.total() {
+        if d.note.len() > 0 { d.note.push(" ") }
+        d.note.push("This file is large, so filtering and sorting only cover its first ${grouped(p.searched)} rows.")
+    }
+    d.parquet = .Some(move p)
+    d
+}
+
+/// `1,234,567`
+priv fn grouped(n: u64) -> str {
+    let digits = "${n}"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+pub fn Parquet.total(p: Parquet) -> u64 { if p.footer.ends.len() == 0 { 0 } else { p.footer.ends[p.footer.ends.len() - 1] } }
+
+/// How many of the first rows can be kept unpacked, all columns together.
+priv fn Parquet.fits(p: Parquet) -> u64 {
+    let width = p.footer.leaves.len()
+    let room = KEPT_TO_SEARCH
+    let from = 0u64
+    for g in 0..p.footer.ends.len() {
+        let rows = p.footer.ends[g] - from
+        let size = 0u64
+        for place in p.footer.places.view_of()[g * width..(g + 1) * width] {
+            // A slot for each value, besides the values themselves.
+            size += std.num.min(place.unpacked, MAX_ROWS) + std.num.min(place.values, MAX_ROWS) * 4
+            if size > MAX_ROWS { break }
+        }
+        if size > room {
+            // The part of the group that fits. Its size is at least 4 bytes a row.
+            let part = (rows.to_f64() * (room.to_f64() / size.to_f64())).to_u64()
+            return std.num.min(from + std.num.min(part, rows), MAX_SEARCHED)
+        }
+        room -= size
+        from = p.footer.ends[g]
+    }
+    std.num.min(from, MAX_SEARCHED)
+}
+
+/// What is wrong with the first rows, if anything.
+priv fn Parquet.trouble(p: Parquet) -> str {
+    let count = 0u64
+    let first = ""
+    for c in p.open {
+        let why = c.why.clone()
+        for s in c.pages { if why.len() == 0 { why = s.why.clone() } }
+        if why.len() == 0 { continue }
+        count += 1
+        if first.len() == 0 { first = "The column ${p.leaf_name(c.place)} can't be read: ${why}." }
+    }
+    if count > 1 { first.push(if count == 2 { " Another column has a problem too." } else { " ${count - 1} more columns have problems too." }) }
+    first
+}
+
+/// The path of a leaf, such as `address.city`.
+priv fn Parquet.leaf_name(p: Parquet, place: u64) -> str {
+    let leaf = place % p.footer.leaves.len()
+    let name = ""
+    let at = 0u64
+    while p.footer.nodes[at].children.len() > 0 {
+        let next = at
+        for c in p.footer.nodes[at].children { if p.footer.nodes[c].from <= leaf && leaf < p.footer.nodes[c].to { next = c } }
+        if next == at { break }
+        at = next
+        if name.len() > 0 { name.push(".") }
+        name.push(p.footer.nodes[at].name)
+    }
+    name
+}
+
+/// Old writers don't say which bytes are text. The first page of the column decides.
+priv fn Parquet.guess_text(mut p: Parquet) {
+    for c in p.open {
+        let leaf = c.place % p.footer.leaves.len()
+        if !p.footer.leaves[leaf].unsure { continue }
+        let filled = 0u64
+        let text = true
+        for s in c.pages {
+            let .Some(page) = s.page else { continue }
+            for i in 0..std.num.min(page.entries, 200) {
+                let .Some(v) = c.value(page, i) else { continue }
+                if v.len > 0 { filled += 1 }
+                if !readable(v) { text = false }
+            }
+        }
+        if filled > 0 && text { p.footer.leaves[leaf].form = .Text }
+    }
+}
+
+priv fn readable(v: [u8]) -> bool {
+    for b in v { if b < ' ' && b != '\n' && b != '\r' && b != '\t' { return false } }
+    std.bytes.is_valid_utf8(v)
+}
+
+// Loading ----------------------------------------------------------------------------------------
+
+/// What a worker does: gets rows `from..to` of a chunk ready.
+priv struct Task { chunk: Chunk, from: u64, to: u64 }
+
+pub fn Parquet.load(mut p: Parquet, file: [u8], from: u64, to: u64) needs { std.tasks.Tasks } {
+    p.now += 1
+    let width = p.footer.leaves.len()
+    let tasks: Vec<Task> = []
+    let start = 0u64
+    for g in 0..p.footer.ends.len() {
+        let end = p.footer.ends[g]
+        if start < to && end > from && start < end {
+            let a = std.num.max(from, start) - start
+            let b = std.num.min(to, end) - start
+            for leaf in 0..width {
+                let place = g * width + leaf
+                if p.opened[place] == 0 {
+                    p.open.push(p.new_chunk(place))
+                    p.opened[place] = p.open.len().to_u32()
+                }
+                let at = p.opened[place].to_u64() - 1
+                if p.open[at].ready(a, b, p.now) { continue }
+                tasks.push(Task { chunk: std.mem.replace(mut p.open[at], no_chunk(place)), from: a, to: b })
+            }
+        }
+        start = end
+        if start >= to { break }
+    }
+    if tasks.len() == 0 { return }
+    let footer = p.footer
+    let now = p.now
+    if tasks.len() == 1 { tasks[0].run(file, footer, now) } else {
+        std.tasks.par_for_chunks_mut(mut tasks.view_of_mut(), 1, { (_i: u64, mut t: [Task]) -> () => t[0].run(file, footer, now) })
+    }
+    for t in move tasks {
+        let at = p.opened[t.chunk.place].to_u64() - 1
+        p.open[at] = move t.chunk
+    }
+    p.kept = 0
+    for c in p.open { p.kept += c.size() }
+}
+
+/// Lets go of what wasn't used by the last two loads, when too much is kept.
+pub fn Parquet.trim(mut p: Parquet, arranged: bool) {
+    // `fits` can guess too low, so there is some room to spare.
+    let most = if arranged { KEPT_TO_SEARCH * 2 } else { KEPT }
+    if p.kept <= most { return }
+    let now = p.now
+    p.kept = 0
+    let stay: Vec<Chunk> = []
+    for c in move std.mem.take(mut p.open) {
+        for s in mut c.pages { if s.used + 1 < now { s.page = .None } }
+        let used = false
+        for s in c.pages { if s.used + 1 >= now { used = true } }
+        if !used { p.opened[c.place] = 0; continue }
+        p.kept += c.size()
+        stay.push(move c)
+        p.opened[stay[stay.len() - 1].place] = stay.len().to_u32()
+    }
+    p.open = move stay
+}
+
+priv fn no_chunk(place: u64) -> Chunk {
+    Chunk { place, pages: [], next: 0, entries: 0, rows: 0, done: true, why: "", words: .None, dictionary: Values.none(), has_dictionary: false }
+}
+
+priv fn Parquet.new_chunk(p: Parquet, place: u64) -> Chunk {
+    let at = p.footer.places[place]
+    let c = no_chunk(place)
+    c.next = at.from
+    c.why = match at.trouble {
+        .None => if codec_known(at.codec) { "" } else { "it is compressed with ${codec_name(at.codec)}, which AB+ can't unpack" }
+        .Encrypted => "it is encrypted"
+        .Elsewhere => "its values are in another file"
+        .Missing => "its description is missing"
+    }
+    c.done = c.why.len() > 0
+    c
+}
+
+priv fn Chunk.size(c: Chunk) -> u64 {
+    let n = c.pages.len() * std.mem.size_of<Slice>()
+    for s in c.pages { if s.page is .Some(page) { n += page.size() } }
+    n + c.dictionary.size()
+}
+
+/// Whether nothing is left to do for rows `a..b`. Marks their pages as used.
+priv fn Chunk.ready(mut c: Chunk, a: u64, b: u64, now: u64) -> bool {
+    if !c.done && c.rows <= b { return false }
+    let i = c.page_of(a)
+    while i < c.pages.len() && c.pages[i].needed(b) {
+        c.pages[i].used = now
+        if c.pages[i].page.is_none() && c.pages[i].why.len() == 0 { return false }
+        i += 1
+    }
+    true
+}
+
+/// The last page that starts at row `r` or before it and has rows of its own.
+priv fn Chunk.page_of(c: Chunk, r: u64) -> u64 {
+    let low = 0u64
+    let high = c.pages.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if c.pages[mid].first + c.pages[mid].rows > r { high = mid } else { low = mid + 1 }
+    }
+    low
+}
+
+/// Whether a page has rows before row `b`, or goes on with the last of them.
+priv fn Slice.needed(s: Slice, b: u64) -> bool { s.first < b || (s.first == b && s.lead > 0) }
+
+priv fn Task.run(mut t: Task, file: [u8], footer: Footer, now: u64) {
+    let c = std.mem.replace(mut t.chunk, no_chunk(t.chunk.place))
+    let place = footer.places[c.place]
+    let leaf = footer.leaves[c.place % footer.leaves.len()]
+    // The page after the last row tells whether that row goes on.
+    while !c.done && c.rows <= t.to {
+        try { c.look_ahead(file, place, leaf, t.from, now)? } catch { ParquetError.Bad(why) => { c.done = true; c.why = why.clone() } }
+    }
+    let i = c.page_of(t.from)
+    while i < c.pages.len() && c.pages[i].needed(t.to) {
+        c.pages[i].used = now
+        if c.pages[i].page.is_none() && c.pages[i].why.len() == 0 {
+            try { let page = c.unpack_page(file, c.pages[i].header, place, leaf)?; c.pages[i].page = .Some(move page) } catch {
+                ParquetError.Bad(why) => c.pages[i].why = why.clone()
+            }
+        }
+        i += 1
+    }
+    t.chunk = move c
+}
+
+/// Finds the next page and its rows.
+priv fn Chunk.look_ahead(mut c: Chunk, file: [u8], place: Stored, leaf: Leaf, from: u64, now: u64) fails { ParquetError } {
+    if c.entries >= place.values || c.next >= place.to { c.done = true; return }
+    let h = read_page_header(file, c.next, place.to)?
+    c.next = h.at + h.packed
+    if h.kind is .Dictionary && c.pages.len() == 0 { c.words = .Some(h); return }
+    if !(h.kind is .Data) && !(h.kind is .DataV2) { return }
+    c.entries += h.values
+    let s = Slice { header: h, first: c.rows, rows: h.values, lead: 0, page: .None, why: "", used: 0 }
+    // Only the levels say how many rows a page of a column that repeats has.
+    if leaf.rep > 0 {
+        let page = c.unpack_page(file, h, place, leaf)?
+        s.rows = page.starts.len()
+        s.lead = if s.rows > 0 { page.starts[0].to_u64() } else { page.entries }
+        if c.rows + s.rows > from { s.page = .Some(move page); s.used = now }
+    }
+    c.rows += s.rows
+    c.pages.push(move s)
+}
+
+priv fn Chunk.unpack_page(mut c: Chunk, file: [u8], h: PageHeader, place: Stored, leaf: Leaf) -> Page fails { ParquetError } {
+    if !c.has_dictionary && c.words is .Some(words) {
+        c.dictionary = read_dictionary(file, words, place.codec, leaf)?
+        c.has_dictionary = true
+    }
+    read_page(file, h, place.codec, leaf, c.dictionary.count)?
+}
+
+// Reading ----------------------------------------------------------------------------------------
+
+/// The value of entry `i`, or `None` when there is none.
+@inline
+priv fn Chunk.value(c: Chunk, page: Page, i: u64) -> Option<[u8]> {
+    let slot = i
+    if page.slots.len() > 0 {
+        if page.slots[i] == NOTHING { return .None }
+        slot = page.slots[i].to_u64()
+    }
+    if !page.coded { return .Some(page.values.at(slot)) }
+    .Some(c.dictionary.at(slot))
+}
+
+/// Writes the cells of row `r`, which has to be loaded.
+pub fn Parquet.read(p: Parquet, r: u64, mut rec: Record) {
+    let g = p.group_of(r)
+    if g >= p.footer.ends.len() { return }
+    for n in p.footer.nodes[0].children { p.read_cell(g, r, n, mut rec) }
+}
+
+/// Writes only the cell in column `c`, for a sort.
+pub fn Parquet.read_one(p: Parquet, r: u64, c: u64, mut rec: Record) {
+    let g = p.group_of(r)
+    if g < p.footer.ends.len() { p.read_cell(g, r, p.footer.nodes[0].children[c], mut rec) }
+}
+
+priv fn Parquet.group_of(p: Parquet, r: u64) -> u64 {
+    let g = 0u64
+    let high = p.footer.ends.len()
+    while g < high {
+        let mid = (g + high) / 2
+        if p.footer.ends[mid] > r { high = mid } else { g = mid + 1 }
+    }
+    g
+}
+
+priv fn Parquet.read_cell(p: Parquet, g: u64, r: u64, n: u64, mut rec: Record) {
+    let row = if g == 0 { r } else { r - p.footer.ends[g - 1] }
+    let base = g * p.footer.leaves.len()
+    let node = p.footer.nodes[n]
+    if node.role is .Value { leaf } && node.rep == 0 { p.read_flat(base + leaf, row, leaf, mut rec) } else { p.read_nested(base, n, row, mut rec) }
+    rec.ends.push(rec.bytes.len())
+}
+
+priv fn Parquet.read_flat(p: Parquet, place: u64, row: u64, leaf: u64, mut rec: Record) {
+    if p.opened[place] == 0 { rec.bytes.push_str(UNREADABLE); return }
+    let c = p.open[p.opened[place].to_u64() - 1]
+    let i = c.page_of(row)
+    if i >= c.pages.len() { rec.bytes.push_str(UNREADABLE); return }
+    let .Some(page) = c.pages[i].page else { rec.bytes.push_str(UNREADABLE); return }
+    if c.value(page, row - c.pages[i].first) is .Some(v) { push_value(p.footer.leaves[leaf].form, v, mut rec.bytes) }
+}
+
+/// Goes through the entries that one leaf has for a row.
+@derive(Copy)
+priv struct Cursor { open: u64, page: u64, entry: u64, done: bool }
+
+@derive(Copy)
+priv struct Level { rep: u64, def: u64 }
+
+priv fn Parquet.read_nested(p: Parquet, base: u64, n: u64, row: u64, mut rec: Record) {
+    let node = p.footer.nodes[n]
+    let cursors: Vec<Cursor> = []
+    for leaf in node.from..node.to {
+        let cursor = p.cursor(base + leaf, row)
+        if cursor.done { rec.bytes.push_str(UNREADABLE); return }
+        cursors.push(cursor)
+    }
+    if cursors.len() == 0 { rec.bytes.push_str("{}"); return }
+    let start = rec.bytes.len()
+    let w = Writer { from: node.from, start, enough: rec.enough }
+    // A column that isn't there is an empty cell, not the word null.
+    if node.optional && !node.repeated && p.level(cursors[0]).def < node.def { return }
+    p.write(n, w, mut cursors, false, mut rec.bytes)
+}
+
+@derive(Copy)
+priv struct Writer {
+    /// The leaf of the first cursor.
+    from: u64
+    /// Where the cell starts, and how many bytes of it are wanted.
+    start: u64
+    enough: u64
+}
+
+priv fn Parquet.cursor(p: Parquet, place: u64, row: u64) -> Cursor {
+    let none = Cursor { open: 0, page: 0, entry: 0, done: true }
+    if p.opened[place] == 0 { return none }
+    let open = p.opened[place].to_u64() - 1
+    let c = p.open[open]
+    let i = c.page_of(row)
+    if i >= c.pages.len() { return none }
+    let .Some(page) = c.pages[i].page else { return none }
+    let at = row - c.pages[i].first
+    let entry = if p.footer.leaves[place % p.footer.leaves.len()].rep > 0 { page.starts[at].to_u64() } else { at }
+    Cursor { open, page: i, entry, done: false }
+}
+
+/// The levels of the entry a cursor is at. Zeros when the row has no more.
+priv fn Parquet.level(p: Parquet, c: Cursor) -> Level {
+    let none = Level { rep: 0, def: 0 }
+    if c.done { return none }
+    let .Some(page) = p.open[c.open].pages[c.page].page else { return none }
+    let full = if page.slots.len() > 0 && page.slots[c.entry] == NOTHING { 0u64 } else { std.u64.MAX }
+    Level {
+        rep: if page.reps.len() > 0 { page.reps[c.entry].to_u64() } else { 0 }
+        def: if page.defs.len() > 0 { page.defs[c.entry].to_u64() } else { full }
+    }
+}
+
+priv fn Parquet.advance(p: Parquet, mut c: Cursor) {
+    if c.done { return }
+    c.entry += 1
+    loop {
+        if c.page >= p.open[c.open].pages.len() { c.done = true; return }
+        let .Some(page) = p.open[c.open].pages[c.page].page else { c.done = true; return }
+        if c.entry < page.entries { break }
+        c.page += 1
+        c.entry = 0
+    }
+    // Repetition level 0 starts the next row.
+    if p.level(c).rep == 0 { c.done = true }
+}
+
+/// Writes what is under node `n` for the entries at the cursors, and moves them past it.
+priv fn Parquet.write(p: Parquet, n: u64, w: Writer, mut cursors: Vec<Cursor>, key: bool, mut out: std.bytes.Bytes) {
+    let node = p.footer.nodes[n]
+    if node.from == node.to { out.push_str("{}"); return }
+    let first = node.from - w.from
+    if (node.optional || node.repeated) && p.level(cursors[first]).def < node.def {
+        out.push_str(if node.repeated { "[]" } else { "null" })
+        p.skip(n, w, mut cursors)
+        return
+    }
+    if !node.repeated { p.write_inner(n, w, mut cursors, key, mut out); return }
+    out.push_byte('[')
+    p.write_items(n, w, mut cursors, mut out)
+    out.push_byte(']')
+}
+
+/// The items of a repeated node. Each one uses at least one entry of the node's first leaf.
+priv fn Parquet.write_items(p: Parquet, n: u64, w: Writer, mut cursors: Vec<Cursor>, mut out: std.bytes.Bytes) {
+    let node = p.footer.nodes[n]
+    let first = node.from - w.from
+    loop {
+        p.write_inner(n, w, mut cursors, false, mut out)
+        if cursors[first].done || p.level(cursors[first]).rep != node.rep { return }
+        if out.len() - w.start > w.enough { return }
+        out.push_byte(',')
+    }
+}
+
+priv fn Parquet.write_inner(p: Parquet, n: u64, w: Writer, mut cursors: Vec<Cursor>, key: bool, mut out: std.bytes.Bytes) {
+    let node = p.footer.nodes[n]
+    match node.role {
+        .Value { leaf } => {
+            let c = cursors[leaf - w.from]
+            let form = p.footer.leaves[leaf].form
+            let written = false
+            if !c.done && p.open[c.open].pages[c.page].page is .Some(page) {
+                if p.open[c.open].value(page, c.entry) is .Some(v) { push_json(form, v, key, mut out); written = true }
+            }
+            if !written { out.push_str("null") }
+            p.advance(mut cursors[leaf - w.from])
+        }
+        .Wrapper => p.write(node.children[0], w, mut cursors, key, mut out)
+        .List => p.write(node.children[0], w, mut cursors, key, mut out)
+        .Map => {
+            // Its entries repeat, and are a key and a value.
+            let entries = p.footer.nodes[node.children[0]]
+            let first = entries.from - w.from
+            if p.level(cursors[first]).def < entries.def { out.push_str("{}"); p.skip(n, w, mut cursors); return }
+            out.push_byte('{')
+            p.write_items(node.children[0], w, mut cursors, mut out)
+            out.push_byte('}')
+        }
+        .Entry => {
+            p.write(node.children[0], w, mut cursors, true, mut out)
+            out.push_byte(':')
+            p.write(node.children[1], w, mut cursors, false, mut out)
+        }
+        .Fields => {
+            out.push_byte('{')
+            for i in 0..node.children.len() {
+                if i > 0 { out.push_byte(',') }
+                push_quoted(std.bytes.of_str(p.footer.nodes[node.children[i]].name), mut out)
+                out.push_byte(':')
+                p.write(node.children[i], w, mut cursors, false, mut out)
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// Moves past the one entry that says a node is missing or empty.
+priv fn Parquet.skip(p: Parquet, n: u64, w: Writer, mut cursors: Vec<Cursor>) {
+    for leaf in p.footer.nodes[n].from..p.footer.nodes[n].to { p.advance(mut cursors[leaf - w.from]) }
+}

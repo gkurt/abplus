@@ -16,13 +16,12 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 
 | Shown as | Formats |
 |---|---|
-| Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, lists of JSON objects, JSON lines |
+| Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, Parquet, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, EPUB, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Pages | PDF (up to 64 MB) |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
-| Columns only | Parquet. The `parquet` package can't hand out values yet |
 | Player | MP4, MOV, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. Not WebM video, MKV or AVI |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
@@ -31,6 +30,11 @@ A file compressed with gzip, zstd or xz opens as what is inside it.
 
 In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
 fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder.
+
+A Parquet file opens at once however large it is, because only the rows on screen are unpacked. Lists, maps and structs show
+as JSON, and times that are in UTC say so. Filtering and sorting go through as many of its first rows as fit in about 1 GB of
+memory, up to 20 million, and a note above the table says when that isn't all of them. Encrypted columns and LZO
+compression can't be read.
 
 ## Viewers
 
@@ -64,7 +68,7 @@ listed.
 Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once
 after installing it. System Settings > General > Login Items & Extensions > Quick Look turns it on and off.
 
-- **Tables**: TSV, JSON lines and every table of an SQLite database. For Parquet, the columns
+- **Tables**: TSV, JSON lines, Parquet and every table of an SQLite database
 - **Trees**: JSON and property lists
 - **Text with colours**: source code, YAML, TOML, INI, XML and other config files
 - **Lists of files**: ZIP, TAR and compressed TAR. Other files compressed with gzip, zstd or xz show what is inside
@@ -121,8 +125,8 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
   `archive.blood` lists and unpacks archives,
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
-  as a flat list of keys and values (`src/data.rs` draws it), `query.blood` filters and sorts, and
-  `abi.blood` holds the C functions the window calls.
+  as a flat list of keys and values (`src/data.rs` draws it), `parquet*.blood` read Parquet files page by page,
+  `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side

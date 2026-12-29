@@ -28,6 +28,7 @@ expect files.zip '<td>data/a.txt<td class=r>5 bytes'
 expect shop.sqlite '<h2>orders</h2>'
 expect info.plist '<i class=k>CFBundleName</i>'
 expect broken.json 'Line 5: Expected a comma'
+expect orders.parquet '<th class=r>'
 expect tasks.py '<i class=w>def</i>'
 
 # Nothing in a file may become markup.
