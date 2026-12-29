@@ -42,9 +42,9 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
         move |x: f32| place(&wide, x)
     };
     let (hovers, drops, moves, files_at) = (placer(), placer(), placer(), placer());
-    let tabs = tabs
-        .child(mark(end, k))
-        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
+    let plus = IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab");
+    // Without tabs the window shows the page of a new one already.
+    let tabs = tabs.child(mark(end, k)).children((!win.is_bare()).then_some(plus));
     // The room after the tabs takes drops too.
     let lane = row()
         .key("lane")
