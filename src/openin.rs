@@ -205,8 +205,10 @@ fn is_installed(path: &Path) -> bool {
 /// The apps to suggest, best first: the default one, the one picked last, popular ones, then the others in macOS's order.
 fn rank(all: &[Raw], groups: &[&[&str]], last: Option<&Path>) -> Vec<Raw> {
     let known: Vec<&str> = groups.iter().flat_map(|g| g.iter().copied()).collect();
+    // macOS takes TypeScript's `.ts` for video, so a player is no default for text.
+    let wrong = |r: &Raw| PLAYERS.iter().any(|p| matches(&r.id, p) && !known.contains(p));
     let place = |r: &Raw| match r {
-        r if r.flag == 'd' => 0,
+        r if r.flag == 'd' && !wrong(r) => 0,
         r if last == Some(&r.path) => 1,
         r => 2 + known.iter().position(|k| matches(&r.id, k)).unwrap_or(known.len()),
     };
@@ -605,6 +607,15 @@ mod tests {
         ];
         assert_eq!(names(&rank(&all, &[EDITORS], None)), ["Xcode", "Cursor", "Visual Studio Code", "TextEdit", "Other"]);
         assert_eq!(names(&rank(&all, &[EDITORS], Some(Path::new("/Applications/Other.app"))))[..3], ["Xcode", "Other", "Cursor"]);
+    }
+
+    #[test]
+    fn a_video_player_is_not_the_first_app_for_source_code() {
+        let vlc = app('d', PLAYERS.iter().find(|p| p.contains("vlc")).unwrap(), "/Applications/VLC.app");
+        let code = app(' ', "com.microsoft.VSCode", "/Applications/Visual Studio Code.app");
+        let all = [vlc, code];
+        assert_eq!(rank(&all, &popular("server.ts", true), None)[0].id, "com.microsoft.VSCode");
+        assert!(rank(&all, &popular("clip.ts", false), None)[0].id.contains("vlc"));
     }
 
     #[test]
