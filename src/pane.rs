@@ -101,6 +101,12 @@ pub struct Pane {
     pub at_end: bool,
     /// The viewer picker is open.
     pub picking: bool,
+    /// The viewer that was in use before the editor.
+    pub before: Option<Viewer>,
+    /// A worker writes the file.
+    pub saving: bool,
+    /// The person has given up the edits.
+    pub discard: bool,
 }
 
 impl Pane {
@@ -122,6 +128,9 @@ impl Pane {
             picked: None,
             at_end: false,
             picking: false,
+            before: None,
+            saving: false,
+            discard: false,
         }
     }
 

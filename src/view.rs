@@ -16,7 +16,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, convert, finder, keys, links, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, convert, edit, finder, keys, links, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -67,7 +67,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     layer.extend(finder::view(s, w, &k));
     convert::dialog::view(s, w, &k, &mut layer);
-    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer)
+    edit::view(s, w, &k, &mut layer);
+    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste(move |s: &mut State, text, _| {
+        let id = s.focused(w);
+        if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
+            b.paste(text);
+        }
+    })
 }
 
 fn help_look(k: &Kit) -> HelpLook {
@@ -268,6 +274,27 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         let full = full && s.win(w).full;
         let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
         let mut size = row().key("size").shrink_by(0.0).gap(2.0);
+        if p.open.as_ref().is_some_and(|o| edit::is_editor(o.viewer)) {
+            size = size.child(
+                Button::new("Save")
+                    .variant(rune_kit::ButtonVariant::Submit)
+                    .help("Save")
+                    .shortcut(keys::SAVE)
+                    .disabled(p.saving || !p.unsaved())
+                    .on_press(move |s: &mut State| s.save(id))
+                    .build(k)
+                    .key("save"),
+            );
+        }
+        if let Some(on) = p.open.as_ref().filter(|o| o.choices.iter().any(|v| edit::is_editor(*v))).map(|o| edit::is_editor(o.viewer)) {
+            size = size.child(
+                button(&edit::PENCIL, if on { "Stop editing" } else { "Edit" }, keys::EDIT)
+                    .pressed(on)
+                    .on_press(move |s: &mut State| s.toggle_edit(id))
+                    .build(k)
+                    .key("edit"),
+            );
+        }
         if width >= 420.0 && p.open.as_ref().is_some_and(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Compare)) {
             size = size.child(
                 button(&CONVERT, "Convert", keys::CONVERT)
@@ -385,7 +412,7 @@ fn summary(p: &Pane) -> String {
     if o.viewer == Viewer::Repo {
         return format!("{}  ·  {}", o.info.format, o.path.display());
     }
-    let size = bytes(o.size);
+    let size = if p.unsaved() { "Edited".into() } else { bytes(o.size) };
     let unit = if o.info.kind == Kind::Table { "row" } else { "line" };
     let mut out = o.info.format.clone();
     if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {

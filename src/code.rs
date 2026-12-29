@@ -1,7 +1,7 @@
 //! Source code, with colours, line numbers, folding and search.
 
 mod fold;
-mod text;
+pub mod text;
 
 use std::any::Any;
 use std::borrow::Cow;

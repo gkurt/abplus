@@ -6,6 +6,7 @@ use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPl
 use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
+use crate::edit::Then;
 use crate::files::{self, Files};
 use crate::finder::Finder;
 use crate::load::file_name;
@@ -78,10 +79,12 @@ pub struct Win {
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
     /// Its last tab is gone, so it closes.
-    closing: bool,
+    pub closing: bool,
     handle: Option<WindowHandle>,
     /// The title the window has now.
     title: String,
+    /// macOS shows that a file is not saved.
+    edited: bool,
 }
 
 impl Win {
@@ -103,6 +106,7 @@ impl Win {
             closing: false,
             handle: None,
             title: String::new(),
+            edited: false,
         };
         w.add_tab();
         w
@@ -179,6 +183,10 @@ impl State {
     /// Closes a tab and its files. A window goes with its last tab, but the only window keeps an
     /// empty one, and closes when that is closed too.
     pub fn close_tab(&mut self, w: WinId, tab: TabId) {
+        let panes: Vec<PaneId> = self.win(w).tabs.iter().filter(|t| t.id == tab).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
+        if self.ask_first(w, panes, Then::CloseTab(w, tab)) {
+            return;
+        }
         let only = self.windows.len() == 1 && self.win(w).tabs.len() == 1;
         let Some(t) = self.win_mut(w).take_tab(tab) else { return };
         let had_files = !t.layout.is_empty();
@@ -390,7 +398,12 @@ impl State {
     pub fn name_window(&mut self, w: WinId, tx: &mut Tx) {
         let path = self.pane(self.focused(w)).and_then(Pane::path).cloned();
         let title = path.as_deref().map_or("AB+".into(), file_name);
+        let edited = self.pane(self.focused(w)).is_some_and(Pane::unsaved);
         let win = self.win_mut(w);
+        if win.edited != edited {
+            win.edited = edited;
+            tx.set_document_edited(edited);
+        }
         if win.title != title {
             win.title = title.clone();
             tx.set_title(title);

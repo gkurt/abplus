@@ -9,6 +9,7 @@ mod convert;
 mod core;
 mod data;
 mod drag;
+mod edit;
 mod files;
 mod finder;
 mod font;
@@ -57,6 +58,7 @@ use rune_kit::diff::DiffState;
 use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 
 use crate::core::{Kind, Sort};
+use crate::edit::Then;
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, next_version};
 use crate::settings::{Defaults, Settings, Theme};
@@ -120,6 +122,10 @@ pub enum Done {
         ticket: u64,
         step: convert::dialog::Step,
     },
+    Saved {
+        pane: PaneId,
+        result: Result<edit::Saved, edit::file::Trouble>,
+    },
     /// A file of an archive.
     Unpacked(archive::Opened),
 }
@@ -174,6 +180,11 @@ pub struct State {
     /// Windows of the last session that are yet to open.
     to_restore: Vec<session::SavedWindow>,
     quitting: bool,
+    /// A question about edits that are not saved.
+    pub asking: Option<edit::Asking>,
+    pub waiting: Option<edit::Waiting>,
+    /// To do as soon as a window can.
+    pub next: Option<edit::Then>,
     /// Searches for files under way.
     finding: usize,
     #[cfg(test)]
@@ -225,6 +236,9 @@ impl State {
             saved: None,
             to_restore: Vec::new(),
             quitting: false,
+            asking: None,
+            waiting: None,
+            next: None,
             finding: 0,
             #[cfg(test)]
             workers: Arc::default(),
@@ -351,6 +365,9 @@ impl State {
     }
 
     pub fn close_pane(&mut self, id: PaneId) {
+        if self.ask_for(id, Then::ClosePane(id)) {
+            return;
+        }
         self.panes.retain(|p| p.id != id);
         for win in &mut self.windows {
             win.remove_pane(id);
@@ -377,8 +394,10 @@ impl State {
     /// Shows a panel's file in another viewer, which becomes the one for its type.
     pub fn pick_viewer(&mut self, id: PaneId, viewer: Viewer) {
         let Some(path) = self.pane(id).and_then(Pane::path).cloned() else { return };
-        self.settings.viewers.insert(viewer::extension(&load::file_name(&path)), viewer);
-        self.save_settings();
+        if !edit::is_editor(viewer) {
+            self.settings.viewers.insert(viewer::extension(&load::file_name(&path)), viewer);
+            self.save_settings();
+        }
         self.load_as(id, &path, 0, Some(viewer));
     }
 
@@ -388,6 +407,9 @@ impl State {
 
     /// `again` is for a file that is open already and has changed.
     fn load_with(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>, again: bool) {
+        if !again && self.ask_for(id, Then::Load { pane: id, path: path.to_owned(), sheet, viewer }) {
+            return;
+        }
         let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
         let ticket = pane.next_ticket();
@@ -498,6 +520,7 @@ impl State {
             }
             Done::Apps { key, found } => self.apps.arrived(key, found),
             Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
+            Done::Saved { pane, result } => self.saved(pane, result),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults { now, icons } => {
@@ -520,6 +543,11 @@ impl State {
         let image = result.as_ref().ok().and_then(|l| l.image(&self.images));
         let Some(pane) = self.pane_mut(id).filter(|p| p.ticket == ticket) else { return };
         pane.loading = None;
+        // Something was typed while the file was read again.
+        if again && pane.unsaved() {
+            return;
+        }
+        pane.discard = false;
         let l = match result {
             Ok(l) => l,
             Err(e) if again => {
@@ -792,6 +820,7 @@ impl State {
     /// Runs before each frame of each window.
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.absorb();
+        changed |= self.go_on(tx);
         self.keep_menu_bar();
         changed |= self.windows.iter().any(|w| w.convert.as_ref().is_some_and(convert::dialog::Convert::busy));
         for body in self.panes.iter_mut().filter_map(|p| p.open.as_mut()?.body.as_mut()) {
@@ -823,6 +852,9 @@ impl State {
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
     let focus = s.focused(w);
+    if s.asking.as_ref().is_some_and(|a| a.win == w) {
+        return edit::on_key(s, ev);
+    }
     if s.win(w).convert.is_some() {
         return false;
     }
@@ -981,6 +1013,8 @@ fn main() {
         // The app goes on while another window is open.
         .keep_running()
         .on_quit(session::on_quit)
+        .on_quit_request(edit::on_quit_request)
+        .on_close_request(edit::on_close_request)
         .on_close(window::on_close)
         .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
         .on_placement(window::on_placement)
@@ -1007,6 +1041,8 @@ fn main() {
             let w = here_or_new(s, tx);
             s.choose_folder(w, tx);
         }))
+        .menu_item(menu("File", "Edit", keys::EDIT, |s, tx| s.toggle_edit(s.focused(here(s, tx)))))
+        .menu_item(menu("File", "Save", keys::SAVE, |s, tx| s.save(s.focused(here(s, tx)))))
         .menu_item(menu("File", "Convert…", keys::CONVERT, |s, tx| {
             let w = here_or_new(s, tx);
             s.convert_open(w, tx);

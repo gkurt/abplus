@@ -45,6 +45,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
 - `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
+- `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text, and
+  `grid.rs` cells, which `sheet.rs` holds.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
@@ -77,6 +79,12 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The addresses `abplus:convert?file=…` and `abplus:compare?file=…&file=…`, which Finder's menu uses, can come from anywhere, so they
   only open a window.
 - A comparison is a `Pane` with a second path in `with`. Both files are read by `convert::Source`, which already knows what a file is.
+- An editor must save an untouched file byte for byte, which `samples_are_saved_as_they_were` checks. `Kept::save` is the only way to write
+  a person's file: it finds changes by others, and swaps in a whole file.
+- What replaces or closes a panel asks first with `ask_first` or `ask_for`, and gives a `Then` to go on with. Don't store an editor as
+  the viewer of a type: files open for looking.
+- `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
+- Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - Comparing folders opens only plain files, never follows links, and never reads a file that is only in iCloud, which would download it.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a

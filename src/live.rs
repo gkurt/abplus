@@ -111,10 +111,15 @@ impl State {
 
     /// Reads a file again and keeps the view of it: the viewer, the search, the order and the place.
     pub fn reload(&mut self, id: PaneId) {
-        let Some(p) = self.pane_mut(id) else { return };
+        let Some(p) = self.pane_mut(id).filter(|p| !p.saving) else { return };
+        let unsaved = p.unsaved();
         let Some(o) = &mut p.open else { return };
         if !o.path.exists() || p.with.as_ref().is_some_and(|w| !w.exists()) {
             p.stale = Some("This file is gone. AB+ still shows what was in it.".into());
+            return;
+        }
+        if unsaved {
+            p.stale = Some("This file has changed on disk. Your edits are still here, and saving asks which of the two to keep.".into());
             return;
         }
         // A player reads from the file as it goes, and starting over would interrupt it.

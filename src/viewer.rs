@@ -8,8 +8,9 @@ use rune::{El, KeyEvent, Tx, Waker};
 use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
+use crate::edit::{Job, Saved};
 use crate::pane::Pane;
-use crate::{State, archive, book, code, data, font, logs, media, model, notebook, office, pdf, repo, web};
+use crate::{State, archive, book, code, data, edit, font, logs, media, model, notebook, office, pdf, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -46,9 +47,13 @@ pub enum Viewer {
     Repo,
     /// Two files, with what differs.
     Compare,
+    /// Text that can be changed.
+    Edit,
+    /// The cells of delimited text, which can be changed.
+    Cells,
 }
 
-pub const ALL: [Viewer; 20] = [
+pub const ALL: [Viewer; 22] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -69,6 +74,8 @@ pub const ALL: [Viewer; 20] = [
     Viewer::Hex,
     Viewer::Repo,
     Viewer::Compare,
+    Viewer::Edit,
+    Viewer::Cells,
 ];
 
 impl Viewer {
@@ -94,6 +101,8 @@ impl Viewer {
             Viewer::Hex => "Hex",
             Viewer::Repo => "Repository",
             Viewer::Compare => "Comparison",
+            Viewer::Edit => "Edit text",
+            Viewer::Cells => "Edit cells",
         }
     }
 
@@ -213,6 +222,8 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Notebook => notebook::prepare(source).map(Some),
         Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
         Viewer::Repo => repo::prepare(source).map(Some),
+        Viewer::Edit => edit::text::prepare(source).map(Some),
+        Viewer::Cells => edit::grid::prepare(source).map(Some),
         _ => Ok(None),
     }
 }
@@ -270,6 +281,24 @@ pub trait Body: Any {
 
     /// Takes over what the reader did in `old`, which showed the file before it changed.
     fn resume(&mut self, _old: &mut dyn Any) {}
+
+    /// It has edits that are not saved.
+    fn unsaved(&self) -> bool {
+        false
+    }
+
+    /// Saves what is in an editor now.
+    fn save(&mut self) -> Option<Job> {
+        None
+    }
+
+    /// `save` has been done.
+    fn saved(&mut self, _saved: Saved) {}
+
+    /// Text was pasted while no field had the keyboard. Returns whether it was used.
+    fn paste(&mut self, _text: &str) -> bool {
+        false
+    }
 
     /// The panel came on screen, or left it because its tab did.
     fn shown(&mut self, _on: bool) {}

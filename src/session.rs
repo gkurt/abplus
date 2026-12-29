@@ -131,7 +131,7 @@ impl State {
                     _ => (None, 0),
                 };
                 let with = p.with.as_ref().map(|w| format!("\t{}", w.display())).unwrap_or_default();
-                *out += &format!("file {}\t{sheet}\t{path}{with}\n", viewer.map_or("", Viewer::name));
+                *out += &format!("file {}\t{sheet}\t{path}{with}\n", viewer.filter(|v| !crate::edit::is_editor(*v)).map_or("", Viewer::name));
             }
             DockNode::Split { axis, ratio, first, second } => {
                 *out += &format!("split {} {ratio}\n", if *axis == DockAxis::Vertical { "down" } else { "right" });

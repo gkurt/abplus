@@ -1,0 +1,450 @@
+//! Editing and saving. `file.rs` reads and writes, `text.rs` edits text and `grid.rs` the cells of delimited text, which `sheet.rs`
+//! holds. This file has what they share: saving, and asking before edits are lost.
+
+pub mod file;
+pub mod grid;
+mod sheet;
+pub mod text;
+
+use std::path::{Path, PathBuf};
+
+use rune::{CloseResponse, El, Icon, Key, KeyEvent, QuitResponse, Tx, el, row, text as words};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+
+use crate::core::{Info, Kind};
+use crate::load::file_name;
+use crate::pane::{Pane, PaneId};
+use crate::view::count;
+use crate::viewer::{Viewer, plain_name};
+use crate::window::{TabId, WinId};
+use crate::{Done, State, archive, live};
+use file::{Kept, Trouble};
+
+/// What was written, and the state of the editor that it was.
+pub struct Saved {
+    pub kept: Kept,
+    pub mark: u64,
+    /// What an editor of text had in it.
+    pub text: Option<std::sync::Arc<str>>,
+}
+
+/// Saves on a worker, also over the changes of another program when it is told to.
+pub type Job = Box<dyn FnOnce(bool) -> Result<Saved, Trouble> + Send>;
+
+/// What to do once nobody loses anything by it.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Then {
+    Nothing,
+    Load { pane: PaneId, path: PathBuf, sheet: usize, viewer: Option<Viewer> },
+    CloseTab(WinId, TabId),
+    ClosePane(PaneId),
+    CloseWindow(WinId),
+    Quit,
+}
+
+/// A question about files with edits that are not saved.
+pub struct Asking {
+    pub win: WinId,
+    panes: Vec<PaneId>,
+    then: Then,
+    /// The file has changed on disk, too.
+    changed: bool,
+}
+
+/// Files that are being saved before something else happens.
+pub struct Waiting {
+    panes: Vec<PaneId>,
+    then: Then,
+}
+
+/// The editors for a file, the best one first.
+pub fn editors(path: &Path, info: &Info, choices: &[Viewer]) -> Vec<Viewer> {
+    let name = file_name(path);
+    // What is in a compressed file or an archive has no place to be saved in.
+    if info.kind == Kind::ForeignText || !choices.contains(&Viewer::Text) || plain_name(&name) != name || archive::origin(path).is_some() {
+        return Vec::new();
+    }
+    if grid::delimiter(info).is_some() { vec![Viewer::Cells, Viewer::Edit] } else { vec![Viewer::Edit] }
+}
+
+pub fn is_editor(viewer: Viewer) -> bool {
+    matches!(viewer, Viewer::Edit | Viewer::Cells)
+}
+
+impl Pane {
+    /// It has edits that are not saved.
+    pub fn unsaved(&self) -> bool {
+        !self.discard && self.open.as_ref().and_then(|o| o.body.as_ref()).is_some_and(|b| b.unsaved())
+    }
+
+    /// The viewer that the pencil goes to from here: an editor, or back.
+    fn other(&self) -> Option<Option<Viewer>> {
+        let o = self.open.as_ref()?;
+        if is_editor(o.viewer) {
+            return Some(self.before);
+        }
+        let text = matches!(o.viewer, Viewer::Text | Viewer::Code);
+        o.choices.iter().copied().filter(|v| is_editor(*v) && !(text && *v == Viewer::Cells)).map(Some).next()
+    }
+}
+
+impl State {
+    /// Goes from looking at a file to editing it, or back.
+    pub fn toggle_edit(&mut self, id: PaneId) {
+        let Some(p) = self.pane_mut(id) else { return };
+        let Some((to, o)) = p.other().zip(p.open.as_ref()) else { return };
+        let (path, now) = (o.path.clone(), o.viewer);
+        if !is_editor(now) {
+            p.before = Some(now);
+        }
+        self.load_as(id, &path, 0, to);
+    }
+
+    pub fn save(&mut self, id: PaneId) {
+        self.write(id, false);
+    }
+
+    fn write(&mut self, id: PaneId, over: bool) {
+        let Some(p) = self.pane_mut(id).filter(|p| !p.saving) else { return };
+        let Some(job) = p.open.as_mut().and_then(|o| o.body.as_mut()).and_then(|b| b.save()) else { return };
+        p.saving = true;
+        p.error = None;
+        self.work(move || {
+            let result = job(over);
+            if let Ok(s) = &result {
+                live::watch_file(id, &s.kept.path, s.kept.stamp(), std::time::Duration::ZERO);
+            }
+            Done::Saved { pane: id, result }
+        });
+    }
+
+    pub fn saved(&mut self, id: PaneId, result: Result<Saved, Trouble>) {
+        let Some(p) = self.pane_mut(id) else { return };
+        p.saving = false;
+        match result {
+            Ok(saved) => {
+                p.stale = None;
+                if let Some(o) = &mut p.open {
+                    o.size = std::fs::metadata(&o.path).map_or(o.size, |m| m.len() as usize);
+                    if let Some(b) = &mut o.body {
+                        b.saved(saved);
+                    }
+                }
+                let Some(w) = &mut self.waiting else { return };
+                w.panes.retain(|p| *p != id);
+                if w.panes.is_empty() {
+                    self.next = self.waiting.take().map(|w| w.then);
+                }
+            }
+            Err(trouble) => {
+                // Whatever waited for this must not happen now.
+                let then = self.waiting.take().map_or(Then::Nothing, |w| w.then);
+                match trouble {
+                    Trouble::Changed => {
+                        let win = self.window_with(id).unwrap_or(self.front);
+                        self.asking = Some(Asking { win, panes: vec![id], then, changed: true });
+                    }
+                    Trouble::Failed(why) => p_error(self, id, why),
+                }
+            }
+        }
+    }
+
+    fn window_with(&self, id: PaneId) -> Option<WinId> {
+        self.windows.iter().find(|w| w.tabs.iter().any(|t| t.layout.contains(&id))).map(|w| w.id)
+    }
+
+    /// Asks first when one of the panels has edits that would be lost. Returns whether it did.
+    pub fn ask_first(&mut self, win: WinId, panes: impl IntoIterator<Item = PaneId>, then: Then) -> bool {
+        let panes: Vec<PaneId> = panes.into_iter().filter(|p| self.pane(*p).is_some_and(Pane::unsaved)).collect();
+        if panes.is_empty() {
+            return false;
+        }
+        self.asking = Some(Asking { win, panes, then, changed: false });
+        true
+    }
+
+    /// The same for one panel, in whatever window it is.
+    pub fn ask_for(&mut self, id: PaneId, then: Then) -> bool {
+        let win = self.window_with(id).unwrap_or(self.front);
+        self.ask_first(win, [id], then)
+    }
+
+    /// Does what has waited for files to be saved.
+    pub fn go_on(&mut self, tx: &mut Tx) -> bool {
+        let Some(then) = self.next.take() else { return false };
+        match then {
+            Then::Nothing => {}
+            Then::Load { pane, path, sheet, viewer } => self.load_as(pane, &path, sheet, viewer),
+            Then::CloseTab(w, tab) => self.close_tab(w, tab),
+            Then::ClosePane(id) => self.close_pane(id),
+            Then::CloseWindow(w) => {
+                if !self.ask_window(w) {
+                    self.win_mut(w).closing = true;
+                }
+            }
+            Then::Quit => tx.request_quit(),
+        }
+        true
+    }
+
+    fn ask_window(&mut self, w: WinId) -> bool {
+        let panes: Vec<PaneId> = self.win(w).tabs.iter().flat_map(|t| t.layout.panes().into_iter().copied()).collect();
+        self.ask_first(w, panes, Then::CloseWindow(w))
+    }
+
+    fn answer(&mut self, save: bool) {
+        let Some(a) = self.asking.take() else { return };
+        if save {
+            let panes = a.panes.clone();
+            self.waiting = Some(Waiting { panes: a.panes, then: a.then });
+            return panes.into_iter().for_each(|id| self.write(id, a.changed));
+        }
+        for id in &a.panes {
+            if let Some(p) = self.pane_mut(*id) {
+                p.discard = true;
+            }
+        }
+        // What is on disk takes the place of the edits.
+        self.next = match (&a.then, &a.panes[..]) {
+            (Then::Nothing, [id]) => {
+                self.pane(*id).and_then(|p| p.open.as_ref()).map(|o| Then::Load { pane: *id, path: o.path.clone(), sheet: 0, viewer: Some(o.viewer) })
+            }
+            _ => Some(a.then),
+        };
+    }
+}
+
+fn p_error(s: &mut State, id: PaneId, why: String) {
+    if let Some(p) = s.pane_mut(id) {
+        p.error = Some(why);
+    }
+}
+
+pub fn on_close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
+    let w = s.window_of(tx.window_key());
+    if s.ask_window(w) { CloseResponse::Defer } else { CloseResponse::Close }
+}
+
+pub fn on_quit_request(s: &mut State, _: &mut Tx) -> QuitResponse {
+    let panes: Vec<PaneId> = s.panes.iter().map(|p| p.id).collect();
+    let Some(first) = panes.iter().find(|p| s.pane(**p).is_some_and(Pane::unsaved)).copied() else { return QuitResponse::Quit };
+    // The question goes where a file with edits is.
+    let win = s.window_with(first).unwrap_or(s.front);
+    s.ask_first(win, panes, Then::Quit);
+    s.raise(win);
+    QuitResponse::Defer
+}
+
+/// A key while the question is open.
+pub fn on_key(s: &mut State, ev: &KeyEvent) -> bool {
+    match ev.key {
+        Key::Enter => s.answer(true),
+        Key::Escape => s.asking = None,
+        _ => {}
+    }
+    true
+}
+
+/// The question, over the window it is for.
+pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
+    let Some(a) = s.asking.as_ref().filter(|a| a.win == w) else { return };
+    let names: Vec<String> = a.panes.iter().filter_map(|id| s.pane(*id)?.path().map(|p| file_name(p))).collect();
+    let one = names.first().cloned().unwrap_or_default();
+    let (title, why, no, yes) = if a.changed {
+        (
+            format!("{one} has changed on disk"),
+            "Another program has saved it since you opened it. Only one of the two can stay.".to_owned(),
+            "Use the One on Disk",
+            "Save Mine",
+        )
+    } else if names.len() == 1 {
+        (format!("Save the changes to {one}?"), "They are lost if you don't.".into(), "Don't Save", "Save")
+    } else {
+        let list = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+        let more = if names.len() > 8 { format!(" and {} more", names.len() - 8) } else { String::new() };
+        (
+            format!("Save the changes to {}?", count(names.len(), "file")),
+            format!("{list}{more}. They are lost if you don't."),
+            "Don't Save",
+            "Save All",
+        )
+    };
+    let close = |s: &mut State| s.asking = None;
+    let button = |name: &str, variant: ButtonVariant| Button::new(name).variant(variant);
+    let foot = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(button(no, ButtonVariant::Danger).on_press(|s: &mut State| s.answer(false)).build(k).key("dont-save"))
+        .child(el().grow(1.0))
+        .child(button("Cancel", ButtonVariant::Neutral).on_press(close).build(k).key("cancel"))
+        .child(button(yes, ButtonVariant::Submit).on_press(|s: &mut State| s.answer(true)).build(k).key("save").autofocus());
+    Dialog::new("unsaved", title)
+        .open(true)
+        .width(440.0)
+        .fit()
+        .body_padded(true)
+        .on_close(close)
+        .child(words(why).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+        .footer(foot)
+        .build(k, layer);
+}
+
+pub static PENCIL: Icon = Icon {
+    name: "ab-edit",
+    view: 16.0,
+    body: r#"<path d="M3 13L3.6 10.4L10.8 3.2A1.4 1.4 0 0 1 12.8 5.2L5.6 12.4L3 13ZM9.6 4.4L11.6 6.4" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
+};
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+    use std::{env, fs};
+
+    use super::*;
+    use crate::convert::Folder;
+
+    /// A window with a file in an editor.
+    fn opened(path: &Path, viewer: Viewer) -> (State, PaneId) {
+        let mut s = State::new();
+        let w = s.windows[0].id;
+        s.load(w, path);
+        let id = s.focused(w);
+        settle(&mut s);
+        s.load_as(id, path, 0, Some(viewer));
+        settle(&mut s);
+        assert_eq!(s.pane(id).unwrap().open.as_ref().map(|o| o.viewer), Some(viewer), "{:?}", s.pane(id).unwrap().error);
+        (s, id)
+    }
+
+    fn settle(s: &mut State) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            s.absorb();
+            if s.settled() && s.panes.iter().all(|p| !p.busy() && !p.saving) {
+                s.absorb();
+                return;
+            }
+            assert!(Instant::now() < end, "it takes too long");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn type_in(s: &mut State, id: PaneId, text: &str) {
+        let edit = &mut s.body_mut::<text::Editor>(id).unwrap().edit;
+        edit.set_caret(edit.text.len());
+        edit.insert(text);
+    }
+
+    #[test]
+    fn edits_are_never_lost_without_a_question() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let (a, b) = (f.path().join("a.txt"), f.path().join("b.txt"));
+        fs::write(&a, "one\r\ntwo\r\n").unwrap();
+        fs::write(&b, "other").unwrap();
+        let (mut s, id) = opened(&a, Viewer::Edit);
+        let w = s.windows[0].id;
+        assert!(!s.pane(id).unwrap().unsaved());
+        type_in(&mut s, id, "three\n");
+        // Another file in its place, closing the panel, and closing the tab.
+        s.load(w, &b);
+        assert_eq!(s.asking.take().unwrap().then, Then::Load { pane: id, path: b.clone(), sheet: 0, viewer: None });
+        s.close_pane(id);
+        assert_eq!(s.asking.take().unwrap().then, Then::ClosePane(id));
+        let tab = s.win(w).active;
+        s.close_tab(w, tab);
+        assert_eq!(s.asking.as_ref().unwrap().then, Then::CloseTab(w, tab));
+        assert_eq!(s.pane(id).unwrap().path(), Some(&a), "nothing has happened yet");
+        s.answer(true);
+        settle(&mut s);
+        assert_eq!(fs::read(&a).unwrap(), b"one\r\ntwo\r\nthree\r\n");
+        assert_eq!(s.next, Some(Then::CloseTab(w, tab)));
+        assert!(!s.pane(id).unwrap().unsaved());
+        // Without saving, the file stays and the edits go.
+        s.next = None;
+        type_in(&mut s, id, "four");
+        s.load(w, &b);
+        s.answer(false);
+        assert_eq!(s.next, Some(Then::Load { pane: id, path: b, sheet: 0, viewer: None }));
+        assert_eq!(fs::read(&a).unwrap(), b"one\r\ntwo\r\nthree\r\n");
+    }
+
+    #[test]
+    fn a_file_that_changes_meanwhile_is_not_overwritten() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let a = f.path().join("a.txt");
+        fs::write(&a, "one").unwrap();
+        let (mut s, id) = opened(&a, Viewer::Edit);
+        type_in(&mut s, id, " mine");
+        fs::write(&a, "theirs!").unwrap();
+        // The app notices, and what was typed stays.
+        s.reload(id);
+        settle(&mut s);
+        assert!(s.pane(id).unwrap().unsaved() && s.pane(id).unwrap().stale.is_some());
+        s.save(id);
+        settle(&mut s);
+        assert!(s.asking.as_ref().unwrap().changed);
+        assert_eq!(fs::read(&a).unwrap(), b"theirs!");
+        s.answer(true);
+        settle(&mut s);
+        assert_eq!(fs::read(&a).unwrap(), b"one mine");
+        // Without edits, the editor follows the file.
+        fs::write(&a, "newer").unwrap();
+        s.reload(id);
+        settle(&mut s);
+        assert_eq!(s.body::<text::Editor>(id).unwrap().edit.text, "newer");
+    }
+
+    #[test]
+    fn a_failed_save_stops_what_waited_for_it() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let a = f.path().join("a.txt");
+        fs::write(&a, "one").unwrap();
+        let (mut s, id) = opened(&a, Viewer::Edit);
+        type_in(&mut s, id, "!");
+        fs::set_permissions(&a, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+        s.close_pane(id);
+        s.answer(true);
+        settle(&mut s);
+        let p = s.pane(id).unwrap();
+        assert!(p.unsaved() && p.error.as_ref().unwrap().contains("can't be saved"));
+        assert!(s.next.is_none() && s.waiting.is_none());
+    }
+
+    #[test]
+    fn only_text_can_be_edited() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let editors = |name: &str| {
+            let l = crate::load::load(&samples.join(name), 0, None, &Default::default()).unwrap();
+            l.choices.into_iter().filter(|v| is_editor(*v)).collect::<Vec<_>>()
+        };
+        assert_eq!(editors("people.csv"), [Viewer::Cells, Viewer::Edit]);
+        for name in ["notes.md", "tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
+            assert_eq!(editors(name), [Viewer::Edit], "{name}");
+        }
+        for name in ["people.csv.gz", "book.xlsx", "letter.docx", "dot.png", "raw.bin", "files.zip", "page.pdf", "shop.sqlite"] {
+            assert_eq!(editors(name), [], "{name}");
+        }
+    }
+
+    /// Opening a file in an editor and saving it changes nothing.
+    #[test]
+    fn samples_are_saved_as_they_were() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        for entry in fs::read_dir(samples).unwrap() {
+            let path = entry.unwrap().path();
+            let copy = f.path().join(file_name(&path));
+            fs::copy(&path, &copy).unwrap();
+            let Ok(l) = crate::load::load(&copy, 0, None, &Default::default()) else { continue };
+            for viewer in l.choices.into_iter().filter(|v| is_editor(*v)) {
+                let (mut s, id) = opened(&copy, viewer);
+                assert!(!s.pane(id).unwrap().unsaved(), "{copy:?}");
+                let job = s.pane_mut(id).unwrap().open.as_mut().unwrap().body.as_mut().unwrap().save().unwrap();
+                assert!(job(true).is_ok());
+                assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap(), "{copy:?}");
+            }
+        }
+    }
+}

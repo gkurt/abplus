@@ -138,6 +138,29 @@ abp --convert pdf --join scan-*.png          # one PDF
 abp --convert types page.html                # what it can become
 ```
 
+## Editing
+
+Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code or a table in CSV or TSV. Press it again to go back to
+looking. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. All other formats stay view-only.
+
+**Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
+
+**Tables** are edited by their cells. Pick "Edit text" in the list of viewers to edit one as text.
+
+| To | Do this |
+| --- | --- |
+| Change a cell | Type over it, or double-click it or press Return to edit what it has. Return and Tab go on to the next |
+| Pick more cells | Shift-click, Shift with the arrows, Cmd-A, or click a row's number or a column's name |
+| Copy, cut, paste, clear | Cmd-C, Cmd-X, Cmd-V, Delete. It works with spreadsheets, too |
+| Add or delete rows and columns | Right-click, or the buttons in the toolbar |
+
+Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
+file and its permissions stay, too. Tables can have up to 200 MB.
+
+A dot in the tab marks unsaved edits, and AB+ asks before they would be lost. When another program changes the file meanwhile, your
+edits stay, and saving asks which of the two to keep. Compressed files, files in archives and text that is not in UTF-8 or UTF-16 can't
+be edited, and there is no "Save As" or "Replace".
+
 ## Comparing
 
 Press Shift-Cmd-D and pick a second file to see what differs from the open one. With two files beside each other in one tab, it compares

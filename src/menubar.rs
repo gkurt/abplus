@@ -61,7 +61,7 @@ fn run(s: &mut State, id: &str, tx: &mut Tx) {
         return s.open_files(&[path.into()], tx);
     }
     match id {
-        "quit" => return tx.quit(),
+        "quit" => return tx.request_quit(),
         "window" => {
             let w = s.open_window(None, crate::window::Place::Beside, tx);
             s.front = w;

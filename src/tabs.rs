@@ -84,6 +84,8 @@ fn mark(on: bool, k: &Kit) -> El {
 fn title(s: &State, t: &Tab) -> String {
     let name = |id| s.pane(id).and_then(|p| p.name());
     let first = name(t.focus).unwrap_or_else(|| "New tab".into());
+    let edited = t.layout.panes().into_iter().any(|id| s.pane(*id).is_some_and(crate::pane::Pane::unsaved));
+    let first = if edited { format!("• {first}") } else { first };
     match t.layout.pane_count() {
         0 | 1 => first,
         n => format!("{first} + {}", n - 1),

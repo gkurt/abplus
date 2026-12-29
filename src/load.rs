@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, git, logs, model, picture};
+use crate::{archive, edit, git, logs, model, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -70,6 +70,9 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             choices.insert(0, Viewer::Log);
         }
     }
+    if choices[0] != Viewer::Hex {
+        choices.extend(edit::editors(path, &info, &choices));
+    }
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
     let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
@@ -103,7 +106,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Book | Viewer::Notebook | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
-        Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => Mode::Hex,
+        Viewer::Edit | Viewer::Cells | Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
