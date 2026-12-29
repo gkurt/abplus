@@ -1,4 +1,5 @@
 #!/bin/sh
 # Opens a file in AB+ and gives the terminal back: `abp data.csv`. Link it into a folder on your PATH.
-here=$(dirname "$(readlink -f "$0")")
-exec open -a "$here/dist/AB+.app" "$@"
+app="/Applications/AB+.app"
+[ -d "$app" ] || app="$(dirname "$(readlink -f "$0")")/dist/AB+.app"
+exec open -a "$app" "$@"

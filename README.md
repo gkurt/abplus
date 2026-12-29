@@ -5,6 +5,7 @@ The universal recipient: opens any file and shows what is in it. A [Blood](https
 
 ```sh
 ./bundle.sh                       # builds dist/AB+.app
+ditto dist/AB+.app /Applications/AB+.app   # installs or updates it
 ln -s "$PWD/abp" ~/.local/bin/abp   # once, for the command
 abp data.csv
 ```
