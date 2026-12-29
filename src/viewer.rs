@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, archive, code, data, media, office, pdf, web};
+use crate::{State, archive, code, data, logs, media, office, pdf, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -18,6 +18,8 @@ pub enum Viewer {
     Archive,
     /// Keys and values that fold: JSON, YAML and the like.
     Data,
+    /// Entries with their times and levels.
+    Log,
     /// Source code with colours and folding.
     Code,
     /// Formatted Markdown.
@@ -35,10 +37,11 @@ pub enum Viewer {
     Hex,
 }
 
-pub const ALL: [Viewer; 13] = [
+pub const ALL: [Viewer; 14] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
+    Viewer::Log,
     Viewer::Code,
     Viewer::Reader,
     Viewer::Web,
@@ -57,6 +60,7 @@ impl Viewer {
             Viewer::Table => "Table",
             Viewer::Archive => "Files",
             Viewer::Data => "Tree",
+            Viewer::Log => "Log",
             Viewer::Code => "Code",
             Viewer::Reader => "Formatted",
             Viewer::Web => "Web page",
@@ -151,6 +155,7 @@ pub type Make = Box<dyn FnOnce(Waker) -> Box<dyn Body> + Send>;
 pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
     match viewer {
         Viewer::Archive => archive::prepare(source).map(Some),
+        Viewer::Log => logs::prepare(source).map(Some),
         Viewer::Code => code::prepare(source).map(Some),
         Viewer::Data => data::prepare(source).map(Some),
         Viewer::Web => web::prepare(source).map(Some),

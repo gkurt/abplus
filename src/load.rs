@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, picture};
+use crate::{archive, logs, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -49,7 +49,13 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Some(Err(why)) => info.note = why,
         None => {}
     }
-    let choices = viewer::choices(&info, &name);
+    let mut choices = viewer::choices(&info, &name);
+    if matches!(info.kind, Kind::Text | Kind::Table) && !choices.contains(&Viewer::Archive) {
+        let text = doc.text()?;
+        if logs::suits(viewer::plain_name(&name), &text[..text.len().min(32 << 10)]) {
+            choices.insert(0, Viewer::Log);
+        }
+    }
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
     let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
@@ -70,7 +76,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
-        Viewer::Hex | Viewer::Media | Viewer::Pages => Mode::Hex,
+        Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Log => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
@@ -79,6 +85,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             format = if format == "Binary" { viewer::extension(&name).to_uppercase() } else { format.trim_end_matches(", as binary").to_owned() };
         } else if viewer == Viewer::Web && format.ends_with("as binary") {
             format = "Web archive".into();
+        } else if viewer == Viewer::Log && !format.starts_with("JSON") {
+            format = "Log".into();
         }
         out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, mode)?;
         // A file with no other viewer says why.

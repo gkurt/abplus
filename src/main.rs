@@ -13,6 +13,7 @@ mod keys;
 mod links;
 mod live;
 mod load;
+mod logs;
 mod media;
 mod office;
 mod openin;

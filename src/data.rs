@@ -902,7 +902,8 @@ impl Body for TreeView {
         match &ev.key {
             Key::Command('g') => self.go_to_match(ev.mods.shift, tx),
             Key::Enter if self.searching() => self.go_to_match(ev.mods.shift, tx),
-            Key::Command('c') if self.picked.is_some() => self.copy("value", tx),
+            // Text that is selected goes first.
+            Key::Command('c') if self.picked.is_some() && tx.text_selection().is_none() => self.copy("value", tx),
             Key::Escape if self.picked.is_some() => self.picked = None,
             Key::Down => self.go(at.map_or(0, |i| i + 1), false, tx),
             Key::Up => self.go(at.map_or(0, |i| i.saturating_sub(1)), true, tx),
