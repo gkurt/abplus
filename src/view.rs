@@ -16,7 +16,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let mut root = col().key("root").w_full().h_full().fill(k.c.page);
     if s.open.is_some() {
-        root = root.child(toolbar(s, &k));
+        root = root.child(toolbar(s, cx.titlebar_inset(), &k));
     }
     if let Some(e) = &s.error {
         root = root.child(notice(e, &k));
@@ -44,9 +44,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_drop_hover(|s: &mut State, over, _| s.dropping = over)
 }
 
-fn toolbar(s: &State, k: &Kit) -> El {
+/// `inset` is the room that the window's own buttons take at the start.
+fn toolbar(s: &State, inset: f32, k: &Kit) -> El {
     let Some(o) = &s.open else { return el() };
-    let mut bar = row().key("toolbar").w_full().h(44.0).px(12.0).gap(10.0).center_y();
+    let mut bar = row().key("toolbar").w_full().h(44.0).pr(12.0).pl(inset.max(12.0)).gap(10.0).center_y().window_drag();
     bar = bar.child(text(summary(s, o)).key("summary").font(k.ty.text_small).color(k.c.text_muted).grow(1.0));
     if o.info.sheets.len() > 1 {
         let names = &o.info.sheets;
