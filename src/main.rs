@@ -541,7 +541,9 @@ impl State {
     /// Runs before each frame of each window.
     fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.absorb();
-        let w = self.window_of(tx.window_key());
+        // The first window goes on polling after it has closed, and has nothing to show then.
+        let key = tx.window_key().unwrap_or(window::MAIN);
+        let Some(w) = self.windows.iter().find(|w| w.key == key).map(|w| w.id) else { return changed };
         if let Some(id) = self.win_mut(w).files.found.take() {
             self.win_mut(w).files.tree.reveal(&id, tx);
             changed = true;

@@ -195,7 +195,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
     if let Some(o) = &p.open {
         if o.choices.len() > 1 {
             let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
-            bar = bar.child(
+            bar = bar.child(row().key("viewer").shrink_by(0.0).child(
                 Select::new(format!("viewer-{id}"), &names)
                     .current(Some(o.viewer.name()))
                     .label("Viewer")
@@ -210,7 +210,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
                         }
                     })
                     .build(k, layer),
-            );
+            ));
         }
         bar = bar.children(openin::button(s, id, width, k, layer));
     }
