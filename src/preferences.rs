@@ -176,7 +176,7 @@ fn file_access(s: &State, w: WinId, k: &Kit) -> El {
     } else {
         (
             "macOS asks for each folder",
-            "With full access, AB+ can read every file that you can, and macOS stops asking. In System Settings choose Full Disk Access and turn on AB+, or add it with the + button there. Then quit AB+ and open it again.",
+            "With full access, AB+ can read every file that you can, and macOS stops asking. In System Settings choose Full Disk Access, press + under the list and pick AB+ in Applications. Then quit AB+ and open it again.",
         )
     };
     let mark = if s.full_access {

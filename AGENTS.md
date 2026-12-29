@@ -94,8 +94,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - `checkouts.rs` goes through 180,000 folders in about 8 seconds, so it runs only when the list is opened, and never starts `git`.
 - The viewers and editors of text and bytes must look the same. `hex.rs` is both, and `edit/text.rs` sets Rune's editor to the measures of
   `code.rs`. `Body::resume` also hands the folds over, and `Pane::scroll_to` the place, when one takes the other's place.
-- An app gets into the Full Disk Access list only when macOS has refused it certain files, which `access::enter_list` tries. To see whether
-  a file counts, look for `kTCCServiceSystemPolicyAllFiles` in `log show --info --debug`. `TCC.db` itself doesn't.
+- Being refused a file doesn't put an app in the Full Disk Access list of macOS 27. Only the person can add it, with the + button there.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,
