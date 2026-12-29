@@ -24,6 +24,8 @@ const STEP: f32 = ICON + GAP;
 pub const PAD: f32 = 8.0;
 /// More favorites than this scroll.
 const MOST: f32 = 7.5;
+/// How strong a hidden file's name is.
+const FADED: f32 = 0.5;
 
 /// Pierre's colours.
 #[derive(Clone, Copy)]
@@ -92,7 +94,7 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
     out.child(tree(s, w, look, k)).child(foot(s, w, k))
 }
 
-/// The folder that the tree shows, with a menu of the ones around it.
+/// The folder that the tree shows, after the ones around it as far as they fit. Its menu has all of them.
 fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.win(w).files;
     let button = row()
@@ -100,7 +102,7 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         .h(ROW)
         .min_w(0.0)
         .shrink()
-        .px(PAD)
+        .px(CRUMB_PAD)
         .gap(4.0)
         .center_y()
         .radius(6.0)
@@ -131,7 +133,19 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         s.win_mut(w).files.places = false;
         s.choose_folder(w, tx);
     }));
-    let mut out = row().key("place").w_full().px(PAD).py(2.0).gap(4.0).center_y().child(menu.build(k, layer)).child(el().grow(1.0));
+    let mut out = row().key("place").w_full().pl(PAD + CRUMB_PAD).pr(PAD).py(2.0).center_y();
+    let crumbs = crumbs(&files.root, s.settings.panel_width - 2.0 * PAD - 34.0, k);
+    let outermost = crumbs.first().copied().unwrap_or(&files.root);
+    if let Some(left_out) = outermost.parent().filter(|_| outermost != home()) {
+        let open = move |s: &mut State| s.win_mut(w).files.places = true;
+        out = out.child(crumb("…".into(), look, k).key("more").help(left_out.display().to_string()).on_press(open)).child(slash(look));
+    }
+    for dir in crumbs {
+        let to = dir.to_owned();
+        let link = crumb(place_name(dir), look, k).key(format!("crumb:{}", dir.display())).help(dir.display().to_string());
+        out = out.child(link.on_press(move |s: &mut State| s.set_root(w, to.clone()))).child(slash(look));
+    }
+    out = out.child(menu.build(k, layer)).child(el().grow(1.0));
     if let Some(up) = files.root.parent().map(ToOwned::to_owned) {
         out = out.child(
             IconButton::new(&UP)
@@ -143,6 +157,42 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     out
+}
+
+const CRUMB_PAD: f32 = 4.0;
+const SLASH: f32 = 8.0;
+
+/// The folders around `root` that fit in front of its name, the outermost first. Those around the home folder are left out.
+fn crumbs<'a>(root: &'a Path, width: f32, k: &Kit) -> Vec<&'a Path> {
+    let wide = |name: &str, font| rune::text::measure(name, &[], font, None).0;
+    let mut left = width - wide(&place_name(root), k.ty.text_small_medium) - 3.0 * CRUMB_PAD - 14.0;
+    let own = home();
+    let around: Vec<&Path> = if root == own { Vec::new() } else { root.ancestors().skip(1).collect() };
+    let mut out = Vec::new();
+    for dir in around {
+        let this = wide(&place_name(dir), k.ty.text_small) + 2.0 * CRUMB_PAD + SLASH;
+        // Room for the dots, unless this is the outermost.
+        let more = if dir == own || dir.parent().is_none() { 0.0 } else { 26.0 };
+        if left < this + more {
+            break;
+        }
+        left -= this;
+        out.push(dir);
+        if dir == own {
+            break;
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn crumb(name: String, look: Look, k: &Kit) -> El {
+    let words = text(name.clone()).font(k.ty.text_small).color(look.muted).nowrap();
+    row().h(ROW).px(CRUMB_PAD).shrink_by(0.0).center_y().radius(6.0).hover(look.hover).role("button").label(name).child(words)
+}
+
+fn slash(look: Look) -> El {
+    icon(&icons::CHEVRON, SLASH).color(look.muted.alpha(0.7)).icon_rotation(-std::f32::consts::FRAC_PI_2).shrink_by(0.0).a11y_hidden()
 }
 
 fn place_name(dir: &Path) -> String {
@@ -275,17 +325,68 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
 fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     let files = &s.win(w).files;
     let Some((entry, r)) = files.tree.row(i).and_then(|(n, r)| Some((files.entries.get(n)?, r))) else { return el() };
-    let Entry { path, name, dir, error } = entry;
+    let Entry { path, name, parts, dir, empty, bare, repo, error } = entry;
     let pointed = files.menu.as_ref().is_some_and(|m| !m.favorite && m.path == *path);
     let mut out = TreeItemAria::from_row(&r).label(name).apply(line(id(path), r.depth, r.selected, pointed, look));
     out = match r.expanded {
-        Some(open) => out.child(chevron(open, ICON, look)),
-        // A folder that a filter leaves empty.
-        None if *dir => out.child(look.art(&icons::FOLDER)),
-        None => out.child(look.art(icons::of(name)).key("icon")),
+        Some(open) if !empty => out.child(chevron(open, ICON, look)),
+        // There is nothing to open here, or a filter leaves nothing.
+        _ if *dir => out.child(look.art(&icons::FOLDER)),
+        _ => out.child(look.art(icons::of(name)).key("icon").opacity(if parts[0].hidden { FADED } else { 1.0 })),
     };
     let font = if r.matched { k.ty.text_small_medium } else { k.ty.text_small };
-    out = out.child(name_text(name, k).font(font).color(if r.selected || r.matched { k.c.text_base } else { look.ink }));
+    let ink = if r.selected || r.matched { k.c.text_base } else { look.ink };
+    let shade = |hidden: bool| if hidden { ink.alpha(FADED) } else { ink };
+    out = match &parts[..] {
+        [one] => out.child(name_text(name, k).font(font).color(shade(one.hidden))),
+        many => out.child(row().key("chips").grow(1.0).min_w(0.0).gap(3.0).center_y().children(many.iter().enumerate().map(|(i, p)| {
+            let chip = row()
+                .key(format!("chip-{i}"))
+                .h(20.0)
+                .px(6.0)
+                .min_w(18.0)
+                .shrink()
+                .center_y()
+                .radius(5.0)
+                .fill(look.guide.alpha(0.16))
+                .hover(look.chosen)
+                .child(text(p.name.clone()).font(font).color(shade(p.hidden)).min_w(0.0).truncate_middle().a11y_hidden());
+            // The last one is what the row itself opens.
+            if i + 1 == many.len() {
+                return chip;
+            }
+            let dir = p.path.clone();
+            chip.role("button").focusable(false).label(format!("Open {} by itself", p.name)).on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.focus("files", false);
+                s.win_mut(w).files.open_apart(&dir);
+                s.list(w, dir.clone());
+            })
+        }))),
+    };
+    if parts.iter().any(|p| p.hidden) {
+        out = out.help("Hidden in Finder");
+    }
+    if *empty {
+        let what = if *bare || s.settings.hidden { "Empty" } else { "Only hidden files" };
+        out = out.child(text(what).key("empty").font(k.ty.text_xsmall).color(look.muted.alpha(0.8)).shrink_by(0.0));
+    }
+    if let Some(root) = repo.clone() {
+        out = out.child(
+            row()
+                .key("repo")
+                .size(20.0, 20.0)
+                .shrink_by(0.0)
+                .center()
+                .radius(5.0)
+                .hover(look.chosen)
+                .focusable(false)
+                .role("button")
+                .label("Git repository. Show it")
+                .help("Git repository. Click to show it")
+                .child(look.art(icons::of(".gitignore")))
+                .on_press(move |s: &mut State| s.open_repo(w, &root)),
+        );
+    }
     if let Some(e) = error {
         out = out.child(text("Can't read").font(k.ty.text_xsmall).color(look.muted)).help(e.clone());
     }
@@ -297,7 +398,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
         tx.focus("files", false);
         match open {
             Some(true) => s.unfold(w, &to),
-            Some(false) => {}
+            Some(false) => s.win_mut(w).files.closed(&to),
             None => s.open_row(w, &to, tx.mods().cmd),
         }
     });
@@ -425,12 +526,13 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
 
 fn foot(s: &State, w: WinId, k: &Kit) -> El {
     let win = s.win(w);
+    let shown = s.pane(s.focused(w)).is_some_and(|p| p.settings);
     let gear = IconButton::new(&GEAR)
         .variant(IconButtonVariant::Ghost)
         .help("Settings")
         .shortcut(crate::keys::SETTINGS)
-        .pressed(win.settings_open)
-        .on_press(move |s: &mut State| s.toggle_settings(w));
+        .pressed(shown)
+        .on_press(move |s: &mut State| s.open_settings(w));
     row()
         .key("side-foot")
         .w_full()
@@ -470,10 +572,11 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
         TreeKey::Ignored => return false,
         TreeKey::Open(id) => s.open_row(w, Path::new(&id), ev.mods.cmd),
         TreeKey::Handled => {
-            if let Some((id, false)) = before
-                && files.tree.is_expanded(&id)
-            {
-                s.unfold(w, Path::new(&id));
+            let Some((id, was)) = before else { return true };
+            match (was, files.tree.is_expanded(&id)) {
+                (false, true) => s.unfold(w, Path::new(&id)),
+                (true, false) => files.closed(Path::new(&id)),
+                _ => {}
             }
         }
     }
@@ -542,7 +645,7 @@ static UP: Icon = Icon {
     body: r#"<path d="M8 13V3.5M3.75 7.5L8 3.25L12.25 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
-static GEAR: Icon = Icon {
+pub static GEAR: Icon = Icon {
     name: "ab-gear",
     view: 16.0,
     body: r#"<path d="M6.75 3.47L6.98 1.68L9.02 1.68L9.25 3.47L10.32 3.91L11.75 2.81L13.19 4.25L12.09 5.68L12.53 6.75L14.32 6.98L14.32 9.02L12.53 9.25L12.09 10.32L13.19 11.75L11.75 13.19L10.32 12.09L9.25 12.53L9.02 14.32L6.98 14.32L6.75 12.53L5.68 12.09L4.25 13.19L2.81 11.75L3.91 10.32L3.47 9.25L1.68 9.02L1.68 6.98L3.47 6.75L3.91 5.68L2.81 4.25L4.25 2.81L5.68 3.91Z" stroke="currentColor" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" fill="none"/>"#,

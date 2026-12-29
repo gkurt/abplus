@@ -37,15 +37,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     let inset = cx.titlebar_inset();
     let mut layer = Vec::new();
-    let solo = s.win(w).tab().and_then(Tab::solo).is_some() && !s.win(w).settings_open;
+    let solo = s.win(w).tab().and_then(Tab::solo).is_some();
     let full = cx.is_full_screen();
     let with_side = s.settings.panel && !solo;
     let side = if with_side { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
-    let main = if s.win(w).settings_open {
-        preferences::view(s, w, &k)
-    } else {
-        panels(s, w, [0.0, 0.0, width - side, height - if solo && s.win(w).full && full { 0.0 } else { tabs::STRIP }], full, &k, &mut layer)
-    };
+    let main = panels(s, w, [0.0, 0.0, width - side, height - if solo && s.win(w).full && full { 0.0 } else { tabs::STRIP }], full, &k, &mut layer);
     // On the whole screen a file goes without the tabs.
     let main = if solo && s.win(w).full && full {
         main
@@ -150,6 +146,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
         out = out.child(notice(&o.info.note, k));
     }
     let body = match &p.open {
+        None if p.settings => preferences::view(s, w, k),
         None if p.loading.is_some() => message("Opening…", k),
         None => message("Pick a file in the side panel, or drop one here. Cmd-P finds one by name.", k),
         Some(o) => match (&o.body, o.viewer) {
@@ -175,6 +172,8 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let name = p.name().unwrap_or_else(|| "Empty".into());
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
+    let about =
+        Some(summary(p)).filter(|s| !s.is_empty()).map(|s| text(s).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate());
     bar = bar.child(
         col()
             .key("title")
@@ -182,7 +181,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
             .min_w(90.0)
             .gap(1.0)
             .child(text(name).key("name").font(k.ty.text_small_medium).color(ink).w_full().truncate_middle())
-            .child(text(summary(p)).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate()),
+            .children(about),
     );
     // In a narrow panel these get a row of their own.
     let narrow = width < 620.0;
@@ -577,7 +576,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
     if o.shown == 0 {
         return message(if o.info.total == 0 { "This file is empty." } else { "No lines match." }, k);
     }
-    let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 20.0;
+    let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 4.0;
     let hex = o.viewer == Viewer::Hex;
     let (mono, ink, faint, accent) = (k.ty.mono, k.c.text_base, k.c.text_faint, k.c.text_accent);
     // Someone who is at the end of a log that grows stays at the end.

@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, git, logs, model, picture};
+use crate::{archive, edit, git, html, logs, model, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -68,6 +68,12 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         let text = doc.text()?;
         if logs::suits(viewer::plain_name(&name), &text[..text.len().min(32 << 10)]) {
             choices.insert(0, Viewer::Log);
+        } else if info.kind == Kind::Text && html::is_markdown(viewer::plain_name(&name), &text) {
+            choices.insert(0, Viewer::Reader);
+        }
+        // The name says what it is, but the lines may have no times or levels that AB+ knows.
+        if !choices.contains(&Viewer::Log) && logs::is_named_log(&name) && choices.contains(&Viewer::Text) {
+            choices.insert(choices.len() - 1, Viewer::Log);
         }
     }
     if choices[0] != Viewer::Hex {
@@ -75,6 +81,9 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     }
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
+    if viewer == Viewer::Reader {
+        info.format = "Markdown".into();
+    }
     let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
     if matches!(viewer, Viewer::Pages | Viewer::Picture) && viewer::is_preview(&out.info) {
         let own = out.doc.text()?.into_owned();

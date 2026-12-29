@@ -92,7 +92,7 @@ pub enum Done {
         win: WinId,
         dir: PathBuf,
         hidden: bool,
-        result: Result<Vec<(String, bool)>, String>,
+        result: Result<Vec<files::Item>, String>,
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
@@ -307,7 +307,10 @@ impl State {
             self.settings.panel = true;
             return self.set_root(w, path);
         }
-        self.win_mut(w).settings_open = false;
+        let focus = self.focused(w);
+        if self.pane(focus).is_some_and(|p| p.settings) {
+            self.win_mut(w).add_tab();
+        }
         if self.pane(self.focused(w)).is_none() {
             let id = self.add_pane();
             self.win_mut(w).show_pane(id);
@@ -566,7 +569,9 @@ impl State {
         let version = next_version();
         let body = l.make.map(|m| m(waker.clone()));
         // Laying out more than this at once would be slow, so it is shown as text.
-        let markdown = (l.viewer == Viewer::Reader && l.doc.file().len() < 1 << 20).then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
+        let markdown = (l.viewer == Viewer::Reader)
+            .then(|| l.doc.text().ok().filter(|t| t.len() < 1 << 20).map(|t| String::from_utf8_lossy(&t).into_owned()))
+            .flatten();
         let shown = l.info.total;
         let open = Open {
             path,
@@ -701,18 +706,29 @@ impl State {
 
     // Settings.
 
-    pub fn toggle_settings(&mut self, w: WinId) {
-        let win = self.win_mut(w);
-        win.settings_open = !win.settings_open;
-        let open = win.settings_open;
+    /// Shows the settings in a tab, or goes to the tab that has them.
+    pub fn open_settings(&mut self, w: WinId) {
         self.change_result = None;
-        if open {
-            self.look_at_system();
+        self.look_at_system();
+        if self.show_pane_with(w, |p| p.settings) {
+            return;
+        }
+        if self.pane(self.focused(w)).is_some() {
+            self.win_mut(w).add_tab();
+        }
+        let id = self.add_pane();
+        self.win_mut(w).show_pane(id);
+        if let Some(p) = self.pane_mut(id) {
+            p.settings = true;
         }
     }
 
-    /// Asks macOS again for what the settings screen shows of it.
-    fn look_at_system(&mut self) {
+    pub fn has_settings(&self) -> bool {
+        self.panes.iter().any(|p| p.settings)
+    }
+
+    /// Asks macOS again for what the settings show of it.
+    pub fn look_at_system(&mut self) {
         self.full_access = access::is_full();
         self.in_finder = settings::in_finder();
         self.work(|| {
@@ -779,7 +795,7 @@ impl State {
 
     fn next_done(&self) -> Option<Done> {
         // Headless frames don't take real time, so there the window waits for its workers.
-        let settings = self.windows.iter().any(|w| w.settings_open) && self.defaults.is_none();
+        let settings = self.has_settings() && self.defaults.is_none();
         if cfg!(feature = "tooling")
             && (self.listing > 0
                 || self.finding > 0
@@ -858,10 +874,6 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.win(w).convert.is_some() {
         return false;
     }
-    if ev.key == Key::Escape && s.win(w).settings_open {
-        s.toggle_settings(w);
-        return true;
-    }
     // The menu takes this first, except in headless runs.
     if ev.key == Key::Command('p') {
         s.open_finder(w);
@@ -895,7 +907,7 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
         s.front = w;
         s.refresh(w);
         // The person may come back from System Settings.
-        if s.windows.iter().any(|w| w.settings_open) && !s.changing {
+        if s.has_settings() && !s.changing {
             s.look_at_system();
         }
     }
@@ -1020,7 +1032,7 @@ fn main() {
         .on_placement(window::on_placement)
         .menu_item(menu("", "Settings…", keys::SETTINGS, |s, tx| {
             let w = here_or_new(s, tx);
-            s.toggle_settings(w);
+            s.open_settings(w);
         }))
         .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
             s.open_window(None, window::Place::Beside, tx);

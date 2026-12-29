@@ -85,6 +85,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   the viewer of a type: files open for looking.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
+- `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,
+  `~/Library` or `/Volumes` before the person does, because macOS then asks for permission.
+- Logs and Markdown are known by what is in them (`logs::suits`, `html::is_markdown`). Try a change on many real text files.
+- Rune's diff keeps room for three digits, so `narrow_numbers` in `compare.rs` narrows each row. It relies on the keys of Rune's elements.
 - Comparing folders opens only plain files, never follows links, and never reads a file that is only in iCloud, which would download it.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a

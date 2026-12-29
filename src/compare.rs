@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use rune::{Align, Color, El, FileDialogOptions, Icon, Key, KeyEvent, Pixels, SurfaceFit, Tx, Waker, col, el, row, text};
-use rune_kit::diff::{DiffMode, DiffState, DiffView};
+use rune::{Align, Color, El, FileDialogOptions, Icon, Key, KeyEvent, Pixels, SurfaceFit, TextStyle, Tx, Waker, col, el, row, text};
+use rune_kit::diff::{DiffMode, DiffState, DiffView, FileDiff};
 use rune_kit::{
     Button, Cell as TableCell, IconButton, IconButtonVariant, ImageZoom, Kit, Preview, SegmentedControl, Select, SelectAppearance, Slider,
     Table as Grid, TableColumn, TableState,
@@ -699,7 +699,8 @@ impl Body for Compare {
             Shown::Lines(_) => {
                 let view = DiffView::new(move |s: &State| seen_lines(s, id), move |s: &mut State| lines_of(s, id))
                     .header_height(0.0)
-                    .file_header(|_, _, _| el());
+                    .file_header(|_, _, _| el())
+                    .decorate_row(move |s: &State, row, line| narrow_numbers(seen_lines(s, id).files().get(row.file), line));
                 out.child(col().key("lines").w_full().grow(1.0).min_h(0.0).child(view.key(format!("compare-lines-{id}")).build(s, k)))
             }
             Shown::Table { .. } => out.child(self.table(s, id, k)),
@@ -892,6 +893,32 @@ impl Compare {
     }
 }
 
+/// Rune keeps room for three digits in a diff. This gives back one in files that need only two.
+pub fn narrow_numbers(file: Option<&FileDiff>, line: El) -> El {
+    const MOST: u32 = 99;
+    let short = |f: &FileDiff| {
+        f.old_len().max(f.new_len()).is_none_or(|n| n <= MOST) && !f.hunks.iter().flat_map(|h| &h.lines).any(|l| l.old.max(l.new) > Some(MOST))
+    };
+    if !file.is_some_and(short) {
+        return line;
+    }
+    let style = TextStyle::new(13.0, 400.0).mono();
+    narrowed(line, (rune::text::measure("88", &[], style, None).0 + 16.0).ceil())
+}
+
+fn narrowed(mut line: El, width: f32) -> El {
+    for part in &mut line.children {
+        let key = part.key.as_deref();
+        let number = matches!(key, Some("n" | "no" | "nn"));
+        if !number && !matches!(key, Some("gutter" | "old" | "new")) {
+            continue;
+        }
+        let old = std::mem::replace(part, el());
+        *part = if number { old.w(width) } else { narrowed(old, width) };
+    }
+    line
+}
+
 impl State {
     /// Shows two files or folders beside each other, in a new tab unless they are open.
     pub fn compare(&mut self, w: WinId, a: &Path, b: &Path) {
@@ -904,9 +931,7 @@ impl State {
             self.win_mut(w).add_tab();
         }
         let id = self.add_pane();
-        let win = self.win_mut(w);
-        win.settings_open = false;
-        win.show_pane(id);
+        self.win_mut(w).show_pane(id);
         if let Some(p) = self.pane_mut(id) {
             p.with = Some(b);
         }

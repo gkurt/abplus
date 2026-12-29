@@ -71,7 +71,7 @@ fn run(s: &mut State, id: &str, tx: &mut Tx) {
             match id {
                 "choose" => s.choose(w, tx),
                 "folder" => s.choose_folder(w, tx),
-                "settings" if !s.win(w).settings_open => s.toggle_settings(w),
+                "settings" => s.open_settings(w),
                 _ => {}
             }
         }

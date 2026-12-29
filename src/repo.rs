@@ -18,6 +18,7 @@ use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, Tx, Waker, col, el, icon,
 use rune_kit::diff::{DiffMode, DiffState, DiffView, FileDiff, parse};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, ScrollBar, SegmentedControl, SplitAxis, SplitPane};
 
+use crate::compare::narrow_numbers;
 use crate::git::{self, Change, Commit, Lines, MOST_COMMITS, Op, Patch, Status, Trouble, What, ago};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, notice, selection, thousands};
@@ -838,7 +839,8 @@ impl Repo {
             };
             return out.child(message(why, k));
         }
-        let view = DiffView::new(move |s: &State| s.body::<Repo>(id).map_or(&s.no_diff, |r| &r.diff), move |s: &mut State| diff_of(s, id));
+        let view = DiffView::new(move |s: &State| s.body::<Repo>(id).map_or(&s.no_diff, |r| &r.diff), move |s: &mut State| diff_of(s, id))
+            .decorate_row(move |s: &State, row, line| narrow_numbers(s.body::<Repo>(id).and_then(|r| r.diff.files().get(row.file)), line));
         // A press on the line numbers selects lines, which can then be staged.
         let view = if matches!(what, What::File { new: false, .. }) { view.on_select(|_, _, _| {}) } else { view };
         out.child(col().key("changes").w_full().grow(1.0).min_h(0.0).child(view.key(format!("diff-{id}")).build(s, k)))
@@ -985,7 +987,7 @@ impl Body for Repo {
     }
 }
 
-static BRANCH: Icon = Icon {
+pub static BRANCH: Icon = Icon {
     name: "ab-branch",
     view: 16.0,
     body: r#"<circle cx="4.5" cy="3.75" r="1.75" stroke="currentColor" fill="none"/><circle cx="4.5" cy="12.25" r="1.75" stroke="currentColor" fill="none"/><circle cx="11.5" cy="5.25" r="1.75" stroke="currentColor" fill="none"/><path d="M4.5 5.5V10.5M11.5 7C11.5 9.25 8 8.75 5.25 10.6" stroke="currentColor" fill="none"/>"#,

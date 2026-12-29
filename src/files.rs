@@ -1,6 +1,8 @@
 //! The folder tree in the side panel. Folders are read by a worker when they are opened.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::os::macos::fs::MetadataExt as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -8,6 +10,7 @@ use rune::{PointerPress, TextEdit};
 use rune_kit::headless::tree::TreeState;
 use rune_kit::natural_cmp;
 
+use crate::git;
 use crate::load::file_name;
 
 /// More folders than this never share a row, so a link to its own folder can't go on forever.
@@ -17,9 +20,36 @@ pub struct Entry {
     pub path: PathBuf,
     /// What the row says: `a / b / c` when each folder holds only the next.
     pub name: String,
+    /// The folders that share the row, or the one file or folder that it is.
+    pub parts: Vec<Part>,
     pub dir: bool,
+    /// It shows nothing.
+    pub empty: bool,
+    /// It has no hidden files either.
+    pub bare: bool,
+    /// The repository in the row.
+    pub repo: Option<PathBuf>,
     /// Why the folder could not be read.
     pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Part {
+    pub path: PathBuf,
+    pub name: String,
+    pub hidden: bool,
+}
+
+/// What a folder holds, and what can be known about it without opening it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Item {
+    pub name: String,
+    pub dir: bool,
+    pub hidden: bool,
+    /// A folder with nothing in it, hidden files included.
+    pub empty: bool,
+    /// A folder that is a Git repository.
+    pub repo: bool,
 }
 
 /// What a favorite is on disk.
@@ -45,11 +75,13 @@ pub struct Files {
     /// What each row of `tree` is, in the order they went in.
     pub entries: Vec<Entry>,
     /// What each folder that has been read holds.
-    listed: BTreeMap<PathBuf, Vec<(String, bool)>>,
+    listed: BTreeMap<PathBuf, Vec<Item>>,
     /// Folders that could not be read, and why.
     failed: HashMap<PathBuf, String>,
     /// The folders that share a row, each with the last one, which names the row.
     joined: HashMap<PathBuf, PathBuf>,
+    /// Folders that were opened by themselves, so they have a row of their own while they are open.
+    apart: HashSet<PathBuf>,
     pub error: Option<String>,
     /// The open file, to show once its folders have been read.
     target: Option<PathBuf>,
@@ -73,17 +105,37 @@ pub fn home() -> PathBuf {
 }
 
 /// The files and folders in `dir`, folders first. Bundles such as `.app` count as files.
-pub fn list(dir: &Path, hidden: bool) -> Result<Vec<(String, bool)>, String> {
-    let mut out: Vec<(String, bool)> = fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| {
-            let path = e.ok()?.path();
+pub fn list(dir: &Path, hidden: bool) -> Result<Vec<Item>, String> {
+    const HIDDEN: u32 = 0x8000;
+    const NOT_HERE: u32 = 0x4000_0000;
+    let paths: Vec<PathBuf> = fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).collect();
+    // Apple's file systems count what is in a folder as links to it, which can be seen without opening the folder. macOS would ask the
+    // person about some of them. Other file systems don't count so, and this folder shows which kind it is on.
+    let counts = fs::metadata(dir).ok().filter(|m| m.nlink() == paths.len() as u64 + 2).map(|m| m.dev());
+    let private = is_private(dir);
+    let mut out: Vec<Item> = paths
+        .into_iter()
+        .filter_map(|path| {
             let name = file_name(&path);
-            (hidden || !name.starts_with('.')).then(|| (name, path.is_dir()))
+            let dotted = name.starts_with('.');
+            if dotted && !hidden {
+                return None;
+            }
+            let about = fs::metadata(&path).ok();
+            let is_dir = about.as_ref().is_some_and(fs::Metadata::is_dir);
+            let flags = fs::symlink_metadata(&path).map_or(0, |m| m.st_flags());
+            let empty = is_dir && about.is_some_and(|m| Some(m.dev()) == counts && m.nlink() == 2 && m.st_flags() & NOT_HERE == 0);
+            let repo = is_dir && !empty && !private && git::is_root(&path);
+            Some(Item { name, dir: is_dir, hidden: dotted || flags & HIDDEN != 0, empty, repo })
         })
         .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| natural_cmp(&a.0, &b.0)));
+    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
     Ok(out)
+}
+
+/// Whether macOS asks the person before an app may look into the folders in `dir`. Only opening one of them should bring that up.
+fn is_private(dir: &Path) -> bool {
+    dir == home() || dir.starts_with(home().join("Library")) || dir == Path::new("/Volumes")
 }
 
 /// What a path is now. Slow on a network volume, so a worker asks.
@@ -113,6 +165,7 @@ impl Files {
             listed: BTreeMap::new(),
             failed: HashMap::new(),
             joined: HashMap::new(),
+            apart: HashSet::new(),
             error: None,
             target: None,
             found: None,
@@ -164,7 +217,7 @@ impl Files {
     }
 
     /// Takes in what a worker read. Returns the next folder to read, for the target or for a row that folders share.
-    pub fn arrived(&mut self, dir: PathBuf, result: Result<Vec<(String, bool)>, String>) -> Option<PathBuf> {
+    pub fn arrived(&mut self, dir: PathBuf, result: Result<Vec<Item>, String>) -> Option<PathBuf> {
         if !dir.starts_with(&self.root) {
             return None;
         }
@@ -224,6 +277,27 @@ impl Files {
         None
     }
 
+    /// Opens one of the folders that share a row, which gives it a row of its own.
+    pub fn open_apart(&mut self, dir: &Path) {
+        self.apart.insert(dir.to_owned());
+        self.rebuild();
+        self.tree.set_expanded(&id(dir), true);
+        self.tree.select(&id(dir));
+        self.apply_filter();
+    }
+
+    /// A row was closed. Folders that were apart share a row again.
+    pub fn closed(&mut self, dir: &Path) {
+        if !self.apart.remove(dir) {
+            return;
+        }
+        self.rebuild();
+        let row = id(self.row_of(dir));
+        self.tree.set_expanded(&row, false);
+        self.tree.select(&row);
+        self.apply_filter();
+    }
+
     fn rebuild(&mut self) {
         // While a filter is on, folders that lead to a match only look open.
         self.tree.clear_filter();
@@ -238,24 +312,42 @@ impl Files {
         // A parent has to go in before what it holds.
         while let Some(dir) = todo.pop() {
             let parent = (dir != self.root).then(|| id(&dir));
-            for (name, is_dir) in self.listed.get(&dir).into_iter().flatten() {
-                let (mut path, mut name) = (dir.join(name), name.clone());
-                let mut shared = Vec::new();
-                while let (true, Some([(only, true)]), true) = (*is_dir, self.listed.get(&path).map(Vec::as_slice), shared.len() < CHAIN) {
-                    shared.push(path.clone());
-                    path.push(only);
-                    name += &format!(" / {only}");
+            for item in self.listed.get(&dir).into_iter().flatten() {
+                let part = |item: &Item, path: &Path| Part { path: path.to_owned(), name: item.name.clone(), hidden: item.hidden };
+                let (mut path, mut last) = (dir.join(&item.name), item);
+                let mut parts = vec![part(item, &path)];
+                let mut repo = item.repo.then(|| path.clone());
+                while let (true, Some([only]), true) = (item.dir, self.listed.get(&path).map(Vec::as_slice), parts.len() <= CHAIN) {
+                    if !only.dir || self.apart.contains(&path) {
+                        break;
+                    }
+                    path.push(&only.name);
+                    parts.push(part(only, &path));
+                    last = only;
+                    repo = if only.repo { Some(path.clone()) } else { repo };
                 }
                 let key = id(&path);
-                self.tree.insert(parent.as_deref(), key.clone(), *is_dir);
-                if *is_dir {
+                let shared: Vec<PathBuf> = parts[..parts.len() - 1].iter().map(|p| p.path.clone()).collect();
+                self.tree.insert(parent.as_deref(), key.clone(), item.dir);
+                let held = self.listed.get(&path);
+                if item.dir {
                     self.tree.set_expanded(&key, open.contains(&path) || shared.iter().any(|d| open.contains(d)));
-                    if self.listed.contains_key(&path) {
+                    if held.is_some() {
                         todo.push(path.clone());
                     }
                 }
                 self.joined.extend(shared.into_iter().map(|d| (d, path.clone())));
-                self.entries.push(Entry { error: self.failed.get(&path).cloned(), path, name, dir: *is_dir });
+                let error = self.failed.get(&path).cloned();
+                self.entries.push(Entry {
+                    name: parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" / "),
+                    empty: item.dir && error.is_none() && held.map_or(last.empty, Vec::is_empty),
+                    bare: last.empty,
+                    error,
+                    parts,
+                    path,
+                    dir: item.dir,
+                    repo,
+                });
             }
         }
         if let Some(c) = chosen {
@@ -327,12 +419,29 @@ mod tests {
         files.arrived(root.join("a"), list(&root.join("a"), false));
         assert_eq!(names(&files), ["a", "b / c", "d", "x.txt", "y.txt", "z"]);
 
+        // Each folder of a shared row can be opened by itself, and closing it puts the row back.
+        fs::remove_file(root.join("a/y.txt")).unwrap();
+        files.arrived(root.join("a"), list(&root.join("a"), false));
+        files.tree.set_expanded(&id(&root.join("a/b/c")), false);
+        files.open_apart(&root.join("a"));
+        assert_eq!(names(&files), ["a", "b / c", "z"]);
+        files.open_apart(&root.join("a/b"));
+        assert_eq!(names(&files), ["a", "b", "c", "z"]);
+        files.closed(&root.join("a/b"));
+        assert_eq!(names(&files), ["a", "b / c", "z"]);
+        files.tree.set_expanded(&id(&root.join("a/b/c")), true);
+        files.tree.set_expanded(&id(&root.join("a")), false);
+        files.closed(&root.join("a"));
+        assert_eq!(names(&files), ["a / b / c", "z"]);
+        fs::write(root.join("a/y.txt"), "").unwrap();
+        files.arrived(root.join("a"), list(&root.join("a"), false));
+
         // A filter opens folders only while it is on.
         files.tree.set_expanded(&id(&root.join("a")), false);
         files.filter = TextEdit::new("X.T");
         files.apply_filter();
         assert_eq!(names(&files), ["a", "b / c", "x.txt"]);
-        files.arrived(root.clone(), Ok(vec![("a".into(), true)]));
+        files.arrived(root.clone(), Ok(vec![Item { name: "a".into(), dir: true, ..Default::default() }]));
         files.filter = TextEdit::new("");
         files.apply_filter();
         assert_eq!(names(&files), ["a"]);
@@ -341,6 +450,24 @@ mod tests {
         files.arrived(root.clone(), list(&root, false));
         assert!(open(&mut files, &root.join("z")) <= CHAIN + 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_list_says_what_is_hidden_empty_or_a_repository() {
+        let f = crate::convert::Folder::new(&env::temp_dir()).unwrap();
+        for d in ["empty", "full", ".dots", "repo/.git", "fake/.git"] {
+            fs::create_dir_all(f.path().join(d)).unwrap();
+        }
+        for name in ["full/.x", "repo/.git/HEAD", ".dots/a", "plain.txt"] {
+            fs::write(f.path().join(name), "").unwrap();
+        }
+        let all = list(f.path(), true).unwrap();
+        let which = |of: fn(&Item) -> bool| all.iter().filter(|i| of(i)).map(|i| i.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(which(|i| i.hidden), [".dots"]);
+        assert_eq!(which(|i| i.empty), ["empty"]);
+        assert_eq!(which(|i| i.repo), ["repo"]);
+        assert_eq!(list(f.path(), false).unwrap().len(), 5);
+        assert_eq!(list(&home(), false).unwrap().iter().filter(|i| i.repo).count(), 0, "macOS would ask");
     }
 
     #[test]

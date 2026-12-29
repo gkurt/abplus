@@ -9,7 +9,6 @@ use crate::State;
 use crate::edit::Then;
 use crate::files::{self, Files};
 use crate::finder::Finder;
-use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
 use crate::tabs::STRIP;
@@ -69,7 +68,6 @@ pub struct Win {
     /// Where something dragged would go.
     pub hover: Option<DockDropTarget<PaneId>>,
     pub files: Files,
-    pub settings_open: bool,
     /// The window went to full screen for one file.
     pub full: bool,
     /// Where a dragged tab or file would go in the strip of tabs.
@@ -97,7 +95,6 @@ impl Win {
             active: 0,
             hover: None,
             files: Files::new(root),
-            settings_open: false,
             full: false,
             strip_drop: None,
             finder: None,
@@ -170,14 +167,11 @@ impl State {
     pub fn show_tab(&mut self, w: WinId, tab: TabId) {
         let win = self.win_mut(w);
         win.active = tab;
-        win.settings_open = false;
         self.follow(w);
     }
 
     pub fn new_tab(&mut self, w: WinId) {
-        let win = self.win_mut(w);
-        win.settings_open = false;
-        win.add_tab();
+        self.win_mut(w).add_tab();
     }
 
     /// Closes a tab and its files. A window goes with its last tab, but the only window keeps an
@@ -371,13 +365,8 @@ impl State {
 
     /// Tells the viewers which of them are on screen.
     pub fn update_shown(&mut self) {
-        let on: Vec<PaneId> = self
-            .windows
-            .iter()
-            .filter(|w| !w.settings_open)
-            .filter_map(Win::tab)
-            .flat_map(|t| t.shown().panes().into_iter().copied().collect::<Vec<_>>())
-            .collect();
+        let on: Vec<PaneId> =
+            self.windows.iter().filter_map(Win::tab).flat_map(|t| t.shown().panes().into_iter().copied().collect::<Vec<_>>()).collect();
         let due: Vec<_> =
             self.panes.iter_mut().filter(|p| on.contains(&p.id)).filter_map(|p| Some((p.id, p.later.take()?, p.loading.clone()?))).collect();
         for (id, later, path) in due {
@@ -396,9 +385,10 @@ impl State {
 
     /// Names the window after the file in use.
     pub fn name_window(&mut self, w: WinId, tx: &mut Tx) {
-        let path = self.pane(self.focused(w)).and_then(Pane::path).cloned();
-        let title = path.as_deref().map_or("AB+".into(), file_name);
-        let edited = self.pane(self.focused(w)).is_some_and(Pane::unsaved);
+        let pane = self.pane(self.focused(w));
+        let path = pane.and_then(Pane::path).cloned();
+        let title = pane.and_then(Pane::name).unwrap_or_else(|| "AB+".into());
+        let edited = pane.is_some_and(Pane::unsaved);
         let win = self.win_mut(w);
         if win.edited != edited {
             win.edited = edited;
@@ -474,6 +464,22 @@ mod tests {
 
     fn order(s: &State, w: WinId) -> Vec<TabId> {
         s.win(w).tabs.iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn settings_have_one_tab_and_keep_it() {
+        let (mut s, w, _) = state(&[1]);
+        s.open_settings(w);
+        s.open_settings(w);
+        assert_eq!((s.win(w).tabs.len(), s.has_settings()), (2, true));
+        assert_eq!(s.pane(s.focused(w)).unwrap().name().as_deref(), Some("Settings"));
+        // A file opens beside them, not in their place.
+        s.load(w, std::path::Path::new("/nothing.txt"));
+        assert_eq!((s.win(w).tabs.len(), s.has_settings()), (3, true));
+        s.open_settings(w);
+        let tab = s.win(w).active;
+        s.close_tab(w, tab);
+        assert_eq!((s.win(w).tabs.len(), s.has_settings()), (2, false));
     }
 
     #[test]

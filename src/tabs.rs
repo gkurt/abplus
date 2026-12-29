@@ -1,12 +1,14 @@
 //! The strip of tabs at the top of a window. A tab can be dragged along it, onto the panels to split
 //! them, to another window, or out of every window to get its own.
 
-use rune::{DragPayload, El, PayloadHoverPhase, Tx, col, el, row, text};
+use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, Tx, col, el, icon, row, text};
 use rune_kit::{Button, IconButton, Kit};
 
+use crate::load::file_name;
 use crate::view::panel_button;
+use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, keys};
+use crate::{Dragged, State, icons, keys, repo, side};
 
 pub const STRIP: f32 = 44.0;
 const TAB_H: f32 = 30.0;
@@ -92,6 +94,22 @@ fn title(s: &State, t: &Tab) -> String {
     }
 }
 
+/// What is in the panel in use: the type of its file, or one of the app's own pages.
+fn art(s: &State, t: &Tab, ink: Color, k: &Kit) -> El {
+    let own = |i: &'static Icon| icon(i, 16.0).color(ink).a11y_hidden();
+    let Some(p) = s.pane(t.focus) else { return own(&PAGE) };
+    if p.settings {
+        return own(&side::GEAR);
+    }
+    if p.with.is_some() {
+        return own(&repo::SPLIT);
+    }
+    if p.viewer() == Some(Viewer::Repo) {
+        return own(&repo::BRANCH);
+    }
+    p.path().map_or_else(|| own(&PAGE), |path| side::file_icon(icons::of(&file_name(path)), k))
+}
+
 fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> El {
     let id = t.id;
     let active = s.win(w).active == id;
@@ -103,14 +121,15 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .label(name.clone())
         .w(width)
         .h(TAB_H)
-        .pl(10.0)
+        .pl(8.0)
         .pr(4.0)
-        .gap(4.0)
+        .gap(6.0)
         .center_y()
         .radius(7.0)
         .hover_group()
+        .child(art(s, t, ink, k).key("icon").shrink_by(0.0))
         .child(text(name.clone()).font(k.ty.text_small).color(ink).grow(1.0).min_w(0.0).truncate_middle());
-    if width > 70.0 || active {
+    if width > 86.0 || active {
         let close = IconButton::new(k.glyph.close)
             .help("Close tab")
             .shortcut(keys::CLOSE_TAB)
@@ -132,7 +151,12 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
     if drop_before { row().center_y().gap(GAP).child(mark(true, k)).child(chip) } else { chip }
 }
 
-static PLUS: rune::Icon = rune::Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
+static PAGE: Icon = Icon {
+    name: "ab-page",
+    view: 16.0,
+    body: r#"<path d="M4 2.5H9.5L12.5 5.5V13.5H4ZM9.5 2.5V5.5H12.5" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
+};
+static PLUS: Icon = Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
 
 /// The strip above what the window shows.
 pub fn with_strip(strip: El, body: El) -> El {

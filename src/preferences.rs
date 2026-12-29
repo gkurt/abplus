@@ -1,4 +1,4 @@
-//! The settings screen.
+//! The settings, which have a tab like files do.
 
 use rune::tok::type_;
 use rune::{El, ScrollSpec, col, el, icon as glyph, row, text};
@@ -8,20 +8,11 @@ use std::path::PathBuf;
 
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
-use crate::view::{BAR, notice};
+use crate::view::notice;
 use crate::window::WinId;
 use crate::{State, access};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
-    let bar = row()
-        .key("toolbar")
-        .w_full()
-        .h(BAR)
-        .px(12.0)
-        .gap(10.0)
-        .center_y()
-        .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
-        .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
     let page = col()
         .w_full()
         .max_w(620.0)
@@ -32,13 +23,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .child(mac(s, k))
         .child(file_access(s, w, k))
         .child(defaults(s, k));
-    col()
-        .key("settings-page")
-        .w_full()
-        .h_full()
-        .fill(k.c.page)
-        .child(bar)
-        .child(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page)))
+    col().key("settings-page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page))
 }
 
 fn heading(what: &str, k: &Kit) -> El {

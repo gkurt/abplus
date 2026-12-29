@@ -87,6 +87,8 @@ pub struct Pane {
     pub loading: Option<PathBuf>,
     /// The second of two files that are compared.
     pub with: Option<PathBuf>,
+    /// It shows the settings and never a file.
+    pub settings: bool,
     /// `loading` has not been started.
     pub later: Option<Later>,
     pub arranging: bool,
@@ -118,6 +120,7 @@ impl Pane {
             stale: None,
             loading: None,
             with: None,
+            settings: false,
             later: None,
             arranging: false,
             ticket: 0,
@@ -146,11 +149,19 @@ impl Pane {
 
     /// The name of what is shown.
     pub fn name(&self) -> Option<String> {
+        if self.settings {
+            return Some("Settings".into());
+        }
         let first = crate::load::file_name(self.path()?);
         Some(match &self.with {
             Some(b) => format!("{first} ↔ {}", crate::load::file_name(b)),
             None => first,
         })
+    }
+
+    /// The viewer in use, or the one that a file which is not read yet will get.
+    pub fn viewer(&self) -> Option<Viewer> {
+        self.open.as_ref().map(|o| o.viewer).or(self.later.as_ref().and_then(|l| l.viewer))
     }
 
     /// Waits for a worker.

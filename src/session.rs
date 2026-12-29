@@ -39,6 +39,7 @@ pub struct SavedWindow {
 #[derive(Debug, PartialEq)]
 enum Saved {
     File { viewer: Option<Viewer>, sheet: usize, path: PathBuf, with: Option<PathBuf> },
+    Settings,
     Split { axis: DockAxis, ratio: f32, parts: Box<[Saved; 2]> },
 }
 
@@ -82,6 +83,9 @@ impl Session {
 impl Saved {
     fn parse<'a>(lines: &mut impl Iterator<Item = &'a str>, deep: usize) -> Option<Saved> {
         let line = lines.next().filter(|_| deep < DEEP)?;
+        if line == "settings" {
+            return Some(Saved::Settings);
+        }
         if let Some(rest) = line.strip_prefix("file ") {
             let mut parts = rest.splitn(4, '\t');
             let viewer = Viewer::parse(parts.next()?);
@@ -111,6 +115,13 @@ impl Saved {
                 panes.push(pane);
                 DockNode::Leaf(id)
             }
+            Saved::Settings => {
+                let mut pane = Pane::new(next_version());
+                pane.settings = true;
+                let id = pane.id;
+                panes.push(pane);
+                DockNode::Leaf(id)
+            }
             Saved::Split { axis, ratio, parts } => {
                 let [first, second] = *parts;
                 DockNode::Split { axis, ratio, first: Box::new(first.open(panes)), second: Box::new(second.open(panes)) }
@@ -124,6 +135,10 @@ impl State {
         match node {
             DockNode::Leaf(id) => {
                 let Some(p) = self.pane(*id) else { return };
+                if p.settings {
+                    *out += "settings\n";
+                    return;
+                }
                 let path = p.path().map(|p| p.display().to_string()).unwrap_or_default();
                 let (viewer, sheet) = match (&p.open, &p.later) {
                     (Some(o), _) => (Some(o.viewer), o.info.sheet),
@@ -148,7 +163,7 @@ impl State {
             // quits because they are from an archive.
             let whole = |t: &&Tab| {
                 let fits = |p: &PathBuf| p.to_str().is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t'])) && archive::origin(p).is_none();
-                let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
+                let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.settings || p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
                 !t.layout.is_empty() && t.layout.panes().iter().all(ok)
             };
             let tabs: Vec<&Tab> = w.tabs.iter().filter(whole).collect();
@@ -218,6 +233,9 @@ impl State {
         let win = self.win_mut(w);
         win.active = tabs.get(saved.active).or(tabs.first()).map_or(0, |t| t.id);
         win.tabs = tabs;
+        if self.has_settings() {
+            self.look_at_system();
+        }
         self.follow(w);
     }
 
@@ -266,16 +284,16 @@ mod tests {
     #[test]
     fn a_session_comes_back() {
         let text = "window 10 20 1100 720 1\ntab\nfile Table\t2\t/a b.xlsx\ntab\nsplit right 0.25\nfile Code\t0\t/x.rs\nsplit down 0.5\n\
-                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
+                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\ntab\nsettings\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
         let session = Session::parse(text);
-        assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 2, 1));
+        assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 3, 1));
         let mut s = State::new();
         s.restore(session);
         // The second window opens once the app runs, so here only the first is there.
         let first = text.split("window -5").next().unwrap();
         assert_eq!(s.print_session(), format!("{}recent /a b.xlsx\n", first.replace("10 20 1100 720", "120 80 1100 720")));
-        assert_eq!(s.panes.len(), 4);
-        assert!(s.panes.iter().all(|p| p.open.is_none() && p.later.is_some()), "nothing is read yet");
+        assert_eq!(s.panes.len(), 5);
+        assert!(s.panes.iter().all(|p| p.open.is_none() && p.later.is_some() != p.settings), "nothing is read yet");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use rune_markdown::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEn
 
 use crate::logs::plain;
 use crate::math::mathml;
+use crate::viewer::extension;
 
 /// Longer code gets no colours.
 const MOST_COLOURED: usize = 1 << 20;
@@ -342,9 +343,88 @@ fn with_pictures(html: &str, picture: &mut dyn FnMut(&str) -> Option<String>) ->
     out + rest
 }
 
+/// Whether a file without the ending of Markdown is written in it. Notes and lists have some of its signs too, so it takes two kinds.
+pub fn is_markdown(name: &str, text: &[u8]) -> bool {
+    match &*extension(name) {
+        "mdown" | "mkd" | "mkdn" | "mdwn" | "mdtxt" | "mdtext" | "rmd" | "qmd" => return true,
+        "" | "txt" | "text" if !crate::code::reads(name) => {}
+        _ => return false,
+    }
+    let start = &text[..text.len().min(32 << 10)];
+    if start.contains(&0) {
+        return false;
+    }
+    let start = String::from_utf8_lossy(start);
+    let (mut heading, mut fences, mut link, mut table, mut bold, mut code, mut items) = (false, 0, false, false, false, false, 0);
+    let lines: Vec<&str> = start.lines().collect();
+    let remark = |i: Option<usize>| i.and_then(|i| lines.get(i)).is_some_and(|l| l.starts_with('#'));
+    for (i, line) in lines.iter().enumerate() {
+        // Markdown takes what is further in for code.
+        if line.starts_with("    ") || line.starts_with('\t') {
+            continue;
+        }
+        let line = line.trim();
+        if line.starts_with("```") {
+            fences += 1;
+        }
+        if fences % 2 == 1 {
+            continue;
+        }
+        let title = line.trim_start_matches('#');
+        // Lines of `#` under each other are remarks in some other language.
+        let alone = !remark(i.checked_sub(1)) && !remark(Some(i + 1));
+        heading |= alone && (1..=6).contains(&(line.len() - title.len())) && title.starts_with(' ') && title.contains(char::is_alphanumeric);
+        items += usize::from(["- ", "* ", "+ "].iter().any(|m| line.starts_with(m)));
+        table |= line.contains("--") && line.contains('|') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+        link |= line.split("](").skip(1).any(|to| to.find(')').is_some_and(|end| end > 0 && !to[..end].contains(' ')));
+        bold |= around(line, "**");
+        code |= around(line, "`");
+    }
+    let clear = [heading, fences >= 2, link, table, bold].iter().filter(|x| **x).count();
+    clear >= 2 || (clear == 1 && (code || items >= 2))
+}
+
+/// Words between two `mark`s, as in `a **b c** d`.
+fn around(line: &str, mark: &str) -> bool {
+    let parts: Vec<&str> = line.split(mark).collect();
+    parts.windows(3).any(|p| {
+        let opens = p[0].is_empty() || p[0].ends_with([' ', '(', '"', '_']);
+        opens && p[1].starts_with(char::is_alphanumeric) && !p[1].ends_with(' ') && !p[2].starts_with(char::is_alphanumeric)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_is_known_without_its_ending() {
+        for good in [
+            "# Notes\n\n- one\n- two\n",
+            "Read [this](https://a.b/c) and `run` it",
+            "```\nx\n```\n\n**Careful** here",
+            "| a | b |\n|---|:-:|\n| 1 | 2 |\n\n## More\n",
+        ] {
+            assert!(is_markdown("a.txt", good.as_bytes()), "{good}");
+            assert!(is_markdown("README", good.as_bytes()), "{good}");
+            assert!(!is_markdown("a.rs", good.as_bytes()), "{good}");
+        }
+        for bad in [
+            "",
+            "Buy tea\n- milk\n- bread\n",
+            "# the packages\nflask==1.0\n# more\nnumpy\n",
+            "a, b = f(x)[0](1)\n",
+            "src/**/a/**/b\n- one\n- two\n",
+            "Use:\n\n\t# go\n\tx **b**\n- one\n- two\n",
+            "#\n# Options\n#\n- one\n- two\n",
+            "```\n# one\n- two\n- three\n",
+            "a | b\n--------\n1 | 2\n",
+        ] {
+            assert!(!is_markdown("a.txt", bad.as_bytes()), "{bad}");
+        }
+        assert!(!is_markdown("a.txt", b"# A\n**b**\0"));
+        assert!(is_markdown("a.mkd", b"plain"));
+    }
 
     fn md(text: &str) -> String {
         markdown(text, &mut |u| (u == "a.png").then(|| "p1".into()))

@@ -1227,7 +1227,7 @@ impl TreeView {
     fn mistake_view(&self, m: &Mistake, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
         let format = &self.data.tree.format;
-        let digits = m.around.last().map_or(1, |l| l.0.to_string().len()) as f32 * 7.4;
+        let digits = m.around.last().map_or(1, |l| l.0.to_string().len()).max(2) as f32 * 7.4;
         let mut code = col().key("around").w_full().py(8.0).radius(6.0).fill(k.c.page).border(1.0, k.c.border_muted).clip_rounded(6.0);
         for (n, line) in &m.around {
             let here = *n == m.line;

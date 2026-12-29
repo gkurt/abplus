@@ -25,7 +25,7 @@ use std::{env, fs, process};
 use crate::core::{Bytes, Doc, Info, Kind, Mode, Sort};
 use crate::load::file_name;
 use crate::viewer::{self, Viewer, extension, plain_name};
-use crate::{logs, media, model};
+use crate::{html, logs, media, model};
 use table::Table;
 
 pub use pack::crc;
@@ -348,7 +348,13 @@ impl Source {
             }
             _ => {
                 let text = self.doc.text()?;
-                if logs::suits(&self.name, &text[..text.len().min(32 << 10)]) { Class::Log } else { Class::Text }
+                if logs::suits(&self.name, &text[..text.len().min(32 << 10)]) {
+                    Class::Log
+                } else if html::is_markdown(&self.name, &text) {
+                    Class::Markdown
+                } else {
+                    Class::Text
+                }
             }
         })
     }

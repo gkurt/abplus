@@ -19,7 +19,7 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Table | CSV, TSV and other delimited text, Excel (`.xlsx`, and `.xls` from Excel 97 on), OpenDocument spreadsheets (`.ods`), SQLite, Parquet, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
-| Log | Logs with times or levels: `.log`, text and JSON lines, also with terminal colours, and web server logs |
+| Log | Logs with times or levels, also with terminal colours, JSON lines and web server logs. What is in a file counts, so `.txt`, `.out`, `app.log.2026-12-29` and names with no ending work too |
 | Pages | PDF |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
 | Notebook | Jupyter (`.ipynb`) |
@@ -29,7 +29,7 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`, and `.ppt` from PowerPoint 97 on) and OpenDocument presentations (`.odp`) |
 | The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
-| Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
+| Text | Markdown (formatted, also in a `.txt` file or a `README`), any text file, and the text of Word, RTF and OpenDocument files |
 | Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
@@ -276,6 +276,8 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 | Drag a tab out of the window | A window of its own |
 | Drag a tab to another window's strip | It moves there |
 
+Settings, repositories and comparisons are tabs, too. A tab has the icon of its file's type, or of the page that it shows.
+
 Cmd-T and Cmd-W open and close tabs, Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
 
@@ -295,7 +297,13 @@ the end. Playing media are left alone.
 ## Side panel
 
 Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.
-Click the folder's name for the folders around it. Cmd-B hides the panel and Cmd-Shift-O picks a folder. The button at the top switches between
+Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all.
+
+Folders that hold only another folder share a row. Click one of the names to open that folder by itself; closing it puts the row back.
+An orange mark is a Git repository, and a click on it shows the repository. Empty folders say so. Hidden files, which Settings can show,
+have a paler name. In your home folder and Library, folders get no Git mark, because macOS would ask before AB+ may look into them.
+
+Cmd-B hides the panel and Cmd-Shift-O picks a folder. The button at the top switches between
 light and dark (Shift-Cmd-L).
 
 ## Open in
@@ -305,7 +313,7 @@ terminals (which open in the file's folder) and Finder. Cmd-Shift-E uses the las
 
 ## Settings
 
-Settings (Cmd-,) can make AB+ the default app for all the types it lists, or for one group of them. It notes the app that
+Settings (Cmd-,) open in a tab. They can make AB+ the default app for all the types it lists, or for one group of them. AB+ notes the app that
 each type had, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
 default browser. Types that already open in AB+ have a check.
 

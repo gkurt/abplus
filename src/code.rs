@@ -194,7 +194,7 @@ struct Code {
 
 impl Code {
     fn gutter(&self) -> f32 {
-        (thousands(self.text.count()).len().max(3) as f32 * self.advance).ceil() + 16.0 + FOLD
+        (thousands(self.text.count()).len().max(2) as f32 * self.advance).ceil() + 16.0 + FOLD
     }
 
     /// Characters that fit beside the line numbers.

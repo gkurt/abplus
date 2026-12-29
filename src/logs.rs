@@ -24,7 +24,7 @@ use crate::data::fold_buttons;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source, extension};
-use crate::{State, links};
+use crate::{State, code, data, links};
 pub use parse::plain;
 use parse::{Field, Head, Level, head, json, named};
 
@@ -47,12 +47,20 @@ const LEVELS: [(Level, &str, &str); 6] = [
     (Level::None, "Other", ""),
 ];
 
+/// `app.log`, and what is made of its name when a new one starts: `app.log.1`, `app.log-20261229`, `app.log.old`, `app.1.log`.
+pub fn is_named_log(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.match_indices(".log").any(|(i, _)| !name[i + 4..].starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
 /// Whether a file reads like a log. `start` is what it begins with.
 pub fn suits(name: &str, start: &[u8]) -> bool {
     let ext = extension(name);
     let json_lines = matches!(&*ext, "jsonl" | "ndjson");
-    let text = matches!(&*ext, "" | "log" | "txt" | "out" | "err" | "text") || json_lines || ext.chars().all(|c| c.is_ascii_digit());
-    if !text || start.contains(&0) {
+    // Logs have many endings, such as `app.log.2026-12-29`, `.out` or none, so all count but those of other types.
+    let named = is_named_log(name);
+    let other = matches!(&*ext, "csv" | "tsv" | "tab" | "psv" | "srt" | "vtt" | "eml" | "ics") || code::reads(name) || data::reads_file(name);
+    if (other && !json_lines) || start.contains(&0) {
         return false;
     }
     let lines: Vec<&[u8]> = start.split(|b| *b == b'\n').filter(|l| !l.trim_ascii().is_empty()).take(60).collect();
@@ -69,7 +77,7 @@ pub fn suits(name: &str, start: &[u8]) -> bool {
             }
         })
         .count();
-    let least = if ext == "log" { 5 } else { 2 };
+    let least = if named { 5 } else { 2 };
     good > 0 && good * least >= lines.len()
 }
 
@@ -931,7 +939,7 @@ impl Body for Logs {
             kit: k.clone(),
             key: t.color(Syntax::Property),
             text: t.color(Syntax::String),
-            gutter: thousands(self.log.lines).len().max(3) as f32 * 7.3,
+            gutter: thousands(self.log.lines).len().max(2) as f32 * 7.3,
             time: self.widest as f32 * 7.3 + 8.0,
         };
         let list = col()
@@ -1143,6 +1151,14 @@ mod tests {
         assert!(!suits("a.jsonl", br#"{"t":1,"m":"up"}"#));
         assert!(!suits("notes.txt", b"Buy tea\nCall Ada about the error\n"));
         assert!(!suits("dates.txt", b"2026-12-29 14:30:00\n2026-12-30 14:30:00\n"));
+        for name in ["app.log.2026-12-29", "app.log-20261229", "app.log.old", "app.trace", "system", "build.out", "App.LOG", "nohup.OUT"] {
+            assert!(suits(name, APP.as_bytes()), "{name}");
+        }
+        // Only a name that says so makes up for lines without times.
+        let sparse = b"2026-12-29 14:30:00 INFO starting up\n  one\n  two\n  three\n";
+        assert!(suits("app.log.old", sparse) && !suits("app.old", sparse) && !suits("a.login", sparse));
+        assert!(!suits("app.log.csv", APP.as_bytes()));
+        assert!(!suits("a.yaml", APP.as_bytes()));
         assert!(!suits("main.rs", APP.as_bytes()));
         assert!(!suits("a.log", b""));
     }

@@ -191,11 +191,12 @@ fn program() -> Option<&'static Path> {
 
 /// The repository that a folder is in. A folder named `.git` alone doesn't make one.
 pub fn root(dir: &Path) -> Option<PathBuf> {
-    let is = |d: &&Path| {
-        let git = d.join(".git");
-        git.is_file() || git.join("HEAD").exists()
-    };
-    dir.ancestors().find(is).map(Path::to_owned)
+    dir.ancestors().find(|d| is_root(d)).map(Path::to_owned)
+}
+
+pub fn is_root(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    git.is_file() || git.join("HEAD").exists()
 }
 
 /// For reading: runs no program that the repository names.
@@ -905,7 +906,6 @@ impl State {
 
     /// Shows a repository in a tab, or goes to the tab that has it.
     pub fn open_repo(&mut self, w: WinId, root: &Path) {
-        self.win_mut(w).settings_open = false;
         if self.show_open(w, root) {
             return;
         }
