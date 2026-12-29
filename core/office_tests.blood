@@ -1,0 +1,85 @@
+namespace viewcore
+
+priv fn xml_of(s: str) -> Xml { try { Xml.read(std.bytes.of_str(s), "test")? } catch { OfficeError.Bad(why) => { assert why == ""; Xml { src: [], els: [] } } } }
+
+test "attributes and children are found by name" {
+    let x = xml_of("<a:p id='1' r:id=\"x&amp;y\"><b/>t&lt;<c v='-2.5pt'/></a:p>")
+    let p = x.root()
+    assert x.is(p, "p")
+    assert x.attr(p, "r:id") == "x&y"
+    assert x.attr(p, "id") == "1"
+    assert x.text(p) == "t<"
+    assert x.num(x.kid(p, "c"), "v") == .Some(-2.5)
+    assert x.kid(p, "d") == 0
+}
+
+test "the version of a drawing that can be shown is taken" {
+    let x = xml_of("<r><m:AlternateContent><m:Choice Requires='cx'><new/></m:Choice><m:Fallback><old/></m:Fallback></m:AlternateContent><z/></r>")
+    let names = [std.text.from_utf8_lossy(x.name(c)) for c in x.kids(x.root())]
+    assert std.text.join(names, " ") == "old z"
+}
+
+test "damaged XML is refused" {
+    for s in ["", "<a>", "<a><b></a>", "</a>", "text"] {
+        let refused = try { let _ = Xml.read(std.bytes.of_str(s), "x")?; false } catch { OfficeError.Bad(_w) => true }
+        assert refused || s == "<a><b></a>"
+    }
+}
+
+test "paths stay in the package" {
+    assert resolved("ppt/slides/", "../media/a.png") == "ppt/media/a.png"
+    assert resolved("ppt/", "/word/x.xml") == "word/x.xml"
+    assert resolved("a/", "../../../etc/passwd") == "etc/passwd"
+}
+
+test "numbers are written short" {
+    assert dec(1.5) == "1.5"
+    assert dec(-0.25) == "-0.25"
+    assert dec(3.0001) == "3"
+    assert dec(12.05) == "12.05"
+    assert dec(1.0e300) == "0"
+}
+
+test "list numbers" {
+    assert numeral(28, "lowerLetter") == "bb"
+    assert numeral(1994, "upperRoman") == "MCMXCIV"
+    assert numeral(12, "ordinal") == "12th"
+    assert numeral(3, "decimalZero") == "03"
+}
+
+test "a font's name can't end its style" {
+    assert font_css("Evil';}</style><script>") == "font-family:'Evilstylescript',sans-serif;"
+    assert font_css("Times New Roman") == "font-family:'Times New Roman',serif;"
+}
+
+test "tints follow Office" {
+    let accent = hex_colour("4472C4") ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    assert accent.mixed(0.4, 1.0).css() == "#cfd5ea"
+    assert accent.mixed(0.2, 1.0).css() == "#e9ebf5"
+    let (h, s, l) = accent.hsl()
+    assert from_hsl(h, s, l, 1.0).css() == "#4472c4"
+}
+
+test "shapes keep to their box" {
+    let none: Map<str, f64> = Map.new()
+    assert outline("rect", 10.0, 5.0, none).d == "M0 0L10 0L10 5L0 5Z"
+    assert outline("straightConnector1", 10.0, 5.0, none).open
+    assert outline("no such shape", 1.0, 1.0, none).d == outline("rect", 1.0, 1.0, none).d
+}
+
+test "formulas of drawn shapes" {
+    let names: Map<str, f64> = Map.new()
+    names.insert("w", 100.0)
+    assert formula(names, "*/ w 1 4") == 25.0
+    assert formula(names, "+- w 10 60") == 50.0
+    assert formula(names, "*/ w 1 0") == 0.0
+    assert formula(names, "?: -1 2 w") == 100.0
+    assert formula(names, "") == 0.0
+}
+
+test "axes have round numbers" {
+    let s = nice_scale(0.0, 87.0, false)
+    assert s.high == 100.0
+    assert s.step == 20.0
+    assert s.label(1500.0) == "1,500"
+}

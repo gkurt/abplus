@@ -21,8 +21,8 @@ use crate::viewer::{Body, Make, Source, extension};
 
 mod archive;
 
-pub use archive::Part;
 use archive::Mail;
+pub use archive::Part;
 
 /// WebKit needs many times the size of a page to lay it out.
 const LARGEST: usize = 64 << 20;

@@ -8,6 +8,8 @@ pub enum OfficeError { Bad(str) }
 /// HTML after which the rest of a document is left out.
 priv const MAX_HTML: u64 = 64_000_000
 priv const MAX_PART: u64 = 268_435_456
+/// All XML parts together, which a small file can unpack to many times its size.
+priv const MAX_READ: u64 = 1_073_741_824
 priv const MAX_PICTURES: u64 = 402_653_184
 priv const MAX_ELEMENTS: u64 = 8_000_000
 priv const DEEPEST: u64 = 160
@@ -220,24 +222,26 @@ pub struct Part { priv path: str, priv xml: Xml, priv rels: Map<str, Rel> }
 @derive(Copy)
 pub struct At { part: u64, el: u64 }
 
-pub struct Pkg { priv zip: zip.Archive, priv opts: zip.Options, priv parts: Vec<Part> }
+pub struct Pkg { priv zip: zip.Archive, priv opts: zip.Options, priv parts: Vec<Part>, priv read: u64 }
 
 pub fn Pkg.open(file: [u8]) -> Pkg fails { OfficeError } {
     let opts = zip.Options.default()
     opts.max_archive_bytes = 4_294_967_296
     opts.max_entry_bytes = MAX_PART
+    opts.max_inflate_bytes = MAX_PART
     opts.max_inflated_bytes = 1_099_511_627_776
     opts.max_entries = 200_000
     let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => {
         if has_prefix(file, 0, b"\xd0\xcf\x11\xe0") { fail OfficeError.Bad("it is locked with a password, or in an older format") }
         fail OfficeError.Bad("it is damaged: ${std.text.show(e)}")
     } }
-    Pkg { zip: move archive, opts, parts: [] }
+    Pkg { zip: move archive, opts, parts: [], read: 0 }
 }
 
 pub fn Pkg.has(p: Pkg, path: str) -> bool { p.zip.find(path) is .Some(_) }
 
 pub fn Pkg.bytes(p: Pkg, path: str) -> Vec<u8> fails { OfficeError } {
+    if p.zip.find(path) is .Some(i) { if p.zip.entries()[i].uncompressed_size > MAX_PART { fail OfficeError.Bad("${path} is too large to show") } }
     try { p.zip.bytes(path, p.opts)? } catch { _e => { fail OfficeError.Bad("${path} is missing or damaged") } }
 }
 
@@ -276,7 +280,10 @@ priv fn resolved(folder: str, target: str) -> str {
 /// Reads a part, once.
 pub fn Pkg.load(mut p: Pkg, path: str) -> u64 fails { OfficeError } {
     for i in 0..p.parts.len() { if p.parts[i].path == path { return i } }
-    let x = Xml.read(p.bytes(path)?, path)?
+    let bytes = p.bytes(path)?
+    p.read += bytes.len()
+    if p.read > MAX_READ { fail OfficeError.Bad("its parts are too large to show") }
+    let x = Xml.read(move bytes, path)?
     let rels = p.rels(path)
     p.parts.push(Part { path: path.clone(), xml: move x, rels: move rels })
     p.parts.len() - 1

@@ -844,7 +844,7 @@ priv fn shape_text(p: Pkg, s: Sheet, mut o: Out, part: u64, body: u64, from: [At
         scale: std.f64.clamp((y.num(fit.el, "fontScale") ?? 100_000.0) / 100_000.0, 0.1, 1.0)
         tighter: std.f64.clamp((y.num(fit.el, "lnSpcReduction") ?? 0.0) / 100_000.0, 0.0, 0.5)
     }
-    o.put("<div class='x ${o.class(css)}'><div class=t${if columns > 1.0 { " style='columns:${dec(columns)};height:100%'" } else { "" }}>")
+    o.put("<div class='x ${o.class(css)}'><div class=t${if columns > 1.0 { " style='columns:${dec(columns)}'" } else { "" }}>")
     paragraphs(p, s, mut o, part, body, voice)
     o.put("</div></div>")
 }
@@ -960,14 +960,17 @@ priv fn text_colour(p: Pkg, s: Sheet, chain: [At], own: u64, v: Voice) -> Option
     v.colour
 }
 
+priv fn text_font(p: Pkg, s: Sheet, chain: [At]) -> str {
+    let font = first_with(p, chain, ["latin"])
+    font_css(s.look.font(if font.el == 0 { "+mn-lt" } else { typeface(p, font) }))
+}
+
 priv fn run_css(p: Pkg, s: Sheet, chain: [At], own: u64, v: Voice, link: bool) -> str {
     let size = text_size(p, chain, v)
     let raised = found_num(p, chain, "baseline") ?? 0.0
     let css = "font-size:${s.u(if raised == 0.0 { size } else { size * 0.66 })};"
     if raised != 0.0 { css.push("line-height:0;vertical-align:${dec(std.f64.clamp(raised / 66_000.0, -2.0, 2.0))}em;") }
-    let font = first_with(p, chain, ["latin"])
-    let name = s.look.font(if font.el == 0 { "+mn-lt" } else { p.parts[font.part].xml.attr(font.el, "typeface") })
-    css.push(font_css(name))
+    css.push(text_font(p, s, chain))
     let colour: Option<Rgba> = .None
     if link { colour = s.look.scheme("hlink") }
     if colour is .None { colour = text_colour(p, s, chain, own, v) }
@@ -1018,9 +1021,9 @@ priv fn bullet_mark(p: Pkg, s: Sheet, mut o: Out, chain: [At], lead: [At], own: 
     }
     for i in 0..counts.len() { if i > level || (i == level && !numbered) { counts[i] = 0 } }
     if mark == "" { return }
-    let css = "font-size:${s.u(text_size(p, lead, v))};min-width:${s.u(std.f64.max(-indent, 0.0))};"
-    let part_size = first_with(p, chain, ["buSzPct"])
-    if p.parts[part_size.part].xml.num(part_size.el, "val") is .Some(n) { css = "font-size:${s.u(text_size(p, lead, v) * std.f64.clamp(n / 100_000.0, 0.25, 4.0))};min-width:${s.u(std.f64.max(-indent, 0.0))};" }
+    let share = first_with(p, chain, ["buSzPct"])
+    let size = text_size(p, lead, v) * std.f64.clamp((p.parts[share.part].xml.num(share.el, "val") ?? 100_000.0) / 100_000.0, 0.25, 4.0)
+    let css = "font-size:${s.u(size)};min-width:${s.u(std.f64.max(-indent, 0.0))};${text_font(p, s, lead)}"
     let tint = colour_in(p, s.look, first_with(p, chain, ["buClr"]), .None)
     if (if tint is .Some(_) { tint } else { text_colour(p, s, lead, own, v) }) is .Some(c) { css.push("color:${c.css()};") }
     o.put("<span class='b ${o.class(css)}'>")

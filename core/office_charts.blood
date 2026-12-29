@@ -139,7 +139,7 @@ priv fn scale_of(p: Pkg, part: u64, c: Chart, axis: str, sideways_dots: bool) ->
     for plot in c.plots {
         if plot.axis != axis { continue }
         if plot.grouping == "percentStacked" { whole = true }
-        let stacked = plot.grouping == "stacked" && plot.kind != "line" || plot.grouping == "stacked"
+        let stacked = plot.grouping == "stacked"
         let most = 0u64
         for s in plot.series { most = std.num.max(most, s.values.len()) }
         for i in 0..most {
@@ -308,13 +308,19 @@ priv fn draw_plots(p: Pkg, mut o: Out, part: u64, c: Chart, area: [f64; 4], size
     if right - left < 4.0 || bottom - top < 4.0 { return }
     let (wide, tall) = (right - left, bottom - top)
 
+    // Labels that would run into each other are skipped, here and below.
+    let apart = 1u64
+    if sideways {
+        let longest = std.num.max(main.label(main.low).len(), main.label(main.high).len()).to_f64() * size * 0.6 + size * 0.5
+        apart = std.f64.ceil(longest * steps.to_f64() / wide).to_u64()
+    }
     for i in 0..=steps {
         let v = main.low + i.to_f64() * main.step
         if v > main.high + main.step * 0.01 { break }
         let f = main.at(v)
         if sideways {
             o.put("<path d='M${dec(left + f * wide)} ${dec(top)}V${dec(bottom)}' stroke='${faint}' stroke-width=.75 />")
-            chart_text(mut o, left + f * wide, bottom + size * 1.2, "middle", size, text, main.label(v))
+            if i % std.num.max(apart, 1) == 0 { chart_text(mut o, left + f * wide, bottom + size * 1.2, "middle", size, text, main.label(v)) }
         } else {
             o.put("<path d='M${dec(left)} ${dec(bottom - f * tall)}H${dec(right)}' stroke='${faint}' stroke-width=.75 />")
             chart_text(mut o, left - size * 0.5, bottom - f * tall + size * 0.35, "end", size, text, main.label(v))
@@ -328,7 +334,6 @@ priv fn draw_plots(p: Pkg, mut o: Out, part: u64, c: Chart, area: [f64; 4], size
             chart_text(mut o, left + along.at(v) * wide, bottom + size * 1.2, "middle", size, text, along.label(v))
         }
     } else {
-        // Labels that would run into each other are skipped.
         let longest = 1u64
         for l in c.labels { longest = std.num.max(longest, std.num.min(l.len(), 20)) }
         let every = std.f64.ceil(std.f64.max((if sideways { size * 1.2 } else { longest.to_f64() * size * 0.55 + 2.0 }) / slot, 1.0)).to_u64()

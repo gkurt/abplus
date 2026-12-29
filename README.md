@@ -21,6 +21,8 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | List of files | ZIP and everything built on it, TAR |
 | Pages | PDF (up to 64 MB) |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
+| Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`). Not `.ppt` |
+| Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
 | Columns only | Parquet. The `parquet` package can't hand out values yet |
 | Player | MP4, MOV, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. Not WebM video, MKV or AVI |
@@ -40,11 +42,21 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Tree** for JSON, YAML, TOML and other data and config files
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
+- **Slides** for PowerPoint, **Document** for Word, RTF and OpenDocument text
 - **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
 
 In a tree, click a row to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
 and fold, Cmd-G goes to the next match of a search. A tree holds up to 20 million values of a file of up to 1 GB, and lists
 up to a million rows at once.
+
+Slides are scaled to the panel, one after another, with a strip of small ones to jump. The arrow keys go from slide to
+slide, and a button shows the speaker notes. Common charts are drawn from the values in the file; other charts are a box
+with their title. Animations are left out.
+
+A Word document is one long sheet for each section, with a dashed line at a page break. Its header comes once at the top,
+and notes and footer at the end. `.doc`, RTF and `.odt` files are read by macOS, which leaves out pictures and page headers.
+Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never run code or load anything from outside the
+file, and their links open in the browser.
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
@@ -87,11 +99,12 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
 
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
-  as a flat list of keys and values (`src/data.rs` draws it), `query.blood` filters and sorts, and
+  as a flat list of keys and values (`src/data.rs` draws it), `office*.blood` turn Word and PowerPoint files into HTML
+  (`src/office.rs` shows it), `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
-  `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
+  `code.rs`, `data.rs`, `web.rs`, `office.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.

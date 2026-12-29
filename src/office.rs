@@ -25,6 +25,8 @@ const HELPER: &CStr = match CStr::from_bytes_with_nul(concat!(include_str!("offi
     Ok(s) => s,
     Err(_) => panic!("page.js holds a zero"),
 };
+/// As in `page.js`.
+const MOST_MATCHES: i32 = 10_000;
 const HOME: &str = "abplus-part://page/";
 /// `textutil` takes many times the size of a file in memory.
 const LARGEST_OLD: usize = 32 << 20;
@@ -37,9 +39,9 @@ pub fn viewer(ext: &str) -> Option<Viewer> {
     }
 }
 
-/// Whether the core knew the file for what its name says.
+/// Whether the file can be what its name says. A damaged or locked one is, and gets a message.
 pub fn is_whole(info: &Info) -> bool {
-    ["PowerPoint", "Word", "OpenDocument", "RTF"].iter().any(|f| info.format.starts_with(f))
+    ["PowerPoint", "Word", "OpenDocument", "RTF", "ZIP", "Old Office"].iter().any(|f| info.format.starts_with(f))
 }
 
 struct Slide {
@@ -128,8 +130,7 @@ fn old(path: &Path, ext: &str) -> Result<Read, String> {
     if path.metadata().is_ok_and(|m| m.len() > LARGEST_OLD as u64) {
         return Err("This document is larger than 32 MB, which is too much to lay out. Hex can show it".into());
     }
-    let format = if ext == "doc" { "doc" } else { ext };
-    let done = Command::new("/usr/bin/textutil").args(["-format", format, "-convert", "html", "-stdout"]).arg(path).output();
+    let done = Command::new("/usr/bin/textutil").args(["-format", ext, "-convert", "html", "-stdout"]).arg(path).output();
     let done = done.map_err(|e| format!("textutil: {e}"))?;
     let html = String::from_utf8_lossy(&done.stdout);
     let part = |from: &str, to: &str| html.split_once(from).and_then(|(_, rest)| rest.split_once(to)).map(|(inside, _)| inside);
@@ -211,9 +212,13 @@ impl Paper {
     fn notes_panel(&self, k: &Kit) -> El {
         let notes = self.slides.get(self.at()).map_or("", |s| s.notes.trim());
         let (said, colour) = if notes.is_empty() { ("No notes for this slide", k.c.text_muted) } else { (notes, k.c.text_base) };
-        col().key("notes").w_full().h(140.0).fill(k.c.page).scroll(ScrollSpec::default()).child(
-            text(said).font(k.ty.body).color(colour).w_full().px(16.0).py(12.0).wrap().selectable(true),
-        )
+        col()
+            .key("notes")
+            .w_full()
+            .h(140.0)
+            .fill(k.c.page)
+            .scroll(ScrollSpec::default())
+            .child(text(said).font(k.ty.body).color(colour).w_full().px(16.0).py(12.0).wrap().selectable(true))
     }
 }
 
@@ -239,7 +244,7 @@ impl Body for Paper {
             let note = text(&self.note).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).truncate().role("status");
             out = out.child(row().key("note").w_full().px(12.0).py(5.0).fill(k.c.page).child(note));
         }
-        let label = self.slides.get(self.at()).map_or("Document".into(), |s| format!("Slide {}: {}", self.at() + 1, s.title));
+        let label = self.slides.get(self.at()).map_or("Document".into(), |s| format!("Slide {} {}", self.at() + 1, s.title).trim_end().to_owned());
         out = out.child(
             el().key("page")
                 .label(label)
@@ -262,7 +267,7 @@ impl Body for Paper {
     fn summary(&self) -> String {
         let [_, at, count] = self.now.told;
         if !self.needle.is_empty() {
-            return if count == 0 { "Not found".into() } else { format!("{at} of {count}") };
+            return if count == 0 { "Not found".into() } else { format!("{at} of {count}{}", if count == MOST_MATCHES { " or more" } else { "" }) };
         }
         if self.slides.is_empty() { String::new() } else { format!("Slide {} of {}", self.at() + 1, self.slides.len()) }
     }

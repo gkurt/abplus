@@ -795,7 +795,7 @@ priv fn word_table(p: Pkg, mut d: Word, mut o: Out, at: At) {
     let width = x.kid(pr, "tblW")
     let asked = x.attr(width, "w")
     if x.attr(width, "type") == "pct" { css.push("width:${dec(std.f64.clamp((amount(std.bytes.of_str(asked)) ?? 5000.0) / (if asked.ends_with("%") { 1.0 } else { 50.0 }), 1.0, 100.0))}%;") }
-    else if whole_width > 0.0 { css.push("width:${dec(whole_width)}pt;") }
+    else if whole_width > 0.0 { css.push("width:min(${dec(whole_width)}pt,100%);") }
     match nearest_val(p, set, "jc") { "center" => css.push("margin-inline:auto;"), "right" | "end" => css.push("margin-inline-start:auto;"), _ => {
         if twips(nearest_attr(p, set, "tblInd", "w")) is .Some(n) { if n > 0.0 { css.push("margin-inline-start:${dec(std.f64.min(n, d.room * 0.5))}pt;") } }
     } }

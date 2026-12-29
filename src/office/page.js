@@ -5,6 +5,8 @@
     const main = document.querySelector('main');
     const slides = [...main.querySelectorAll('.slide')];
     const links = [...document.querySelectorAll('nav a')];
+    // Beyond this many matches, marking them all gets slow.
+    const MOST = 10000;
     let now = 0, zoom = 1, matches = [], at = -1, needle = '';
     const tell = () => webkit.messageHandlers.ab.postMessage([slides.length ? now + 1 : 0, at + 1, matches.length]);
 
@@ -122,7 +124,7 @@
                 const want = lower(text);
                 if (want && !blocks) read();
                 for (const b of want ? blocks : []) {
-                    for (let i = b.text.indexOf(want); i >= 0 && matches.length < 10000; i = b.text.indexOf(want, i + want.length)) matches.push(range(b, i, i + want.length));
+                    for (let i = b.text.indexOf(want); i >= 0 && matches.length < MOST; i = b.text.indexOf(want, i + want.length)) matches.push(range(b, i, i + want.length));
                 }
                 CSS.highlights.set('found', new Highlight(...matches));
                 const from = slides.length ? slides[now] : null;
