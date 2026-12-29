@@ -40,6 +40,7 @@ pub enum Then {
     Nothing,
     Load { pane: PaneId, path: PathBuf, sheet: usize, viewer: Option<Viewer> },
     CloseTab(WinId, TabId),
+    CloseTabs(WinId, Vec<TabId>),
     ClosePane(PaneId),
     CloseWindow(WinId),
     Quit,
@@ -190,6 +191,7 @@ impl State {
             Then::Nothing => {}
             Then::Load { pane, path, sheet, viewer } => self.load_as(pane, &path, sheet, viewer),
             Then::CloseTab(w, tab) => self.close_tab(w, tab),
+            Then::CloseTabs(w, tabs) => self.close_tabs(w, tabs),
             Then::ClosePane(id) => self.close_pane(id),
             Then::CloseWindow(w) => {
                 if !self.ask_window(w) {
@@ -346,6 +348,17 @@ mod tests {
     }
 
     #[test]
+    fn the_find_field_shows_until_it_is_closed() {
+        let (mut s, id) = opened(&Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/tasks.py"), Viewer::Code);
+        let p = s.pane_mut(id).unwrap();
+        assert!(!p.is_finding() && p.find_hint().is_some());
+        p.filter = rune::TextEdit::new("a");
+        assert!(p.is_finding(), "a filter is never out of sight");
+        p.stop_finding();
+        assert!(!p.is_finding() && p.filter.text.is_empty());
+    }
+
+    #[test]
     fn edits_are_never_lost_without_a_question() {
         let f = Folder::new(&env::temp_dir()).unwrap();
         let (a, b) = (f.path().join("a.txt"), f.path().join("b.txt"));
@@ -361,6 +374,8 @@ mod tests {
         s.close_pane(id);
         assert_eq!(s.asking.take().unwrap().then, Then::ClosePane(id));
         let tab = s.win(w).active;
+        s.new_tab(w);
+        s.show_tab(w, tab);
         s.close_tab(w, tab);
         assert_eq!(s.asking.as_ref().unwrap().then, Then::CloseTab(w, tab));
         assert_eq!(s.pane(id).unwrap().path(), Some(&a), "nothing has happened yet");

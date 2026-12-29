@@ -1,7 +1,7 @@
 //! A Git repository in a tab: how it stands with the other side, what has changed, its history, its branches and its
 //! stashes. `repo/act.rs` has what changes it.
 
-mod act;
+pub mod act;
 mod graph;
 
 use std::borrow::Cow;

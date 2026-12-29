@@ -14,7 +14,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, Se
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
 use crate::files::{self, Entry, Kind, home, id};
-use crate::pane::next_version;
+use crate::pane::{Pane, next_version};
 use crate::view::{Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{APP, Done, Dragged, State};
@@ -255,7 +255,7 @@ fn drop_zone(e: El, w: WinId, at: impl Fn(f32) -> usize + Copy + 'static) -> El 
         })
         .on_payload_drop(move |s: &mut State, p, point, _| {
             if let Some(Dragged::File(path)) = p.downcast_ref() {
-                s.keep(path, at(point.y));
+                s.keep_favorite(path, at(point.y));
             }
         })
 }
@@ -370,7 +370,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
             tx.focus("files", false);
             s.win_mut(w).files.open_apart(dir);
             s.list(w, dir.to_owned());
-            s.peek(w, dir, true);
+            s.show_first(w, dir);
         });
         names = names.children(crumbs::before(parts, room, font, look, &go, None));
         out = out.help(name.clone());
@@ -417,10 +417,11 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
             s.press_row(w, &to, dir);
         })
         .on_double_press(move |s: &mut State| {
-            s.keep_tab(w);
             if dir {
                 s.fold(w, &kept, false);
+                return s.open_kept(w, &kept);
             }
+            s.keep_tab(w);
         });
     out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, folder, level, look)));
     grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, From::Tree)
@@ -591,17 +592,25 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 impl State {
-    /// A click on a row. It shows the file or folder, and opens a folder in the tree. The next click on the same folder closes it.
-    fn press_row(&mut self, w: WinId, path: &Path, dir: bool) {
+    /// Shows a folder, unless a file or folder is on screen already.
+    fn show_first(&mut self, w: WinId, dir: &Path) {
+        if self.pane(self.focused(w)).and_then(Pane::path).is_none() {
+            self.peek(w, dir, true);
+        }
+    }
+
+    /// A click on a row. It shows a file, and opens or closes a folder in the tree.
+    pub fn press_row(&mut self, w: WinId, path: &Path, dir: bool) {
         self.win_mut(w).files.preview = None;
         let tree = &mut self.win_mut(w).files.tree;
         let key = id(path);
-        let (was_open, was_chosen) = (tree.is_expanded(&key), tree.is_selected(&key));
+        let was_open = tree.is_expanded(&key);
         tree.select(&key);
-        if dir {
-            self.fold(w, path, was_open && was_chosen);
+        if !dir {
+            return self.peek(w, path, false);
         }
-        self.peek(w, path, dir);
+        self.fold(w, path, was_open);
+        self.show_first(w, path);
     }
 
     /// Closes or opens a folder's row.
@@ -662,12 +671,12 @@ impl State {
             self.settings.favorites.retain(|f| f != path);
             self.save_settings();
         } else {
-            self.keep(path, usize::MAX);
+            self.keep_favorite(path, usize::MAX);
         }
     }
 
     /// Puts a file in the favorites before number `at`, or moves it there.
-    fn keep(&mut self, path: &Path, at: usize) {
+    fn keep_favorite(&mut self, path: &Path, at: usize) {
         files::place(&mut self.settings.favorites, path, at);
         self.save_settings();
         self.check_favorites();

@@ -2,24 +2,29 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
 use rune::tok::type_;
 use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{
-    Button, Callout, CalloutVariant, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit, Markdown, SegmentedControl,
-    Select, SelectAppearance, SplitPane, Table, TableColumn, TableState, TextInput, root,
+    Button, ButtonVariant, Callout, CalloutVariant, Cell, ControlSize, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit,
+    Markdown, SegmentedControl, Select, SelectAppearance, SplitPane, Table, TableColumn, TableState, TextInput, root,
     shell::{SIDEBAR, resolve_drop_target},
 };
 
 use crate::code::LINE;
 use crate::core::Kind;
 use crate::crumbs::{self, Go};
+use crate::fileops::From;
+use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, commands, convert, edit, fileops, finder, keys, links, media, openin, preferences, side, tabs};
+use crate::{
+    Dragged, State, archive, commands, convert, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side, tabs,
+};
 
 /// The height of the strip at the top of each panel.
 pub const BAR: f32 = 46.0;
@@ -239,10 +244,10 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     bar = bar.children(media::documents(p, k));
     // In a narrow panel these get a row of their own.
     let narrow = width < 620.0;
-    let mut find = Vec::new();
+    let mut tools = Vec::new();
     if let Some(o) = &p.open {
         if o.info.sheets.len() > 1 {
-            find.push(
+            tools.push(
                 col().key("sheets").max_w(width * if narrow { 0.6 } else { 0.4 }).min_w(0.0).child(
                     SegmentedControl::new(&o.info.sheets, Some(o.info.sheet))
                         .label("Sheets")
@@ -257,43 +262,18 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
                 ),
             );
         }
-        let hint = match &o.body {
-            Some(b) => b.search_hint(),
-            None if !has_lines(o) => None,
-            None => Some(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" }),
-        };
-        if let Some(hint) = hint {
-            find.push(
-                TextInput::new(&p.filter)
-                    .placeholder(hint)
-                    .width(Some(if narrow {
-                        160.0
-                    } else if width < 820.0 {
-                        130.0
-                    } else {
-                        220.0
-                    }))
-                    .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
-                    // The field keeps Return to itself, and viewers use it to go to the next match.
-                    .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-                        let body = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut());
-                        ev.key == Key::Enter && body.is_some_and(|b| b.on_key(ev, tx))
-                    })
-                    .build(k)
-                    .key(format!("filter-{id}")),
-            );
-        }
         if o.viewer == Viewer::Table && (o.info.format.starts_with("CSV") || o.info.format == "TSV") {
-            find.push(Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"));
+            tools
+                .push(Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"));
         }
     }
     if let Some(b) = p.open.as_ref().and_then(|o| o.body.as_ref()) {
-        find.extend(b.tools(p, width, k));
+        tools.extend(b.tools(p, width, k));
     }
-    let below = if narrow && !find.is_empty() {
-        Some(row().key("toolbar-below").w_full().px(12.0).pb(8.0).gap(10.0).center_y().children(find))
+    let below = if narrow && !tools.is_empty() {
+        Some(row().key("toolbar-below").w_full().px(12.0).pb(8.0).gap(10.0).center_y().children(tools))
     } else {
-        bar = bar.children(find);
+        bar = bar.children(tools);
         None
     };
     if let Some(o) = &p.open
@@ -332,7 +312,39 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
                 .key(format!("close-{id}")),
         );
     }
-    col().w_full().child(bar).children(below)
+    col().w_full().child(bar).children(below).children(find_bar(p, k))
+}
+
+/// The field for finding, which shows from Cmd-F to Escape. It takes a row, because web and PDF pages cover what floats over them.
+fn find_bar(p: &Pane, k: &Kit) -> Option<El> {
+    let id = p.id;
+    let hint = p.find_hint().filter(|_| p.is_finding())?;
+    let input = TextInput::new(&p.filter)
+        .placeholder(hint)
+        .leading_icon(&rune_kit::glyphs::SEARCH)
+        .leading_icon_size(14.0)
+        .width(Some(280.0))
+        .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
+        // The field keeps Return to itself, and viewers use it to go to the next match.
+        .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Escape {
+                s.stop_finding(id, tx);
+                return true;
+            }
+            let body = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut());
+            ev.key == Key::Enter && body.is_some_and(|b| b.on_key(ev, tx))
+        })
+        .build(k)
+        .key(format!("filter-{id}"))
+        .on_mount(move |_: &mut State, tx: &mut Tx| tx.focus(format!("filter-{id}"), true));
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::Ghost)
+        .help("Close")
+        .shortcut("esc")
+        .on_press(move |s: &mut State, tx: &mut Tx| s.stop_finding(id, tx))
+        .build(k)
+        .key("find-close");
+    Some(row().key("find-bar").w_full().px(12.0).pb(8.0).gap(4.0).center_y().child(el().grow(1.0)).child(input).child(close))
 }
 
 /// The room that `actions` needs in the strip of tabs.
@@ -356,7 +368,7 @@ pub fn actions(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, l
     if editing {
         out.push(
             Button::new("Save")
-                .variant(rune_kit::ButtonVariant::Submit)
+                .variant(ButtonVariant::Submit)
                 .help("Save")
                 .shortcut(keys::SAVE)
                 .disabled(p.saving || !p.unsaved())
@@ -564,18 +576,65 @@ pub fn message(what: &str, k: &Kit) -> El {
     col().w_full().grow(1.0).center().child(text(what).font(k.ty.body).color(k.c.text_muted))
 }
 
+/// Recent files on the page of a new tab.
+const RECENT: usize = 6;
+
+/// The page of a new tab.
 fn welcome(s: &State, w: WinId, k: &Kit) -> El {
     let title = if s.win(w).hover.is_some() { "Drop to open" } else { "Drop a file here" };
-    let c = col()
-        .key("welcome")
+    let open = Button::new("Open a file")
+        .control_size(ControlSize::Large)
+        .shortcut(keys::OPEN)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx))
+        .build(k)
+        .key("open")
+        .h(48.0)
+        .px(32.0);
+    let out =
+        col().key("welcome").w_full().h_full().grow(1.0).center().gap(16.0).child(text(title).font(type_::TITLE).color(k.c.text_base)).child(open);
+    if s.recent.is_empty() {
+        return out;
+    }
+    let head = row()
+        .key("recent-head")
         .w_full()
-        .grow(1.0)
-        .center()
-        .gap(12.0)
-        .child(text(title).font(type_::TITLE).color(k.c.text_base))
-        .child(text("CSV, text, images and any other file").font(k.ty.body).color(k.c.text_muted))
-        .child(Button::new("Open a file").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
-    c.h_full()
+        .pl(10.0)
+        .center_y()
+        .child(text("Recent files").font(k.ty.text_small).color(k.c.text_muted).grow(1.0))
+        .child(Button::new("Clear all").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.recent.clear()).build(k).key("clear"));
+    let rows = s.recent.iter().take(RECENT).map(|p| recent(w, p, k));
+    out.child(col().key("recent").w_full().max_w(420.0).px(8.0).pt(12.0).gap(2.0).child(head).children(rows))
+}
+
+fn recent(w: WinId, path: &Path, k: &Kit) -> El {
+    let (name, to, gone) = (file_name(path), path.to_owned(), path.to_owned());
+    let folder = path.parent().map(repo::act::short_path).unwrap_or_default();
+    let discard = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::Ghost)
+        .help("Remove from recent files")
+        .on_press(move |s: &mut State| s.recent.retain(|r| *r != gone))
+        .build(k)
+        .key("discard")
+        .group_opacity(0.0, 1.0);
+    let line = row()
+        .key(format!("recent:{}", path.display()))
+        .role("button")
+        .label(name.clone())
+        .w_full()
+        .h(36.0)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(8.0)
+        .center_y()
+        .radius(7.0)
+        .hover_group()
+        .hover_fill(k.c.hover)
+        .child(side::file_icon(icons::of(&name), k).shrink_by(0.0))
+        .child(text(name.clone()).font(k.ty.text_small).color(k.c.text_base).shrink_by(1.0).min_w(60.0).truncate_middle())
+        .child(text(folder).font(k.ty.text_xsmall).color(k.c.text_muted).grow(1.0).shrink_by(3.0).min_w(0.0).truncate_middle())
+        .child(discard)
+        .on_press(move |s: &mut State, tx: &mut Tx| if tx.mods().cmd || tx.mods().alt { s.open_kept(w, &to) } else { s.load(w, &to) });
+    fileops::grips(line, w, path, &name, files::Kind::File, From::Recent)
 }
 
 /// Columns as wide as what the first rows hold.

@@ -41,7 +41,7 @@ fn tips(k: &Kit) -> El {
         ("⌥-click a viewer in the list", "Open the file in that viewer in a new tab"),
         ("⌥-click a fold in a tree of data", "Fold or unfold everything inside"),
         ("⌥ in the menu of a file", "Change to Copy Path, Move Here, Copy Name, Delete Immediately and Open in New Window"),
-        ("Click a folder's icon", "Expand or collapse it without opening it in a panel"),
+        ("Double-click a folder in the file tree", "Show its contents in a panel"),
         ("Click the line beside a folder's contents", "Collapse that folder"),
         ("Double-click a repository", "Show its files in the side panel"),
         ("Drop a folder on a panel", "Show its contents in that panel"),

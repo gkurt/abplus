@@ -1,7 +1,7 @@
 //! The strip of tabs at the top of a window. A tab can be dragged along it, onto the panels to split
 //! them, to another window, or out of every window to get its own.
 
-use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, Tx, col, el, icon, row, text};
+use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, PointerPress, col, el, icon, row, text};
 use rune_kit::{IconButton, Kit};
 
 use std::rc::Rc;
@@ -25,7 +25,7 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
     let win = s.win(w);
     let mut bar = row().key("strip").w_full().h(STRIP).pl(inset + 8.0).pr(8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
     let tools = s.pane(s.focused(w)).filter(|p| p.open.is_some()).map_or(Vec::new(), |p| view::actions(s, w, p, width, false, k, layer));
-    let mut left = width - inset - 16.0 - 2.0 * 34.0 - view::actions_width(s, w, width);
+    let mut left = width - inset - 16.0 - 34.0 - view::actions_width(s, w, width);
     if !with_side {
         bar = bar.child(panel_button(w, k));
         left -= 34.0;
@@ -43,15 +43,7 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
     let (hovers, drops, moves, files_at) = (placer(), placer(), placer(), placer());
     let tabs = tabs
         .child(mark(end, k))
-        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"))
-        .child(
-            IconButton::new(&OPEN)
-                .help("Open a file")
-                .shortcut(keys::OPEN)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx))
-                .build(k)
-                .key("open"),
-        );
+        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
     // The room after the tabs takes drops too.
     let lane = row()
         .key("lane")
@@ -163,7 +155,7 @@ fn art(s: &State, id: PaneId, ink: Color, k: &Kit) -> El {
 }
 
 /// The icon and name of a tab. With enough room those of every panel, as in "Downloads | Home".
-fn names(s: &State, t: &Tab, title: &str, width: f32, ink: Color, k: &Kit) -> El {
+fn names(s: &State, w: WinId, t: &Tab, title: &str, width: f32, ink: Color, k: &Kit) -> El {
     let font = if t.passing { k.ty.text_small.italic() } else { k.ty.text_small };
     let one = |id: PaneId, name: String, ink: Color| {
         row()
@@ -187,7 +179,8 @@ fn names(s: &State, t: &Tab, title: &str, width: f32, ink: Color, k: &Kit) -> El
         let Some(p) = s.pane(*id) else { continue };
         let name = p.name().unwrap_or_else(|| "Empty".into());
         let name = if p.unsaved() { format!("• {name}") } else { name };
-        out = out.child(one(*id, name, if *id == t.focus { ink } else { k.c.text_muted }));
+        let (tab, id, ink) = (t.id, *id, if *id == t.focus { ink } else { k.c.text_muted });
+        out = out.child(one(id, name, ink).on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_tab_menu(w, tab, Some(id), at)));
     }
     out
 }
@@ -209,8 +202,9 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .center_y()
         .radius(7.0)
         .hover_group()
-        .child(names(s, t, &name, width, ink, k));
-    if width > 86.0 || active {
+        .child(names(s, w, t, &name, width, ink, k));
+    // The last tab can't be closed.
+    if s.win(w).tabs.len() > 1 && (width > 86.0 || active) {
         let close = IconButton::new(k.glyph.close)
             .help("Close tab")
             .shortcut(keys::CLOSE_TAB)
@@ -225,6 +219,7 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .drag_preview_label(name)
         .on_press(move |s: &mut State| s.show_tab(w, id))
         .on_double_press(move |s: &mut State| s.keep_tab(w))
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_tab_menu(w, id, None, at))
         .on_middle_press(move |s: &mut State| s.close_tab(w, id))
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::Tab(id))))
         .on_payload_drag_start(move |s: &mut State, _, tx| s.tab_drag_started(id, tx))
@@ -237,11 +232,6 @@ static PAGE: Icon = Icon {
     name: "ab-page",
     view: 16.0,
     body: r#"<path d="M4 2.5H9.5L12.5 5.5V13.5H4ZM9.5 2.5V5.5H12.5" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
-};
-static OPEN: Icon = Icon {
-    name: "ab-open",
-    view: 16.0,
-    body: r#"<path d="M2 12.5V4A1 1 0 0 1 3 3H6.2L7.7 4.5H12A1 1 0 0 1 13 5.5V7M2 12.5L3.9 7.7A1 1 0 0 1 4.8 7H14.2L12.3 12.3A1 1 0 0 1 11.4 13H2.5A.5 .5 0 0 1 2 12.5Z" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
 };
 static PLUS: Icon = Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
 

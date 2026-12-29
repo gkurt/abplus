@@ -9,15 +9,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use rune::{DragPayload, El, Key, KeyEvent, PointerPress, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, Progress, Spinner, context_menu};
+use rune::{DragPayload, El, Key, KeyEvent, Keybind, PointerPress, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Menu, MenuItem, Progress, Spinner, context_menu};
 
 use crate::convert::{Folder, settle};
-use crate::files::{Kind, home, id};
+use crate::files::{self, Kind, home, id};
 use crate::load::file_name;
-use crate::pane::{PaneId, next_version};
-use crate::window::{Place, WinId};
-use crate::{APP, Done, Dragged, State};
+use crate::pane::{Pane, PaneId, next_version};
+use crate::window::{Place, TabId, WinId};
+use crate::{APP, Done, Dragged, State, archive, keys};
 
 unsafe extern "C" {
     safe fn ab_alt_down() -> bool;
@@ -37,10 +37,14 @@ pub enum From {
     Favorites,
     Checkouts,
     Grid(PaneId),
+    Recent,
+    /// The panel is the one whose name was clicked.
+    Tab(TabId, Option<PaneId>),
 }
 
-/// The menu of a file or folder.
+/// The menu of a file or folder, or of a tab.
 pub struct FileMenu {
+    /// Empty for a tab that is not one file or folder.
     pub path: PathBuf,
     pub kind: Kind,
     pub from: From,
@@ -289,6 +293,16 @@ impl State {
         });
     }
 
+    /// The menu of a tab, which also has the commands for the file in it.
+    pub fn open_tab_menu(&mut self, w: WinId, tab: TabId, pane: Option<PaneId>, at: PointerPress) {
+        let Some(t) = self.win(w).tabs.iter().find(|t| t.id == tab) else { return };
+        let pane = pane.or_else(|| t.layout.contains(&t.focus).then_some(t.focus));
+        // A comparison is about two files, and a file from an archive is a copy that goes with the app.
+        let path = pane.and_then(|p| self.pane(p)).filter(|p| p.with.is_none()).and_then(|p| p.path());
+        let path = path.filter(|p| archive::origin(p).is_none()).cloned().unwrap_or_default();
+        self.open_menu(w, &path, files::kind(&path), From::Tab(tab, pane), at);
+    }
+
     /// The keys for files, in the tree and in the grid of a folder. `path` is what is chosen.
     pub fn file_key(&mut self, w: WinId, path: &Path, ev: &KeyEvent) -> bool {
         match ev.key {
@@ -388,7 +402,19 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
         menu = menu.focus_return("files");
     }
     let there = m.kind != Kind::Missing;
-    if there {
+    let of_tab = matches!(m.from, From::Tab(..));
+    if let From::Tab(tab, pane) = m.from {
+        menu = tab_items(s, w, tab, pane, menu);
+        if m.path.as_os_str().is_empty() {
+            return menu.build(k, layer);
+        }
+        if m.kind == Kind::Folder {
+            menu = menu.separator();
+        }
+    }
+    // The keys work on what is chosen in the tree or a folder, which this is not.
+    let hint = |item: MenuItem, keys: &str| if of_tab { item } else { item.shortcut(keys) };
+    if there && !of_tab {
         menu = menu.item(if m.alt {
             item("Open in New Window", |s, _, p, tx| {
                 let new = s.open_window(None, Place::Beside, tx);
@@ -406,11 +432,8 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     menu = menu.separator();
     if there {
-        menu = menu.item(if m.alt {
-            item("Copy Path", |_, _, p, tx| tx.copy(id(p)))
-        } else {
-            item("Copy", |s, _, p, _| s.copy_file(p)).shortcut("⌘C")
-        });
+        menu =
+            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "⌘C") });
         menu = menu.item(paste(w, m)).separator();
     }
     let starred = s.settings.favorites.contains(&m.path);
@@ -444,12 +467,45 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
         menu = menu.separator().item(if m.alt {
-            item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())).shortcut("⌥⌘⌫").danger(true)
+            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "⌥⌘⌫").danger(true)
         } else {
-            item("Move to Trash", |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))).shortcut("⌘⌫")
+            hint(item("Move to Trash", |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "⌘⌫")
         });
     }
     menu.build(k, layer)
+}
+
+type Run = Box<dyn Fn(&mut State, &mut Tx)>;
+
+/// The commands for a tab itself.
+fn tab_items(s: &State, w: WinId, tab: TabId, pane: Option<PaneId>, mut menu: Menu) -> Menu {
+    let item = |name: &str, act: Run| {
+        MenuItem::new(name).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.win_mut(w).menu = None;
+            act(s, tx);
+        })
+    };
+    let tabs = &s.win(w).tabs;
+    let Some((at, t)) = tabs.iter().enumerate().find(|(_, t)| t.id == tab) else { return menu };
+    if t.passing {
+        menu = menu.item(item("Keep Tab", Box::new(move |s, _| s.keep(tab))));
+    }
+    let others: Vec<TabId> = tabs.iter().map(|t| t.id).filter(|t| *t != tab).collect();
+    let after: Vec<TabId> = tabs[at + 1..].iter().map(|t| t.id).collect();
+    let (alone, last) = (others.is_empty(), after.is_empty());
+    menu = menu
+        .item(item("Move to New Window", Box::new(move |s, tx| _ = s.open_window(Some(tab), Place::Beside, tx))).aria_disabled(alone))
+        .separator()
+        .item(item("Close Tab", Box::new(move |s, _| s.close_tab(w, tab))).shortcut(Keybind::new(keys::CLOSE_TAB).label()).aria_disabled(alone))
+        .item(item("Close Other Tabs", Box::new(move |s, _| s.close_tabs(w, others.clone()))).aria_disabled(alone))
+        .item(item("Close Tabs to the Right", Box::new(move |s, _| s.close_tabs(w, after.clone()))).aria_disabled(last));
+    match pane {
+        Some(pane) if t.layout.pane_count() > 1 => {
+            let name = s.pane(pane).and_then(Pane::name).unwrap_or_else(|| "Panel".into());
+            menu.item(item(&format!("Close “{name}”"), Box::new(move |s, _| s.close_pane(pane))))
+        }
+        _ => menu,
+    }
 }
 
 /// The command for the files on the clipboard, which it names when it can.
@@ -463,9 +519,10 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
     };
     let into = if m.kind == Kind::Folder { m.path.clone() } else { m.path.parent().unwrap_or(&m.path).to_owned() };
     let moving = m.alt;
-    let mut out = MenuItem::new(format!("{verb}{what}{}", if moving && m.clip.count > 0 { " Here" } else { "" }))
-        .shortcut(if moving { "⌥⌘V" } else { "⌘V" })
-        .aria_disabled(m.clip.count == 0);
+    let mut out = MenuItem::new(format!("{verb}{what}{}", if moving && m.clip.count > 0 { " Here" } else { "" })).aria_disabled(m.clip.count == 0);
+    if !matches!(m.from, From::Tab(..)) {
+        out = out.shortcut(if moving { "⌥⌘V" } else { "⌘V" });
+    }
     if let Some(names) = m.clip.names.as_ref().filter(|n| n.len() > 1) {
         let some: Vec<String> = names.iter().take(3).map(|p| file_name(p)).collect();
         out = out.description(some.join(", ") + if names.len() > 3 { "…" } else { "" });

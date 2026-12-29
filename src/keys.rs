@@ -11,6 +11,7 @@ pub const OPEN: &str = "cmd+o";
 pub const CONVERT: &str = "cmd+shift+s";
 pub const SAVE: &str = "cmd+s";
 pub const EDIT: &str = "cmd+e";
+pub const FIND: &str = "cmd+f";
 pub const COMPARE: &str = "cmd+shift+d";
 pub const OPEN_LAST: &str = "cmd+shift+e";
 pub const TERMINAL: &str = "cmd+ctrl+t";

@@ -426,7 +426,11 @@ impl State {
 
     /// The tab in front stays when another file is picked.
     pub fn keep_tab(&mut self, w: WinId) {
-        if let Some(t) = self.win_mut(w).tab_mut() {
+        self.keep(self.win(w).active);
+    }
+
+    pub fn keep(&mut self, tab: TabId) {
+        if let Some(t) = self.windows.iter_mut().flat_map(|w| &mut w.tabs).find(|t| t.id == tab) {
             t.passing = false;
         }
     }
@@ -761,7 +765,7 @@ impl State {
         pane.at_end = false;
         pane.table = view::table_state(&open);
         pane.open = Some(open);
-        pane.filter = TextEdit::new("");
+        pane.stop_finding();
         pane.applied.clear();
         pane.sort = Sort::None;
         pane.picked = None;
@@ -1117,6 +1121,27 @@ impl State {
         true
     }
 
+    /// Shows the find field of the panel in use.
+    pub fn find(&mut self, w: WinId, tx: &mut Tx) {
+        let id = self.focused(w);
+        let Some(p) = self.pane_mut(id).filter(|p| p.find_hint().is_some()) else { return };
+        // A new field takes the keyboard when it is drawn.
+        if p.is_finding() {
+            tx.focus(format!("filter-{id}"), true);
+        }
+        p.finding = true;
+    }
+
+    /// Closes the find field. An editor gets the keyboard back.
+    pub fn stop_finding(&mut self, id: PaneId, tx: &mut Tx) {
+        let Some(p) = self.pane_mut(id) else { return };
+        p.stop_finding();
+        tx.blur();
+        if let Some(e) = self.body_mut::<edit::text::Editor>(id) {
+            e.take_keyboard();
+        }
+    }
+
     /// The keys that are one letter, for when nothing is being typed.
     pub fn letter(&mut self, w: WinId, key: &str, tx: &mut Tx) -> bool {
         let focus = self.focused(w);
@@ -1161,12 +1186,13 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let Some(p) = s.pane_mut(focus) else { return false };
     match &ev.key {
-        Key::Escape if !p.filter.text.is_empty() => p.filter = TextEdit::new(""),
+        Key::Escape if p.is_finding() => s.stop_finding(focus, tx),
         Key::Escape if p.picked.is_some() => {
             p.picked = None;
             p.table.reset_selection();
         }
-        Key::Command('f') => tx.focus(format!("filter-{focus}"), true),
+        // The menu takes this first, except in headless runs.
+        Key::Command('f') if !ev.mods.shift => s.find(w, tx),
         _ => {
             let took = p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx));
             let by = match ev.key {

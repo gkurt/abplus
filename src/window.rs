@@ -209,22 +209,30 @@ impl State {
         self.win_mut(w).add_tab();
     }
 
-    /// Closes a tab and its files. A window goes with its last tab, but the only window keeps an
-    /// empty one, and closes when that is closed too.
+    /// Closes several tabs, after one question about all their edits.
+    pub fn close_tabs(&mut self, w: WinId, tabs: Vec<TabId>) {
+        let panes: Vec<PaneId> =
+            self.win(w).tabs.iter().filter(|t| tabs.contains(&t.id)).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
+        if self.ask_first(w, panes, Then::CloseTabs(w, tabs.clone())) {
+            return;
+        }
+        for tab in tabs {
+            self.close_tab(w, tab);
+        }
+    }
+
+    /// Closes a tab and its files. The last tab of a window stays.
     pub fn close_tab(&mut self, w: WinId, tab: TabId) {
+        if self.win(w).tabs.len() < 2 {
+            return;
+        }
         let panes: Vec<PaneId> = self.win(w).tabs.iter().filter(|t| t.id == tab).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
         if self.ask_first(w, panes, Then::CloseTab(w, tab)) {
             return;
         }
         self.note_closed(w, tab);
-        let only = self.windows.len() == 1 && self.win(w).tabs.len() == 1;
         let Some(t) = self.win_mut(w).take_tab(tab) else { return };
-        let had_files = !t.layout.is_empty();
         self.panes.retain(|p| !t.layout.contains(&p.id));
-        if only && had_files {
-            self.win_mut(w).add_tab();
-        }
-        self.close_if_empty(w);
         self.follow(w);
     }
 
@@ -585,6 +593,30 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_folder_keeps_what_is_open() {
+        let (mut s, w, _) = state(&[1]);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).to_owned();
+        s.set_root(w, dir.clone());
+        s.press_row(w, &dir.join("src"), true);
+        assert_eq!(s.pane(s.focused(w)).unwrap().path(), Some(&dir.join("src")), "nothing was open");
+        s.press_row(w, &dir.join("samples"), true);
+        assert_eq!((s.win(w).tabs.len(), s.pane(s.focused(w)).unwrap().path()), (2, Some(&dir.join("src"))));
+        s.open_kept(w, &dir.join("samples"));
+        assert_eq!((s.win(w).tabs.len(), s.pane(s.focused(w)).unwrap().path()), (3, Some(&dir.join("samples"))));
+    }
+
+    #[test]
+    fn other_tabs_close_together() {
+        let (mut s, w, t) = state(&[1, 2, 1, 1]);
+        s.show_tab(w, t[3]);
+        s.close_tabs(w, vec![t[2], t[3]]);
+        assert_eq!((order(&s, w), s.panes.len()), (vec![t[0], t[1]], 3));
+        s.show_tab(w, t[0]);
+        s.close_tabs(w, vec![t[0]]);
+        assert_eq!((order(&s, w), s.win(w).active), (vec![t[1]], t[1]));
+    }
+
+    #[test]
     fn closed_tabs_come_back_in_their_place() {
         let (mut s, w, t) = state(&[1, 1]);
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/people.csv");
@@ -597,10 +629,9 @@ mod tests {
         assert_eq!(s.pane(s.focused(w)).unwrap().path(), Some(&path));
         s.reopen_tab(w);
         assert_eq!(s.win(w).tabs.len(), 2, "there is nothing more");
-        // The only tab leaves an empty one, which gives way.
-        while s.win(w).tab().is_some_and(|t| !t.layout.is_empty()) {
-            s.close_tab(w, s.win(w).active);
-        }
+        // A window with only an empty tab gives its place.
+        s.close_tab(w, s.win(w).active);
+        s.close_pane(s.focused(w));
         s.reopen_tab(w);
         assert_eq!((s.win(w).tabs.len(), s.pane(s.focused(w)).unwrap().path()), (1, Some(&path)));
     }
@@ -706,10 +737,7 @@ mod tests {
         s.close_tab(w, t[2]);
         assert_eq!(s.win(w).active, t[0]);
         s.close_tab(w, t[0]);
-        assert_eq!((s.win(w).tabs.len(), s.panes.len(), s.win(w).closing), (1, 0, false), "the only window stays");
-        let empty = s.win(w).active;
-        s.close_tab(w, empty);
-        assert!(s.win(w).closing);
+        assert_eq!((order(&s, w), s.panes.len(), s.win(w).closing), (vec![t[0]], 1, false), "the last tab stays");
     }
 
     #[test]

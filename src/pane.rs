@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::{Image, TextEdit};
 use rune_kit::{SortDir, TableState};
 
-use crate::core::{Doc, Info, Row, Sort};
+use crate::core::{Doc, Info, Kind, Row, Sort};
 use crate::viewer::{Body, Viewer};
 
 pub type PaneId = u64;
@@ -100,6 +100,8 @@ pub struct Pane {
     /// Work started later has a higher ticket. Older results are dropped.
     pub ticket: u64,
     pub filter: TextEdit,
+    /// The field for `filter` shows.
+    pub finding: bool,
     pub applied: String,
     pub sort: Sort,
     pub table: TableState,
@@ -129,6 +131,25 @@ pub struct Pane {
 }
 
 impl Pane {
+    /// What the find field looks for. Nothing when there is no text to search.
+    pub fn find_hint(&self) -> Option<&'static str> {
+        let o = self.open.as_ref()?;
+        match &o.body {
+            Some(b) => b.search_hint(),
+            None if matches!(o.viewer, Viewer::Picture | Viewer::Pages) => None,
+            None => Some(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" }),
+        }
+    }
+
+    pub fn is_finding(&self) -> bool {
+        (self.finding || !self.filter.text.is_empty()) && self.find_hint().is_some()
+    }
+
+    pub fn stop_finding(&mut self) {
+        self.finding = false;
+        self.filter = TextEdit::new("");
+    }
+
     /// What it shows, for going back to it.
     pub fn entry(&self) -> Option<(PathBuf, Option<Viewer>)> {
         let path = self.path().filter(|_| self.with.is_none())?.clone();
@@ -148,6 +169,7 @@ impl Pane {
             arranging: false,
             ticket: 0,
             filter: TextEdit::new(""),
+            finding: false,
             applied: String::new(),
             sort: Sort::None,
             table: TableState::new(),

@@ -39,7 +39,7 @@ A folder opens as a grid of what is in it, and one with a Git repository also as
 A file compressed with gzip, zstd or xz opens as what is inside it.
 
 In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
-fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder. Documents, pictures, videos and sound also have buttons for
+fields. Cmd-F opens a field that filters, and Escape closes it. Cmd-] and Cmd-[ go to the next and previous file in the folder. Documents, pictures, videos and sound also have buttons for
 the next and previous file of the same kind.
 
 A Parquet file opens at once however large it is, because only the rows on screen are unpacked. Lists, maps and structs show
@@ -313,9 +313,14 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 Settings, repositories and comparisons are also tabs. A tab has the icon of its file's type, or of its page. A tab with several panels shows
 all their names, as in "Downloads | Home", if there is enough space.
 
-Cmd-T and Cmd-W open and close tabs, and Shift-Cmd-T reopens the last closed one. Closing a tab returns to the one viewed before it. Option-Left and
+Cmd-T and Cmd-W open and close tabs, and Shift-Cmd-T reopens the last closed one. Closing a tab returns to the one viewed before it. The last tab of a window can't be closed. Option-Left and
 Option-Right go back and forward between the files that a panel has shown. Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
+
+Right-click a tab for the commands of its file, and to close other tabs or move it to a new window. In a tab with several panels, the menu is for
+the name that was clicked.
+
+A new tab has a button to open a file, and the recent files. The button on a row removes it from the list, and "Clear all" empties the list.
 
 A tab can be dropped on Finder or another app, which receives the file. Rows of the file tree work the
 same way. A tab dropped on the desktop, or where files are not accepted, opens in a new window.
@@ -338,8 +343,8 @@ Favorites sit above the folder tree. Add one from the menu of a row, or by dragg
 Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all. Files and folders
 have the same path above them. The arrow before a path goes back to the folder or file that was there before.
 
-Click a folder to expand it in the tree and to show its contents as a grid on the right. Click it again to collapse it. A click on its icon only
-expands or collapses it. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
+Click a folder to expand or collapse it in the tree. Double-click it to show its contents as a grid on the right. A single click does that, too,
+when no file or folder is open. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
 path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
 down keys also show the selected file in the panel. Pictures, films, PDFs and
 documents have previews.

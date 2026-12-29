@@ -229,6 +229,11 @@ impl Editor {
         &self.closed
     }
 
+    /// Takes the keyboard at the next frame.
+    pub fn take_keyboard(&mut self) {
+        self.edit.focused = true;
+    }
+
     /// Starts where the viewer was, so that typing doesn't jump to the top.
     pub fn start_at(&mut self, line: usize) {
         if line < line_count(&self.edit) {
