@@ -379,10 +379,14 @@ impl Body for Picture {
     }
 
     fn unsaved(&self) -> bool {
-        self.now.mark != self.on_disk
+        // A page that has stopped has nothing left to save.
+        self.now.error.is_empty() && self.now.mark != self.on_disk
     }
 
     fn save(&mut self) -> Option<Job> {
+        if !self.now.error.is_empty() {
+            return None;
+        }
         let (kept, file) = (self.kept.clone(), self.file.clone());
         let Some(page) = self.page.as_ref().filter(|_| self.now.ready && self.now.mark != 0) else {
             return Some(Box::new(move |over| Ok(Saved { kept: kept.save_bytes(&file, over)?, mark: 0, text: None })));
@@ -469,6 +473,8 @@ mod tests {
         assert!(!p.unsaved());
         // Undoing what was saved is an edit too.
         p.now.mark = 0;
-        assert!(p.unsaved());
+        assert!(p.unsaved() && p.save().is_some());
+        p.now.error = "it stopped".into();
+        assert!(!p.unsaved() && p.save().is_none());
     }
 }

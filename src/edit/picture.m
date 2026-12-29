@@ -23,12 +23,25 @@ static NSString *const HOME = @"abplus-edit://picture/";
 static NSString *const POLICY = @"default-src 'none'; script-src abplus-edit: 'wasm-unsafe-eval'; style-src abplus-edit: 'unsafe-inline'; "
     "img-src abplus-edit: blob: data:; font-src abplus-edit:; connect-src abplus-edit: data:; form-action 'none'; base-uri 'none'";
 
-@interface AbDrawView : WKWebView
+@interface AbDrawView : WKWebView <NSUserInterfaceValidations>
 @end
 
 @implementation AbDrawView
 // Files dragged from Finder are for the panels under this view.
 - (void)registerForDraggedTypes:(NSArray *)types {
+}
+
+// The Edit menu.
+- (void)undo:(id)sender {
+    [self evaluateJavaScript:@"ab.undo()" completionHandler:nil];
+}
+
+- (void)redo:(id)sender {
+    [self evaluateJavaScript:@"ab.redo()" completionHandler:nil];
+}
+
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+    return item.action == @selector(undo:) || item.action == @selector(redo:) || [super validateUserInterfaceItem:item];
 }
 
 - (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
