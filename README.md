@@ -29,14 +29,44 @@ A file compressed with gzip, zstd or xz opens as what is inside it.
 In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
 fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder.
 
-## Side panel, split view and settings
+## Viewers
 
-The side panel shows a folder. Click a file to open it in the panel in use, or drag it onto the edge of a panel to
-split it (the middle replaces what is there). Files dragged in from Finder work the same way. Cmd-B hides the side panel,
-Cmd-Shift-O picks its folder and Cmd-Shift-W closes a panel.
+Each panel has a picker with the viewers that suit its file. The one picked last becomes the one for that type.
+
+- **Table** for CSV, spreadsheets, databases and lists of JSON objects
+- **Tree** for JSON, YAML, TOML and other data and config files
+- **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
+- **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
+- **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
+
+## Tabs, windows and panels
+
+| Do this | To get this |
+|---|---|
+| Click a file in the side panel | It opens in the panel in use |
+| Cmd-click it, or drop it on the strip of tabs | A new tab |
+| Drag it, or a tab, to the edge of a panel | A split |
+| Drag a tab out of the window | A window of its own |
+| Drag a tab to another window's strip | It moves there |
+
+Cmd-T and Cmd-W open and close tabs, Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
+closes a panel. The View menu can merge all windows.
+
+## Side panel
+
+Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.
+Click the folder's name for the folders around it. Cmd-B hides the panel and Cmd-Shift-O picks a folder.
+
+## Open in
+
+The button at the end of the toolbar opens the file in the app used last for its type. Its arrow lists more apps, the installed
+terminals (which open in the file's folder) and Finder. Cmd-Shift-E uses the last app, Cmd-Ctrl-T the last terminal.
+
+## Settings
 
 Settings (Cmd-,) can make AB+ the default app for all the types it lists, or for one group of them. It notes the app that
-each type had, so "Restore previous apps" can undo it. Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
+each type had, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
+default browser. Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 
 ## Layout
 
@@ -44,8 +74,9 @@ each type had, so "Restore previous apps" can undo it. Settings are kept in `~/L
   `formats.blood` and `workbook.blood` are the other readers, `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
-  `pane.rs` is one open file, `files.rs` the folder tree, `settings.rs` the settings and default apps
-  (through `defaults.m`), and `view.rs` and `preferences.rs` draw it all.
+  `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
+  `code.rs`, `data.rs`, `web.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
+  panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
 
@@ -63,3 +94,8 @@ The `tooling` feature turns on Rune's headless flags:
 ```sh
 cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
 ```
+
+## Credits
+
+The file icons and the look of the file tree come from [Pierre's trees](https://trees.software), under the Apache License 2.0. See
+`icon/PIERRE-LICENSE.md` for the licence and what was changed.
