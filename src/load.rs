@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Once};
@@ -26,12 +27,49 @@ pub struct Loaded {
     pub make: Option<Make>,
     /// See `beside`.
     pub beside: [bool; 2],
+    /// How the lines of a text file end.
+    pub endings: Option<&'static str>,
+}
+
+/// How the lines at the start of a file end. Nothing when it is not plain text, or has one line.
+fn endings(path: &Path, viewer: Viewer, info: &Info) -> Option<&'static str> {
+    let text = match viewer {
+        Viewer::Text | Viewer::Reader | Viewer::Code | Viewer::Edit | Viewer::Data | Viewer::Log => info.kind != Kind::ForeignText,
+        Viewer::Cells => true,
+        Viewer::Table => edit::grid::delimiter(info).is_some(),
+        _ => false,
+    };
+    let name = file_name(path);
+    if !text || viewer::plain_name(&name) != name {
+        return None;
+    }
+    let mut start = Vec::new();
+    fs::File::open(path).ok()?.take(1 << 20).read_to_end(&mut start).ok()?;
+    ending_of(&start)
+}
+
+fn ending_of(text: &[u8]) -> Option<&'static str> {
+    // UTF-16 has zeros too, and an ending of its own.
+    if text.contains(&0) {
+        return None;
+    }
+    let count = |b: u8| text.iter().filter(|c| **c == b).count();
+    let both = text.windows(2).filter(|w| w == b"\r\n").count();
+    // The part that was read can end between the two.
+    let cut = usize::from(text.last() == Some(&b'\r'));
+    match (both, count(b'\n') - both, (count(b'\r') - both).saturating_sub(cut)) {
+        (0, 0, 0) => None,
+        (_, 0, 0) => Some("CRLF"),
+        (0, _, 0) => Some("LF"),
+        (0, 0, _) => Some("CR"),
+        _ => Some("Mixed line endings"),
+    }
 }
 
 impl Loaded {
     /// What draws itself and has no other viewers.
     pub fn made(doc: Arc<Doc>, info: Info, viewer: Viewer, make: Make) -> Loaded {
-        Loaded { doc, info, converted: None, size: 0, viewer, choices: vec![viewer], make: Some(make), beside: [false; 2] }
+        Loaded { doc, info, converted: None, size: 0, viewer, choices: vec![viewer], make: Some(make), beside: [false; 2], endings: None }
     }
 }
 
@@ -48,7 +86,17 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         let doc = Doc::open(Bytes::Owned(Vec::new()), &name, 0, Mode::Hex)?;
         let info = Info { format: "Git repository".into(), ..doc.info()? };
         let make = viewer::prepare(Viewer::Repo, Source { path: path.to_owned(), name, doc: doc.clone() })?;
-        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: folder::choices(path), make, beside: [false; 2] });
+        return Ok(Loaded {
+            doc,
+            info,
+            converted: None,
+            size: 0,
+            viewer: Viewer::Repo,
+            choices: folder::choices(path),
+            make,
+            beside: [false; 2],
+            endings: None,
+        });
     }
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
@@ -87,7 +135,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     if viewer == Viewer::Reader {
         info.format = "Markdown".into();
     }
-    let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None, beside: beside(path, viewer) };
+    let endings = endings(path, viewer, &info);
+    let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None, beside: beside(path, viewer), endings };
     if matches!(viewer, Viewer::Pages | Viewer::Picture) && viewer::is_preview(&out.info) {
         let own = out.doc.text()?.into_owned();
         out.doc = Doc::open(Bytes::Owned(own), "preview", 0, Mode::Hex)?;
@@ -275,4 +324,19 @@ pub fn neighbour(path: &Path, by: isize, suits: fn(&str) -> bool) -> Option<Path
     files.sort_by(|a, b| rune_kit::natural_cmp(&file_name(a), &file_name(b)));
     let at = files.iter().position(|p| p == path)?;
     files.into_iter().nth(at.checked_add_signed(by)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_endings_are_named() {
+        let all = [("a\r\nb\r\n", Some("CRLF")), ("a\nb", Some("LF")), ("a\rb", Some("CR")), ("a\r\nb\nc", Some("Mixed line endings")), ("a", None)];
+        for (text, want) in all {
+            assert_eq!(ending_of(text.as_bytes()), want, "{text:?}");
+        }
+        assert_eq!(ending_of(b"a\r\nb\r"), Some("CRLF"), "cut between the two");
+        assert_eq!(ending_of(b"a\0\n\0"), None);
+    }
 }

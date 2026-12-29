@@ -107,6 +107,8 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
+- `facts` in `view.rs` fills the footer of a panel: `Body::summary` on the left, and the type, size and line endings on the right. While
+  something is searched, `summary` starts with the count, because the find field shows that part.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,

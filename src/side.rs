@@ -171,19 +171,9 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * CRUMB_PAD + 14.0;
     let go: Go = Rc::new(move |s, dir, _| s.set_root(w, dir.to_owned()));
     let all: Go = Rc::new(move |s, _, _| s.win_mut(w).files.places = true);
-    let room = s.settings.panel_width - 2.0 * PAD - 2.0 * 34.0 - last;
+    let room = s.settings.panel_width - 2.0 * PAD - 34.0 - last;
     out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all)));
     out = out.child(menu.build(k, layer)).child(el().grow(1.0));
-    if let Some(up) = files.root.parent().map(ToOwned::to_owned) {
-        out = out.child(
-            IconButton::new(&UP)
-                .variant(IconButtonVariant::Ghost)
-                .help("Enclosing folder")
-                .on_press(move |s: &mut State| s.set_root(w, up.clone()))
-                .build(k)
-                .key("up"),
-        );
-    }
     out
 }
 
@@ -702,12 +692,6 @@ static BACK: Icon = Icon {
     name: "ab-back",
     view: 16.0,
     body: r#"<path d="M13 8H3.5M7.5 3.75L3.25 8L7.5 12.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-
-static UP: Icon = Icon {
-    name: "ab-up",
-    view: 16.0,
-    body: r#"<path d="M8 13V3.5M3.75 7.5L8 3.25L12.25 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
 pub static GEAR: Icon = Icon {

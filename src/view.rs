@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The height of the strip at the top of each panel.
-pub const BAR: f32 = 46.0;
+pub const BAR: f32 = 42.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(match s.settings.theme {
@@ -198,7 +198,8 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             tx.scroll_to_instant(list, 0.0, y);
         }));
     }
-    out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
+    // In full screen the file has the room.
+    out.child(body).children(footer(p, k).filter(|_| !full)).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
 
 fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -210,8 +211,6 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let name = p.name().unwrap_or_else(|| "Empty".into());
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
-    let about =
-        Some(summary(p)).filter(|s| !s.is_empty()).map(|s| text(s).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate());
     if !p.history.is_empty() {
         let to = p.history.last().map(|h| crumbs::place_name(&h.0));
         bar = bar.child(side::back_button(to, k).shortcut(keys::BACK).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
@@ -232,14 +231,12 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
             .key("title")
             .grow(1.0)
             .min_w(90.0)
-            .gap(1.0)
             .on_layout(move |s: &mut State, r| {
                 if let Some(p) = s.pane_mut(id) {
                     p.title_width = r[2];
                 }
             })
-            .child(title(w, p, name, ink, k))
-            .children(about),
+            .child(title(w, p, name, ink, k)),
     );
     bar = bar.children(media::documents(p, k));
     // In a narrow panel these get a row of their own.
@@ -344,7 +341,12 @@ fn find_bar(p: &Pane, k: &Kit) -> Option<El> {
         .on_press(move |s: &mut State, tx: &mut Tx| s.stop_finding(id, tx))
         .build(k)
         .key("find-close");
-    Some(row().key("find-bar").w_full().px(12.0).pb(8.0).gap(4.0).center_y().child(el().grow(1.0)).child(input).child(close))
+    // How many were found, for the viewers that say so first.
+    let found =
+        facts(p).filter(|_| !p.filter.text.is_empty() && !matches!(p.viewer(), Some(Viewer::Hex | Viewer::Bytes | Viewer::Web | Viewer::Font)));
+    let found = found.and_then(|[left, _]| Some(left.first()?.split("  ·  ").next()?.to_owned()));
+    let found = found.map(|f| text(f).key("found").font(k.ty.text_xsmall).color(k.c.text_muted).pr(6.0).shrink_by(0.0).role("status"));
+    Some(row().key("find-bar").w_full().px(12.0).pb(8.0).gap(4.0).center_y().child(el().grow(1.0)).children(found).child(input).child(close))
 }
 
 /// The room that `actions` needs in the strip of tabs.
@@ -493,45 +495,46 @@ fn has_lines(o: &Open) -> bool {
     o.body.is_none() && !matches!(o.viewer, Viewer::Picture | Viewer::Pages)
 }
 
-fn summary(p: &Pane) -> String {
-    if p.loading.is_some() {
-        return "Opening…".into();
-    }
-    let Some(o) = &p.open else { return String::new() };
-    if o.viewer == Viewer::Compare {
-        return o.info.format.clone();
+/// The facts about a file: on the left what is in it, and on the right the file itself.
+fn footer(p: &Pane, k: &Kit) -> Option<El> {
+    let [left, right] = facts(p)?;
+    let part = |key: &str, all: Vec<String>| text(all.join("  ·  ")).key(key).font(k.ty.text_xsmall).color(k.c.text_muted);
+    let bar = row().key("footer").w_full().h(26.0).shrink_by(0.0).px(12.0).gap(16.0).center_y();
+    let bar = bar.child(part("facts", left).grow(1.0).min_w(0.0).truncate()).child(part("file-facts", right).shrink_by(0.0));
+    Some(col().key("foot").w_full().shrink_by(0.0).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(bar))
+}
+
+fn facts(p: &Pane) -> Option<[Vec<String>; 2]> {
+    let o = p.open.as_ref()?;
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    left.extend(p.loading.is_some().then(|| "Opening…".into()));
+    left.extend(o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()));
+    if matches!(o.viewer, Viewer::Compare | Viewer::Repo) {
+        left.push(o.info.format.clone());
+        return Some([left, right]);
     }
     if o.viewer == Viewer::Folder {
-        return o.body.as_ref().map(|b| b.summary()).unwrap_or_default();
-    }
-    if o.viewer == Viewer::Repo {
-        return format!("{}  ·  {}", o.info.format, o.path.display());
-    }
-    let size = if p.unsaved() { "Edited".into() } else { bytes(o.size) };
-    let unit = if o.info.kind == Kind::Table { "row" } else { "line" };
-    let mut out = o.info.format.clone();
-    if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {
-        // Source code names its language, which says more than the format.
-        out = if matches!(o.viewer, Viewer::Code | Viewer::Edit) { more } else { format!("{out}  ·  {more}") };
-    }
-    if let Some(from) = archive::origin(&o.path) {
-        out += &format!("  ·  from {from}");
+        return Some([left, right]);
     }
     if has_lines(o) {
-        let total = count(o.info.total, unit);
-        out += &if o.shown == o.info.total { format!("  ·  {total}") } else { format!("  ·  {} of {total}", thousands(o.shown)) };
+        let total = count(o.info.total, if o.info.kind == Kind::Table { "row" } else { "line" });
+        left.push(if o.shown == o.info.total { total } else { format!("{} of {total}", thousands(o.shown)) });
     }
     if o.info.kind == Kind::Table {
-        out += &format!("  ·  {}", count(o.info.columns.len(), "column"));
+        left.push(count(o.info.columns.len(), "column"));
     }
     if let Some([w, h]) = o.image.as_ref().and_then(|i| i.size()).filter(|_| o.info.format != "SVG") {
-        out += &format!("  ·  {w} × {h}");
+        left.push(format!("{w} × {h}"));
     }
-    out += &format!("  ·  {size}");
-    if p.arranging {
-        out += "  ·  Working…";
+    left.extend(archive::origin(&o.path).map(|from| format!("from {from}")));
+    left.extend(p.arranging.then(|| "Working…".into()));
+    right.extend(o.endings.map(str::to_owned));
+    // Source code names its language, which says more than the format.
+    if !matches!(o.viewer, Viewer::Code | Viewer::Edit) {
+        right.push(o.info.format.clone());
     }
-    out
+    right.push(if p.unsaved() { "Edited".into() } else { bytes(o.size) });
+    Some([left, right])
 }
 
 /// How much a banner matters.

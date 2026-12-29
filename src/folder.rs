@@ -7,8 +7,8 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
-use rune::{Align, El, Icon, Key, KeyEvent, PointerPress, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar, Spinner};
+use rune::{Align, El, Key, KeyEvent, PointerPress, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune_kit::{Kit, ScrollBar, Spinner};
 
 use crate::core::{Bytes, Doc, Info, Mode};
 use crate::fileops::{From, grips};
@@ -276,17 +276,6 @@ impl Body for Grid {
         if said.is_empty() { "Empty".into() } else { said.join(", ") }
     }
 
-    fn tools(&self, pane: &Pane, _: f32, k: &Kit) -> Vec<El> {
-        let id = pane.id;
-        let Some(up) = self.path.parent().map(Path::to_owned) else { return Vec::new() };
-        let go = move |s: &mut State| {
-            if let Some(w) = s.window_with(id) {
-                s.enter(w, id, &up);
-            }
-        };
-        vec![IconButton::new(&UP).variant(IconButtonVariant::Ghost).help("Enclosing folder").shortcut("cmd+up").on_press(go).build(k).key("up")]
-    }
-
     fn search_hint(&self) -> Option<&'static str> {
         Some("Filter files")
     }
@@ -373,9 +362,3 @@ impl State {
         self.body::<Grid>(self.focused(w)).map(|g| g.path.clone())
     }
 }
-
-static UP: Icon = Icon {
-    name: "ab-folder-up",
-    view: 16.0,
-    body: r#"<path d="M8 13V3.5M3.75 7.5L8 3.25L12.25 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};

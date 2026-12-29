@@ -35,6 +35,8 @@ pub struct Open {
     pub body: Option<Box<dyn Body>>,
     /// There is a picture, video or sound before and after this one in its folder.
     pub beside: [bool; 2],
+    /// How the lines of a text file end.
+    pub endings: Option<&'static str>,
     /// What `body` was last told.
     pub on_screen: bool,
     pub blocks: RefCell<HashMap<usize, Vec<Row>>>,

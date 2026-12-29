@@ -736,6 +736,7 @@ impl State {
             choices: l.choices,
             body,
             beside: l.beside,
+            endings: l.endings,
             on_screen: false,
             blocks: RefCell::default(),
             version,

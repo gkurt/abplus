@@ -47,6 +47,9 @@ as JSON, and times that are in UTC say so. Filtering and sorting go through as m
 memory, up to 20 million, and a note above the table says when that isn't all of them. Encrypted columns and LZO
 compression can't be read.
 
+The footer of a panel has the facts about a file: what is in it, such as lines, rows or pages, and its type, size and line endings (LF, CRLF or CR).
+For a folder it has the number of folders and files.
+
 ## Viewers
 
 Each panel has a list of the viewers for its file. The last one used is the default for that type of file. Option-click a viewer to open the
@@ -94,7 +97,7 @@ Cmd-F searches all chapters. Cmd-+ makes the text larger.
 
 Drag a 3D model to turn it, scroll or pinch to zoom, and drag with the right button to move it. F, B, L, R and T look from the
 front, back, left, right and top, H goes back to the start, W shows its edges, G the grid, U turns it upright or lays it down, and
-Space plays its animation. The line under the name has its size, with the unit when the file says one. Models are
+Space plays its animation. The footer has its size, with the unit when the file says one. Models are
 read by a process of their own, which can't reach the network, so a damaged one can't take AB+ down. Shapes packed with
 Draco can't be read.
 
@@ -258,7 +261,7 @@ AB+ uses the `git` that Homebrew, MacPorts or Apple's tools installed.
 ## Archives
 
 Click a file in an archive to open it in a new tab, in the viewer for its type. An archive in an archive opens the same way.
-The line under the name says which archive a file is from. Folders fold, and Cmd-F finds files by name.
+The footer says which archive a file is from. Folders fold, and Cmd-F finds files by name.
 
 Only the file that you open is unpacked, read-only, into a private folder that goes when AB+ quits. A name in an archive can't
 make it go anywhere else, and links are not followed. AB+ doesn't unpack files over 1 GB, files over 17 MB that grow more
@@ -292,7 +295,7 @@ macOS decodes everything, and AB+ reads the containers that it can't. For MKV, W
 
 WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs, such as DivX 3, Windows Media, Theora and
 most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
-and the toolbar says so. Of several tracks, the file's default one plays. There are no subtitles.
+and the footer says so. Of several tracks, the file's default one plays. There are no subtitles.
 
 The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. If one is playing, the next one starts automatically.
 
