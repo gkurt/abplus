@@ -105,6 +105,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             format = if format == "Binary" { viewer::extension(&name).to_uppercase() } else { format.trim_end_matches(", as binary").to_owned() };
         } else if viewer == Viewer::Web && format.ends_with("as binary") {
             format = "Web archive".into();
+        } else if viewer == Viewer::Slides {
+            format = format.trim_end_matches(", as binary").to_owned();
         } else if viewer == Viewer::Model {
             format = model::format(&viewer::extension(&name)).into();
         } else if viewer == Viewer::Book {
