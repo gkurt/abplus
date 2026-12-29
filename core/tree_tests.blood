@@ -1,0 +1,179 @@
+namespace viewcore
+
+/// The tree on one line: strings in quotes, all else as in the file, marks before their value.
+priv fn drawn(text: [u8], name: str) -> str {
+    let t = read_tree(text, name)
+    if t.error.len() > 0 {
+        let line = std.bytes.count_byte(text[0..t.error_at], '\n') + 1
+        let start = if std.bytes.rfind_byte(text[0..t.error_at], '\n') is .Some(i) { i + 1 } else { 0u64 }
+        return "${line}:${t.error_at - start + 1} ${t.error}"
+    }
+    let out = ""
+    let i = 1u64
+    while i < t.nodes.len() {
+        if i > 1 { out.push(" | ") }
+        i = draw(text, t, i, mut out)
+    }
+    out
+}
+
+priv fn draw(text: [u8], t: Tree, i: u64, mut out: str) -> u64 {
+    let n = t.nodes[i]
+    let value = Place { at: n.value_at.to_u64(), len: n.value_len.to_u64() }
+    for m in t.marks { if m.node.to_u64() == i { out.push("<${std.text.from_utf8_lossy(text_at(text, Place { at: m.at.to_u64(), len: m.len.to_u64() }, t))}>") } }
+    let kind = kind_of(n)
+    match kind {
+        .Map | .List => {
+            let map = kind == NodeKind.Map
+            out.push(if map { "{" } else { "[" })
+            let c = i + 1
+            let count = 0u32
+            while c < n.end.to_u64() {
+                if count > 0 { out.push(", ") }
+                let k = t.nodes[c]
+                if map {
+                    if k.shape & ATTRIBUTE != 0 { out.push("@") }
+                    out.push("${std.text.from_utf8_lossy(text_at(text, Place { at: k.key_at.to_u64(), len: k.key_len.to_u64() }, t))}: ")
+                } else { assert k.key_len == INDEXED && k.key_at == count }
+                assert k.shape >> 8 == (n.shape >> 8) + 1
+                c = draw(text, t, c, mut out)
+                count += 1
+            }
+            assert count == n.value_len
+            out.push(if map { "}" } else { "]" })
+        }
+        _ => {
+            let v = std.text.from_utf8_lossy(text_at(text, value, t)).replace("\n", "\\n")
+            match kind { .String => out.push("\"${v}\""), .Null => out.push("null"), .Date => out.push("date ${v}"), .Data => out.push("data ${v}"), _ => out.push(v) }
+        }
+    }
+    n.end.to_u64()
+}
+
+priv fn check_tree(name: str, text: str, want: str) {
+    let got = drawn(std.bytes.of_str(text), name)
+    if got != want { dbg(got.clone()); dbg(want.clone()) }
+    assert got == want
+}
+
+test "JSON keeps its order and its numbers" {
+    check_tree("a.json", "{\"b\": 1, \"a\": [true, null, 12345678901234567890.10, []], \"\": {}}", "{b: 1, a: [true, null, 12345678901234567890.10, []], : {}}")
+    check_tree("a.json", "\"x\"", "\"x\"")
+    check_tree("a.json", r#""a\u00e9\ud83d\ude00\n\\\"\ud800""#, "\"aé😀\\n\\\"�\"")
+    check_tree("a.jsonl", "{\"a\":1}\n[2]\n\n3\n", "{a: 1} | [2] | 3")
+}
+
+test "JSON with comments and what JSON5 adds" {
+    check_tree("a.json5", "// top\n{a: 'it\"s', /* b */ $$b: +0x1F, c: [.5, 1., -Infinity,], }", "{a: \"it\"s\", $$b: +0x1F, c: [.5, 1., -Infinity]}")
+}
+
+test "JSON errors say where and why" {
+    check_tree("a.json", "{\"a\": 1\n \"b\": 2}", "2:2 Expected a comma or } here, not “\"”.")
+    check_tree("a.json", "{\"a\": [1, 2}", "1:12 Expected a comma or ] here, not “}”.")
+    check_tree("a.json", "[1,,2]", "1:4 Expected a value here, not “,”.")
+    check_tree("a.json", "\n [1, {\"a\": 2}", "2:2 This [ is never closed.")
+    check_tree("a.json", "{\"a\": \"b\n}", "1:7 This string has no closing quote on its line.")
+    check_tree("a.json", "{\"a\": nope}", "1:7 “nope” isn't a value. Text needs quotes.")
+    check_tree("a.json", "{} x", "1:4 The data ends before this, but there is more text.")
+    check_tree("a.json", "{\"a\" 1}", "1:6 Expected a colon after this key, not “1”.")
+    check_tree("a.json", "", "1:1 The file is empty.")
+    check_tree("a.json", "\"\\u12\"", "1:2 This escape is cut short.")
+    check_tree("a.json", "\"\\", "1:1 This string has no closing quote on its line.")
+}
+
+test "deep JSON does not use up the stack" {
+    let deep = "[".repeat(9_000)
+    deep.push("]".repeat(9_000))
+    let t = read_tree(std.bytes.of_str(deep), "a.json")
+    assert t.error == "" && t.nodes.len() == 9_001
+    assert read_tree(std.bytes.of_str("[".repeat(20_000)), "a.json").error.contains("10,000 levels")
+}
+
+test "YAML blocks" {
+    check_tree("a.yaml", "a: 1\nb:\n  c: x y # note\n  d:\n  - 1\n  - k: v\n    l: w\n  -\n    - z\ne:\n", "{a: 1, b: {c: \"x y\", d: [1, {k: \"v\", l: \"w\"}, [\"z\"]]}, e: null}")
+    check_tree("a.yaml", "- - a\n  - b\n- c\n", "[[\"a\", \"b\"], \"c\"]")
+    check_tree("a.yaml", "? a b\n: 1\n? c\n", "{a b: 1, c: null}")
+    check_tree("a.yaml", "\"q: k\": 1\n'it''s': 2\nurl: http://x.y/#a\ntime: 12:30\n", "{q: k: 1, it's: 2, url: \"http://x.y/#a\", time: \"12:30\"}")
+    check_tree("a.yaml", "a:\r\n  b: 1\r\n  c: 2\r\n", "{a: {b: 1, c: 2}}")
+    check_tree("a.yaml", "# nothing\n", "")
+    check_tree("a.yaml", "just text\nover lines\n", "\"just text over lines\"")
+}
+
+test "YAML words" {
+    check_tree("a.yaml", "[~, null, True, no, 1.10, 0o17, -.inf, .nan, 2026-12-29, 1_000, -, 1.2.3, !!str 12]", "[null, null, True, \"no\", 1.10, 0o17, -.inf, .nan, date 2026-12-29, \"1_000\", \"-\", \"1.2.3\", <!!str>\"12\"]")
+}
+
+test "YAML text over several lines" {
+    check_tree("a.yaml", "a: |\n  one\n    two\n\n  three\n\nb: >-\n  one\n  two\n\n  three\n   four\n  five\n\nc: |+\n  x\n\nd: |2\n    y\n", "{a: \"one\\n  two\\n\\nthree\\n\", b: \"one two\\nthree\\n four\\nfive\", c: \"x\\n\\n\", d: \"  y\\n\"}")
+    check_tree("a.yaml", "a: one\n  two\n\n  three\nb: \"x\n  y \\\n  z\\tw\"\nc: 'p\n\n  q'\n", "{a: \"one two\\nthree\", b: \"x y z\tw\", c: \"p\\nq\"}")
+    check_tree("a.yaml", "a: |\nb: 1\n", "{a: \"\", b: 1}")
+    check_tree("a.yaml", "- |\n  x\n- >\n  y", "[\"x\\n\", \"y\"]")
+}
+
+test "YAML in brackets" {
+    check_tree("a.yaml", "a: {x: 1, y: [a, 'b', \"c\"], z, \"q\":2}\nb: [\n  one two,  # note\n  k: v,\n  {},\n]\n", "{a: {x: 1, y: [\"a\", \"b\", \"c\"], z: null, q: 2}, b: [\"one two\", {k: \"v\"}, {}]}")
+}
+
+test "YAML anchors, tags and documents" {
+    check_tree("a.yaml", "base: &b\n  x: 1\nuse:\n  <<: *b\n  y: !Ref Name\n  z: &n 5\n", "{base: <&b>{x: 1}, use: {<<: *b, y: <!Ref>\"Name\", z: <&n>5}}")
+    check_tree("a.yaml", "%YAML 1.2\n---\na: 1\n---\n- 2\n...\n--- |\n x\n", "{a: 1} | [2] | \"x\\n\"")
+    check_tree("a.yaml", "a: !GetAtt\n- 1\n", "{a: <!GetAtt>[1]}")
+}
+
+test "YAML errors say where and why" {
+    check_tree("a.yaml", "a: 1\n  b: 2\n", "2:3 The indentation of this line doesn't match the lines above it.")
+    check_tree("a.yaml", "a:\n    b: 1\n  c: 2\n", "3:3 The indentation of this line doesn't match the lines above it.")
+    check_tree("a.yaml", "a: b: c\n", "1:5 There is a second colon on this line. A value with a colon and a space in it needs quotes.")
+    check_tree("a.yaml", "a:\n\tb: 1\n", "2:1 YAML can't be indented with tabs.")
+    check_tree("a.yaml", "a: [1, 2\nb: 3\n", "1:4 This “[” is never closed.")
+    check_tree("a.yaml", "a: 1\nb\n", "2:1 Expected a key with a colon and a space after it.")
+    check_tree("a.yaml", "a: \"x\nb: 1\nc: 2\n", "1:4 This string has no closing quote.")
+    check_tree("a.yaml", "a: \"x\" y\n", "1:8 There is more text on this line after its value.")
+    check_tree("a.yaml", "a: @x\n", "1:4 Text can't start with “@” without quotes.")
+    check_tree("a.yaml", "[".repeat(300), "1:201 There are more than 200 levels here.")
+    check_tree("a.yaml", "- ".repeat(300), "1:400 There are more than 200 levels here.")
+}
+
+test "TOML tables, in the order of the file" {
+    check_tree("a.toml", "t = 'x'\n[b]\nz = 1_000\n[a.c]\nd = 2026-12-29T07:32:00Z\n[b.sub]\ny = [1, {k = 0x1F}]\n[[p]]\nn = \"q\\tw\"\n[[p]]\n[p.\"in\"]\nx.y = true\n", "{t: \"x\", b: {z: 1_000, sub: {y: [1, {k: 0x1F}]}}, a: {c: {d: date 2026-12-29T07:32:00Z}}, p: [{n: \"q\tw\"}, {in: {x: {y: true}}}]}")
+    check_tree("Cargo.lock", "version = 4\n[[package]]\nname = \"a\"\n", "{version: 4, package: [{name: \"a\"}]}")
+    check_tree("a.toml", "a = \"\"\"\nx \\\n   y\"\"\"\nb = ''\n", "{a: \"x y\", b: \"\"}")
+    assert drawn(std.bytes.of_str("a = 1\nb = \n"), "a.toml").starts_with("2:")
+}
+
+test "INI, .env and .properties" {
+    check_tree("a.ini", "top = 1\n; note\n[one]\nk: v = w\nq = \"a b\"\n[two \"x\"]\n\ton = yes\n\tlist =\n\t\ta\n\t\tb\nflag\n", "{top: 1, one: {k: v: \"w\", q: \"a b\"}, two \"x\": {on: yes, list: \"a\\nb\", flag: null}}")
+    check_tree("sshd.conf", "Port 22\nHost: x\n", "{Port: 22, Host: \"x\"}")
+    check_tree("nginx.conf", "user www;\nhttp {\n", "2:1 This starts a block in braces, which isn't the key = value format read here.")
+    check_tree(".env", "# c\nexport A=1 # one\nB=\"x\\ny\"\nC='#z'\nD=\n", "{A: 1, B: \"x\\ny\", C: \"#z\", D: \"\"}")
+    check_tree("a.properties", "a=1\nb : x\\u00e9\nc d\\\n   e\n! no\nf\\ g=h\n", "{a: 1, b: \"xé\", c: \"de\", f g: \"h\"}")
+}
+
+test "XML and property lists" {
+    check_tree("a.xml", "<?xml version='1.0'?>\n<r id=\"1\"><a>x &amp; y</a><b/><a>1<i>2</i>3</a><!-- c --></r>", "{r: {@id: \"1\", a: \"x & y\", b: \"\", a: {#text: \"1\", i: \"2\", #text: \"3\"}}}")
+    check_tree("a.plist", "<plist version=\"1.0\"><dict><key>a</key><integer>5</integer><key>b</key><array><true/><string/><data>AAE=</data></array></dict></plist>", "{a: 5, b: [true, \"\", data AAE=]}")
+    check_tree("a.xml", "<a>\n<b></a>", "2:4 This closes <a>, but <b> is still open.")
+    check_tree("a.xml", "<a>\n<b>", "2:1 <b> is never closed.")
+    check_tree("a.xml", "<a x=1/>", "1:6 The value of an attribute needs quotes.")
+}
+
+test "damaged files end in a message" {
+    let texts = [
+        "{\"a\": [1, \"x\\u00e9\", {\"b\": null}], /* c */ 'd': .5}",
+        "a: &x [1, {b: 'c'}]\nd: |\n  e\nf: \"g\\\n  h\"\n? i\n: - j\n  - !k *x\n",
+        "a = \"\"\"x\\\n y\"\"\"\n[b.c]\nd = [1, {e = 2}]\n",
+        "<?xml version='1.0'?><a b=\"c\"><![CDATA[d]]>&lt;<e/></a>",
+    ]
+    for t in texts {
+        let whole = std.bytes.of_str(t)
+        for name in ["a.json", "a.yaml", "a.toml", "a.xml", "a.ini", "a.env", "a.properties", "a.plist"] {
+            for n in 0..whole.len() + 1 {
+                let _ = drawn(whole.view_of()[0..n], name)
+                let odd = whole.view_of()[0..n].to_vec()
+                if n > 0 { odd[n - 1] = 0xff }
+                let r = read_tree(odd, name)
+                assert r.nodes.len() > 0
+            }
+        }
+    }
+}

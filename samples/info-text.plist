@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>AB+</string>
+	<key>Version</key>
+	<integer>3</integer>
+	<key>Ratio</key>
+	<real>0.25</real>
+	<key>Built</key>
+	<date>2026-12-29T14:30:00Z</date>
+	<key>Icon</key>
+	<data>
+	AAECaGVsbG8=
+	</data>
+	<key>Types</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Çay</string>
+			<key>Open</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>Name</key>
+			<string>JSON</string>
+			<key>Open</key>
+			<false/>
+		</dict>
+	</array>
+	<key>Big</key>
+	<integer>9223372036854775813</integer>
+	<key>Neg</key>
+	<integer>-7</integer>
+</dict>
+</plist>

@@ -17,12 +17,15 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Shown as | Formats |
 |---|---|
 | Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, lists of JSON objects, JSON lines |
+| Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | List of files | ZIP and everything built on it, TAR |
 | Pages | PDF (up to 64 MB) |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
-| Text | Markdown (formatted), JSON (indented), any text file, and the text of Word, RTF and OpenDocument files |
+| Text | Markdown (formatted), any text file, and the text of Word, RTF and OpenDocument files |
 | Columns only | Parquet. The `parquet` package can't hand out values yet |
-| Hex | Everything else, audio and video included |
+| Player | MP4, MOV, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. Not WebM video, MKV or AVI |
+| Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
+| Hex | Everything else |
 
 A file compressed with gzip, zstd or xz opens as what is inside it.
 
@@ -38,6 +41,12 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
 - **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
+
+In a tree, click a row to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
+and fold, Cmd-G goes to the next match of a search. A tree holds up to 20 million values of a file of up to 1 GB, and lists
+up to a million rows at once.
+
+Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
 ## Tabs, windows and panels
 
@@ -71,7 +80,8 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
 ## Layout
 
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
-  `formats.blood` and `workbook.blood` are the other readers, `query.blood` filters and sorts, and
+  `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
+  as a flat list of keys and values (`src/data.rs` draws it), `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.

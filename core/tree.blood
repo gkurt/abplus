@@ -1,0 +1,642 @@
+/// Data and config files as a tree: one flat list of nodes in the order of the file, each with
+/// the place of its key and value in the text. Nothing is allocated for a node by itself.
+namespace viewcore
+
+@derive(Copy, Eq)
+pub enum NodeKind { Map, List, String, Number, Bool, Null, Date, Alias, Data }
+
+/// `key_len` of a list item, which has its index in `key_at`.
+pub const INDEXED: u32 = 4_294_967_295
+/// A flag in `shape`: the key is the name of an XML attribute.
+pub const ATTRIBUTE: u32 = 128
+
+/// Places count from the start of the text. Those past its end are in `Tree.extra`, which holds
+/// what isn't in the file as it reads, such as strings with escapes.
+@repr(C) @derive(Copy)
+pub struct Node {
+    pub key_at: u32
+    pub key_len: u32
+    pub value_at: u32
+    /// How many children, for a map or a list.
+    pub value_len: u32
+    /// The node after this one and all it holds.
+    pub end: u32
+    /// The kind, `ATTRIBUTE`, and from bit 8 on the depth.
+    pub shape: u32
+}
+
+/// An anchor or a tag of a YAML value.
+@repr(C) @derive(Copy)
+pub struct Mark { pub node: u32, pub at: u32, pub len: u32 }
+
+pub enum TreeStop {
+    Bad { at: u64, why: str }
+    /// There is more than a tree can hold. What came before it is shown.
+    Full
+}
+
+@derive(Copy)
+pub struct Place { pub at: u64, pub len: u64 }
+
+pub struct Tree {
+    pub format: str
+    /// Node 0 is a list of the documents in the file, mostly one.
+    pub nodes: Vec<Node>
+    pub extra: std.bytes.Bytes
+    pub marks: Vec<Mark>
+    /// What is wrong with the file, and where.
+    pub error: str
+    pub error_at: u64
+    pub full: bool
+    priv base: u64
+    /// The maps and lists being filled.
+    priv open: Vec<u64>
+    priv key: Place
+    priv attribute: bool
+}
+
+priv const MAX_NODES: u64 = 20_000_000
+priv const MAX_TEXT: u64 = 1_000_000_000
+priv const MAX_DEPTH: u64 = 10_000
+
+pub fn Tree.new(base: u64) -> Tree {
+    Tree {
+        format: "", nodes: [], extra: std.bytes.Bytes.new(), marks: [], error: "", error_at: 0, full: false, base, open: [],
+        key: Place { at: 0, len: 0 }, attribute: false,
+    }
+}
+
+/// Names the next node, unless it goes in a list.
+pub fn Tree.name(mut t: Tree, key: Place) { t.key = key }
+pub fn Tree.name_attribute(mut t: Tree, key: Place) { t.key = key; t.attribute = true }
+
+priv fn Tree.put(mut t: Tree, kind: NodeKind, at: u64, len: u64) fails { TreeStop } {
+    let n = t.nodes.len()
+    if n >= MAX_NODES || t.extra.len() > MAX_TEXT { fail TreeStop.Full }
+    let depth = t.open.len()
+    let key_at = t.key.at
+    let key_len = t.key.len.to_u32()
+    if depth > 0 {
+        let p = t.open[depth - 1]
+        if kind_of(t.nodes[p]) == NodeKind.List {
+            key_at = t.nodes[p].value_len.to_u64()
+            key_len = INDEXED
+        }
+        t.nodes[p].value_len += 1
+    }
+    let shape = kind_code(kind) | (depth.to_u32() << 8) | (if t.attribute { ATTRIBUTE } else { 0 })
+    t.attribute = false
+    t.nodes.push(Node { key_at: key_at.to_u32(), key_len, value_at: at.to_u32(), value_len: len.to_u32(), end: (n + 1).to_u32(), shape })
+}
+
+pub fn Tree.leaf(mut t: Tree, kind: NodeKind, value: Place) fails { TreeStop } { t.put(kind, value.at, value.len)? }
+
+pub fn Tree.begin(mut t: Tree, kind: NodeKind, at: u64) fails { TreeStop } {
+    let n = t.nodes.len()
+    t.put(kind, at, 0)?
+    t.open.push(n)
+    if t.open.len() > MAX_DEPTH { fail TreeStop.Bad { at, why: "There are more than 10,000 levels here." } }
+}
+
+pub fn Tree.finish(mut t: Tree) {
+    if t.open.len() == 0 { return }
+    let p = t.open[t.open.len() - 1]
+    t.open.truncate(t.open.len() - 1)
+    t.nodes[p].end = t.nodes.len().to_u32()
+}
+
+/// The place in `extra` of all that was added since `from`.
+pub fn Tree.since(t: Tree, from: u64) -> Place { Place { at: t.base + from, len: t.extra.len() - from } }
+
+pub fn Tree.add(mut t: Tree, text: [u8]) -> Place {
+    let from = t.extra.len()
+    t.extra.push_bytes(text)
+    t.since(from)
+}
+
+@inline
+pub fn kind_of(n: Node) -> NodeKind {
+    match n.shape & 127 { 0 => .Map, 1 => .List, 2 => .String, 3 => .Number, 4 => .Bool, 5 => .Null, 6 => .Date, 7 => .Alias, _ => .Data }
+}
+
+@inline
+priv fn kind_code(k: NodeKind) -> u32 {
+    match k { .Map => 0, .List => 1, .String => 2, .Number => 3, .Bool => 4, .Null => 5, .Date => 6, .Alias => 7, .Data => 8 }
+}
+
+/// Reads `text` by the extension of `name`.
+pub fn read_tree(text: [u8], name: str) -> Tree {
+    let t = Tree.new(text.len)
+    let stopped = try {
+        if text.len > MAX_TEXT { fail TreeStop.Bad { at: 0, why: "Files over 1 GB can't be shown as a tree." } }
+        t.begin(.List, 0)?
+        fill_tree(text, name, mut t)?
+        false
+    } catch {
+        TreeStop.Bad { at, why } => { t.error = why.clone(); t.error_at = std.num.min(at, text.len); true }
+        TreeStop.Full => { t.full = true; true }
+    }
+    while t.open.len() > 0 { t.finish() }
+    let _ = stopped
+    t
+}
+
+priv fn fill_tree(text: [u8], name: str, mut t: Tree) fails { TreeStop } {
+    if has_prefix(text, 0, b"bplist0") { t.format = "Property list"; return binary_plist(text, mut t)? }
+    let i = csv.bom_len(text)
+    while i < text.len && std.bytes.is_space(text[i]) { i += 1 }
+    let first: u8 = if i < text.len { text[i] } else { 0 }
+    let ext = extension(name)
+    let format = match ext {
+        "json" | "jsonc" | "json5" | "geojson" | "topojson" | "ipynb" | "har" | "webmanifest" | "map" | "avsc" | "tfstate" | "code-workspace" | "gltf" => "json"
+        "jsonl" | "ndjson" => "lines"
+        "yaml" | "yml" => "yaml"
+        "toml" => "toml"
+        "properties" => "properties"
+        "env" => "env"
+        // These have more than one format, so the first character says which it is.
+        _ if first == '<' => "xml"
+        _ if first == '{' => "json"
+        "ini" | "cfg" | "conf" | "cnf" | "config" | "editorconfig" | "gitconfig" | "gitmodules" | "npmrc" | "desktop" | "service" | "inf" => "ini"
+        "lock" => if name.starts_with("pubspec") || name.starts_with("Podfile") || name.starts_with("yarn") || name.starts_with("Chart") { "yaml" } else { "toml" }
+        _ if name.starts_with(".env") => "env"
+        "plist" | "entitlements" | "xml" | "xsd" | "xsl" | "xslt" | "rss" | "atom" | "kml" | "gpx" | "opml" | "csproj" | "xib" | "storyboard" => "xml"
+        _ => "yaml"
+    }
+    let from = csv.bom_len(text)
+    match format {
+        "json" => { t.format = "JSON"; json_tree(text, from, false, mut t)? }
+        "lines" => { t.format = "JSON lines"; json_tree(text, from, true, mut t)? }
+        "yaml" => { t.format = "YAML"; yaml_tree(text, from, mut t)? }
+        "toml" => { t.format = "TOML"; toml_tree(text, from, mut t)? }
+        "xml" => { t.format = "XML"; xml_tree(text, mut t)? }
+        "env" => { t.format = "Environment"; env_tree(text, from, mut t)? }
+        "properties" => { t.format = "Properties"; properties_tree(text, from, mut t)? }
+        _ => { t.format = "INI"; ini_tree(text, from, mut t)? }
+    }
+}
+
+priv fn bad(at: u64, why: str) fails { TreeStop } { fail TreeStop.Bad { at, why: why.clone() } }
+
+// JSON -------------------------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+priv enum Want { Value, Key, After }
+
+/// JSON, with what JSON5 allows besides: comments, trailing commas, single quotes, bare keys.
+/// `many` takes one value after another.
+priv fn json_tree(text: [u8], from: u64, many: bool, mut t: Tree) fails { TreeStop } {
+    let n = text.len
+    let i = from
+    let want = Want.Value
+    while true {
+        i = json_space(text, i)?
+        if i >= n { break }
+        let c = text[i]
+        let depth = t.open.len()
+        let p = t.open[depth - 1]
+        match want {
+            .Value => {
+                if c == '"' || c == '\'' {
+                    let (s, next) = quoted(text, i, mut t)?
+                    t.leaf(.String, s)?
+                    i = next
+                    want = .After
+                } else if c == '{' {
+                    t.begin(.Map, i)?
+                    i += 1
+                    want = .Key
+                } else if c == '[' {
+                    t.begin(.List, i)?
+                    i += 1
+                } else if c == ']' && depth > 1 && kind_of(t.nodes[p]) == NodeKind.List {
+                    // Empty, or after a trailing comma.
+                    t.finish()
+                    i += 1
+                    want = .After
+                } else {
+                    let e = bare_end(text, i)
+                    if e == i { bad(i, "Expected a value here, not “${shown_char(text, i)}”.")? }
+                    let kind = json_word(text[i..e])
+                    if kind is .Some(k) { t.leaf(k, Place { at: i, len: e - i })? } else {
+                        bad(i, "“${std.text.from_utf8_lossy(text[i..std.num.min(e, i + 40)])}” isn't a value. Text needs quotes.")?
+                    }
+                    i = e
+                    want = .After
+                }
+            }
+            .Key => {
+                if c == '}' {
+                    t.finish()
+                    i += 1
+                    want = .After
+                    continue
+                }
+                if c == '"' || c == '\'' {
+                    let (s, next) = quoted(text, i, mut t)?
+                    t.name(s)
+                    i = next
+                } else {
+                    let e = bare_end(text, i)
+                    if e == i { bad(i, "Expected a key or } here, not “${shown_char(text, i)}”.")? }
+                    t.name(Place { at: i, len: e - i })
+                    i = e
+                }
+                i = json_space(text, i)?
+                if i >= n { break }
+                if text[i] != ':' { bad(i, "Expected a colon after this key, not “${shown_char(text, i)}”.")? }
+                i += 1
+                want = .Value
+            }
+            .After => {
+                if depth == 1 {
+                    if !many { bad(i, "The data ends before this, but there is more text.")? }
+                    want = .Value
+                    continue
+                }
+                let map = kind_of(t.nodes[p]) == NodeKind.Map
+                if c == ',' {
+                    want = if map { Want.Key } else { Want.Value }
+                } else if c == '}' && map || c == ']' && !map {
+                    t.finish()
+                } else {
+                    let close = if map { "}" } else { "]" }
+                    bad(i, "Expected a comma or ${close} here, not “${shown_char(text, i)}”.")?
+                }
+                i += 1
+            }
+        }
+    }
+    if t.open.len() > 1 {
+        let p = t.nodes[t.open[t.open.len() - 1]]
+        let what = if kind_of(p) == NodeKind.Map { "{" } else { "[" }
+        bad(p.value_at.to_u64(), "This ${what} is never closed.")?
+    }
+    if want == Want.Value && t.nodes.len() == 1 && !many { bad(n, "The file is empty.")? }
+}
+
+/// Moves over spaces and comments.
+@inline
+priv fn json_space(text: [u8], from: u64) -> u64 fails { TreeStop } {
+    let i = from
+    while i < text.len {
+        let c = text[i]
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' { i += 1; continue }
+        if c != '/' && c < 128 && c != 12 && c != 11 { return i }
+        let next = json_comment(text, i)?
+        if next == i { return i }
+        i = next
+    }
+    i
+}
+
+@cold
+priv fn json_comment(text: [u8], i: u64) -> u64 fails { TreeStop } {
+    let n = text.len
+    if text[i] == 12 || text[i] == 11 { return i + 1 }
+    if has_prefix(text, i, b"\xc2\xa0") { return i + 2 }
+    if has_prefix(text, i, b"\xef\xbb\xbf") { return i + 3 }
+    if has_prefix(text, i, b"//") { return std.bytes.find_byte(text, i, n, '\n') }
+    if has_prefix(text, i, b"/*") {
+        let e = std.bytes.find(text, i + 2, n, b"*/")
+        if e >= n { bad(i, "This comment is never closed.")? }
+        return e + 2
+    }
+    i
+}
+
+/// Where a word without quotes stops.
+priv fn bare_end(text: [u8], from: u64) -> u64 {
+    let i = from
+    while i < text.len {
+        match text[i] {
+            ' ' | '\n' | '\r' | '\t' | ',' | ':' | '{' | '}' | '[' | ']' | '"' | '\'' | '/' => return i
+            _ => i += 1
+        }
+    }
+    i
+}
+
+priv fn json_word(w: [u8]) -> Option<NodeKind> {
+    let c = w[0]
+    if c == 't' && w == b"true" || c == 'f' && w == b"false" { return .Some(.Bool) }
+    if w == b"null" || w == b"undefined" { return .Some(.Null) }
+    let u = if c == '+' || c == '-' { w[1..] } else { w }
+    if u == b"Infinity" || u == b"NaN" || is_decimal(u) || is_radix(u) { return .Some(.Number) }
+    .None
+}
+
+/// `12`, `.5`, `1.`, `6.02e23`: no sign.
+priv fn is_decimal(w: [u8]) -> bool {
+    let i = 0u64
+    let digits = 0u64
+    while i < w.len && w[i] >= '0' && w[i] <= '9' { i += 1; digits += 1 }
+    if i < w.len && w[i] == '.' {
+        i += 1
+        while i < w.len && w[i] >= '0' && w[i] <= '9' { i += 1; digits += 1 }
+    }
+    if digits == 0 { return false }
+    if i < w.len && (w[i] == 'e' || w[i] == 'E') {
+        i += 1
+        if i < w.len && (w[i] == '+' || w[i] == '-') { i += 1 }
+        let from = i
+        while i < w.len && w[i] >= '0' && w[i] <= '9' { i += 1 }
+        if i == from { return false }
+    }
+    i == w.len
+}
+
+/// `0x1F`, `0o17`, `0b101`.
+priv fn is_radix(w: [u8]) -> bool {
+    if w.len < 3 || w[0] != '0' { return false }
+    let base = match lower(w[1]) { 'x' => 16u8, 'o' => 8, 'b' => 2, _ => return false }
+    for i in 2..w.len { if hex_value(w[i]) >= base { return false } }
+    true
+}
+
+/// 255 for what isn't a digit.
+priv fn hex_value(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let l = lower(c)
+    if l >= 'a' && l <= 'f' { return l - 'a' + 10 }
+    255
+}
+
+/// The string at `at`, without its quotes, and where the text goes on.
+priv fn quoted(text: [u8], at: u64, mut t: Tree) -> (Place, u64) fails { TreeStop } {
+    let q = text[at]
+    let n = text.len
+    let i = at + 1
+    while i < n {
+        let c = text[i]
+        if c == q { return (Place { at: at + 1, len: i - at - 1 }, i + 1) }
+        if c == '\\' || c == '\n' { break }
+        i += 1
+    }
+    // The rest is for strings with escapes, which are written out to `extra`.
+    while i < n && text[i] != q {
+        if text[i] == '\n' { break }
+        i += if text[i] == '\\' { if has_prefix(text, i + 1, b"\r\n") { 3 } else { 2 } } else { 1 }
+    }
+    if i >= n || text[i] != q { bad(at, "This string has no closing quote on its line.")? }
+    let from = t.extra.len()
+    unescape(text, at + 1, i, mut t)?
+    (t.since(from), i + 1)
+}
+
+/// Adds `text[from..to]` to `extra` with its escapes resolved: those of JSON, TOML and YAML.
+priv fn unescape(text: [u8], from: u64, to: u64, mut t: Tree) fails { TreeStop } {
+    let i = from
+    while i < to {
+        let e = std.bytes.find_byte(text, i, to, '\\')
+        t.extra.push_bytes(text[i..e])
+        if e + 1 >= to { return }
+        i = e + 2
+        match text[e + 1] {
+            'n' => t.extra.push_byte('\n')
+            't' => t.extra.push_byte('\t')
+            'r' => t.extra.push_byte('\r')
+            'b' => t.extra.push_byte(8)
+            'f' => t.extra.push_byte(12)
+            'v' => t.extra.push_byte(11)
+            'a' => t.extra.push_byte(7)
+            'e' => t.extra.push_byte(27)
+            '0' => t.extra.push_byte(0)
+            'N' => { let _ = t.extra.push_scalar(0x85) }
+            '_' => { let _ = t.extra.push_scalar(0xa0) }
+            'L' => { let _ = t.extra.push_scalar(0x2028) }
+            'P' => { let _ = t.extra.push_scalar(0x2029) }
+            'x' => { let _ = t.extra.push_scalar(hex(text, i, to, 2, e)?); i += 2 }
+            'U' => { let _ = t.extra.push_scalar(scalar(hex(text, i, to, 8, e)?)); i += 8 }
+            'u' => {
+                let c = hex(text, i, to, 4, e)?
+                i += 4
+                // Characters outside the first 65,536 come as a pair.
+                if c >= 0xd800 && c < 0xdc00 && has_prefix(text, i, b"\\u") && i + 6 <= to {
+                    let low = hex(text, i + 2, to, 4, i)?
+                    if low >= 0xdc00 && low < 0xe000 {
+                        c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00)
+                        i += 6
+                    }
+                }
+                let _ = t.extra.push_scalar(scalar(c))
+            }
+            '\r' => { if i < to && text[i] == '\n' { i += 1 } }
+            '\n' => {}
+            other => t.extra.push_byte(other)
+        }
+    }
+}
+
+/// A character for halves of pairs and other codes that have none.
+priv fn scalar(c: u32) -> u32 { if c >= 0xd800 && c < 0xe000 || c > 0x10ffff { 0xfffd } else { c } }
+
+priv fn hex(text: [u8], from: u64, to: u64, digits: u64, at: u64) -> u32 fails { TreeStop } {
+    if from + digits > to { bad(at, "This escape is cut short.")? }
+    let v = 0u32
+    for i in from..from + digits {
+        let d = hex_value(text[i])
+        if d > 15 || v >= 0x1000_0000 { bad(at, "This escape isn't a character code.")? }
+        v = v << 4 | d.to_u32()
+    }
+    v
+}
+
+/// The character at `at`, for a message.
+priv fn shown_char(text: [u8], at: u64) -> str {
+    if at >= text.len { return "the end of the file" }
+    let e = at + 1
+    while e < text.len && e < at + 4 && text[e] & 0xc0 == 0x80 { e += 1 }
+    std.text.from_utf8_lossy(text[at..e])
+}
+
+// Settings line by line --------------------------------------------------------------------------
+
+/// The kind of a value that has no quotes to go by.
+priv fn guess(v: [u8]) -> NodeKind {
+    if v.len == 0 { return .String }
+    let u = if v[0] == '-' || v[0] == '+' { v[1..] } else { v }
+    if u.len > 0 && (is_decimal(u) || is_radix(u)) { return .Number }
+    for w in ["true", "false", "yes", "no", "on", "off"] {
+        if std.bytes.eq_ignore_ascii_case(v, 0, v.len, w) { return .Bool }
+    }
+    if is_date(v) { return .Date }
+    .String
+}
+
+/// `2026-12-29`, with or without a time.
+priv fn is_date(v: [u8]) -> bool {
+    if v.len < 10 || v.len > 40 { return false }
+    for i in 0..10u64 {
+        if i == 4 || i == 7 { if v[i] != '-' { return false } } else if v[i] < '0' || v[i] > '9' { return false }
+    }
+    if v.len == 10 { return true }
+    if v.len < 16 || (v[10] != 'T' && v[10] != 't' && v[10] != ' ') { return false }
+    for i in 11..v.len {
+        match v[i] { '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | ':' | '.' | '+' | '-' | 'Z' | 'z' | ' ' => {}, _ => return false }
+    }
+    true
+}
+
+/// `text[from..to]` without the spaces around it.
+priv fn trimmed(text: [u8], from: u64, to: u64) -> Place {
+    let a = from
+    let b = to
+    while a < b && std.bytes.is_space(text[a]) { a += 1 }
+    while b > a && std.bytes.is_space(text[b - 1]) { b -= 1 }
+    Place { at: a, len: b - a }
+}
+
+priv fn cut(text: [u8], p: Place) -> [u8] { text[p.at..p.at + p.len] }
+
+/// Adds a value, without its quotes if it is all in quotes.
+priv fn setting(text: [u8], v: Place, mut t: Tree) fails { TreeStop } {
+    if v.len >= 2 && (text[v.at] == '"' || text[v.at] == '\'') && text[v.at + v.len - 1] == text[v.at] {
+        t.leaf(.String, Place { at: v.at + 1, len: v.len - 2 })?
+    } else {
+        t.leaf(guess(cut(text, v)), v)?
+    }
+}
+
+priv fn ini_tree(text: [u8], from: u64, mut t: Tree) fails { TreeStop } {
+    t.begin(.Map, from)?
+    let i = from
+    while i < text.len {
+        let start = i
+        let end = std.bytes.find_byte(text, i, text.len, '\n')
+        i = std.num.min(end + 1, text.len)
+        let line = trimmed(text, start, end)
+        if line.len == 0 { continue }
+        let c = text[line.at]
+        if c == '#' || c == ';' { continue }
+        if c == '[' {
+            let close = line.at + line.len
+            while close > line.at && text[close - 1] != ']' { close -= 1 }
+            if close == line.at { bad(line.at, "This section has no closing bracket.")? }
+            if t.open.len() > 2 { t.finish() }
+            t.name(trimmed(text, line.at + 1, close - 1))
+            t.begin(.Map, line.at)?
+            continue
+        }
+        let last = line.at + line.len
+        let eq = std.bytes.find_byte(text, line.at, last, '=')
+        let colon = std.bytes.find_byte(text, line.at, last, ':')
+        let at = if eq < last { eq } else { colon }
+        if eq == last && text[last - 1] == '{' { bad(line.at, "This starts a block in braces, which isn't the key = value format read here.")? }
+        if at == last {
+            // `Port 22`, or a key alone.
+            at = line.at
+            while at < last && !std.bytes.is_space(text[at]) { at += 1 }
+            t.name(Place { at: line.at, len: at - line.at })
+            if at == last { t.leaf(.Null, Place { at: last, len: 0 })? } else { setting(text, trimmed(text, at, last), mut t)? }
+            continue
+        }
+        if at == line.at { bad(line.at, "There is no key before this “${shown_char(text, at)}”.")? }
+        t.name(trimmed(text, line.at, at))
+        // Lines indented further go on with the value.
+        let v = trimmed(text, at + 1, last)
+        let extra = t.extra.len()
+        while i < text.len {
+            let e = std.bytes.find_byte(text, i, text.len, '\n')
+            let more = trimmed(text, i, e)
+            if more.len == 0 || more.at - i <= line.at - start || text[more.at] == '#' || text[more.at] == ';' { break }
+            if t.extra.len() == extra && v.len > 0 { let _ = t.add(cut(text, v)) }
+            if t.extra.len() > extra { t.extra.push_byte('\n') }
+            let _ = t.add(cut(text, more))
+            i = std.num.min(e + 1, text.len)
+        }
+        if t.extra.len() > extra { let all = t.since(extra); t.leaf(.String, all)? } else { setting(text, v, mut t)? }
+    }
+}
+
+priv fn env_tree(text: [u8], from: u64, mut t: Tree) fails { TreeStop } {
+    t.begin(.Map, from)?
+    let i = from
+    while i < text.len {
+        let end = std.bytes.find_byte(text, i, text.len, '\n')
+        let line = trimmed(text, i, end)
+        i = std.num.min(end + 1, text.len)
+        if line.len == 0 || text[line.at] == '#' { continue }
+        let at = line.at
+        let last = line.at + line.len
+        if line.len > 7 && has_prefix(text, at, b"export ") { at += 7 }
+        let eq = std.bytes.find_byte(text, at, last, '=')
+        if eq == last || eq == at { bad(line.at, "Expected NAME=value on this line.")? }
+        t.name(trimmed(text, at, eq))
+        let v = trimmed(text, eq + 1, last)
+        let q: u8 = if v.len > 0 { text[v.at] } else { 0 }
+        if q == '"' || q == '\'' || q == '`' {
+            // Quoted values can go on over several lines.
+            let e = v.at + 1
+            while e < text.len && text[e] != q { e += if text[e] == '\\' && q == '"' { 2 } else { 1 } }
+            if e >= text.len { bad(v.at, "This value has no closing quote.")? }
+            let inside = Place { at: v.at + 1, len: e - v.at - 1 }
+            if q == '"' && std.bytes.find_byte(text, inside.at, e, '\\') < e {
+                let extra = t.extra.len()
+                unescape(text, inside.at, e, mut t)?
+                inside = t.since(extra)
+            }
+            t.leaf(.String, inside)?
+            i = std.num.min(std.bytes.find_byte(text, e, text.len, '\n') + 1, text.len)
+        } else {
+            let e = v.at
+            while e < last && !(text[e] == '#' && e > v.at && std.bytes.is_space(text[e - 1])) { e += 1 }
+            setting(text, trimmed(text, v.at, e), mut t)?
+        }
+    }
+}
+
+/// Java's: `key=value`, `key: value` or `key value`, and a backslash to go on with the next line.
+priv fn properties_tree(text: [u8], from: u64, mut t: Tree) fails { TreeStop } {
+    t.begin(.Map, from)?
+    let i = from
+    while i < text.len {
+        while i < text.len && std.bytes.is_space(text[i]) { i += 1 }
+        if i >= text.len { break }
+        if text[i] == '#' || text[i] == '!' { i = std.bytes.find_byte(text, i, text.len, '\n'); continue }
+        let key = i
+        while i < text.len && text[i] != '=' && text[i] != ':' && !std.bytes.is_space(text[i]) { i += if text[i] == '\\' { 2 } else { 1 } }
+        i = std.num.min(i, text.len)
+        let name = plain_or_escaped(text, key, i, mut t)?
+        t.name(name)
+        while i < text.len && (text[i] == ' ' || text[i] == '\t') { i += 1 }
+        if i < text.len && (text[i] == '=' || text[i] == ':') { i += 1 }
+        while i < text.len && (text[i] == ' ' || text[i] == '\t') { i += 1 }
+        let value = i
+        let joined = false
+        while i < text.len && text[i] != '\n' {
+            if text[i] == '\\' {
+                joined = joined || has_prefix(text, i + 1, b"\n") || has_prefix(text, i + 1, b"\r\n")
+                i += if has_prefix(text, i + 1, b"\r\n") { 3 } else { 2 }
+            } else { i += 1 }
+        }
+        i = std.num.min(i, text.len)
+        let end = if i > value && text[i - 1] == '\r' { i - 1 } else { i }
+        if !joined {
+            let v = plain_or_escaped(text, value, end, mut t)?
+            t.leaf(if v.at == value { guess(text[value..end]) } else { .String }, v)?
+            continue
+        }
+        // The next line's indentation isn't part of the value.
+        let extra = t.extra.len()
+        let a = value
+        while a < end {
+            let nl = std.num.min(std.bytes.find_byte(text, a, end, '\n'), end)
+            let b = nl
+            if b > a && text[b - 1] == '\r' { b -= 1 }
+            if b > a && text[b - 1] == '\\' && nl < end { b -= 1 }
+            unescape(text, a, b, mut t)?
+            a = std.num.min(nl + 1, end)
+            while a < end && (text[a] == ' ' || text[a] == '\t') { a += 1 }
+        }
+        let all = t.since(extra)
+        t.leaf(.String, all)?
+    }
+}
+
+priv fn plain_or_escaped(text: [u8], from: u64, to: u64, mut t: Tree) -> Place fails { TreeStop } {
+    if std.bytes.find_byte(text, from, to, '\\') == to { return Place { at: from, len: to - from } }
+    let extra = t.extra.len()
+    unescape(text, from, to, mut t)?
+    t.since(extra)
+}

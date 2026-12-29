@@ -16,6 +16,13 @@ unsafe extern "C" {
     fn ev_cell(doc: u64, file: *const u8, file_len: usize, row: u64, column: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_arrange(doc: u64, file: *const u8, file_len: usize, needle: *const u8, needle_len: usize, by: u64, dir: u32) -> u64;
     fn ev_header(doc: u64, file: *const u8, file_len: usize, on: u32);
+    fn ev_tree(text: *const u8, text_len: usize, name: *const u8, name_len: usize) -> u64;
+    fn ev_tree_close(tree: u64);
+    fn ev_tree_info(tree: u64, out: *mut u8, out_len: usize) -> u64;
+    #[allow(clippy::too_many_arguments)]
+    fn ev_tree_take(
+        tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize,
+    );
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -220,6 +227,129 @@ impl Doc {
 impl Drop for Doc {
     fn drop(&mut self) {
         unsafe { ev_close(*self.lock()) }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NodeKind {
+    Map,
+    List,
+    Text,
+    Number,
+    Bool,
+    Null,
+    Date,
+    /// A name that stands for a value elsewhere in the file.
+    Alias,
+    /// Bytes, written in base64.
+    Data,
+}
+
+/// A key and its value. Places are read by `Tree::text`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Node {
+    /// The index, for an item in a list.
+    pub key_at: u32,
+    key_len: u32,
+    value_at: u32,
+    value_len: u32,
+    /// The node after this one and all it holds.
+    pub end: u32,
+    shape: u32,
+}
+
+impl Node {
+    pub fn kind(&self) -> NodeKind {
+        use NodeKind::*;
+        [Map, List, Text, Number, Bool, Null, Date, Alias, Data][(self.shape & 127).min(8) as usize]
+    }
+    pub fn holds(&self) -> bool {
+        self.shape & 127 < 2
+    }
+    pub fn count(&self) -> usize {
+        if self.holds() { self.value_len as usize } else { 0 }
+    }
+    pub fn depth(&self) -> usize {
+        (self.shape >> 8) as usize
+    }
+    pub fn in_list(&self) -> bool {
+        self.key_len == u32::MAX
+    }
+    /// The key is the name of an XML attribute.
+    pub fn attribute(&self) -> bool {
+        self.shape & 128 != 0
+    }
+}
+
+/// An anchor or a tag before a YAML value.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Mark {
+    pub node: u32,
+    at: u32,
+    len: u32,
+}
+
+/// A data file as a flat list of keys and values, in the order of the file.
+#[derive(Debug)]
+pub struct Tree {
+    pub format: String,
+    /// Node 0 is the list of documents in the file.
+    pub nodes: Vec<Node>,
+    marks: Vec<Mark>,
+    extra: Vec<u8>,
+    text_len: usize,
+    /// Where the file can't be read, and why.
+    pub error: Option<(usize, String)>,
+    /// The file has more than a tree can hold, so its end is missing.
+    pub cut: bool,
+}
+
+impl Tree {
+    pub fn read(text: &[u8], name: &str) -> Result<Tree, String> {
+        let handle = unsafe { ev_tree(text.as_ptr(), text.len(), name.as_ptr(), name.len()) };
+        trapped()?;
+        let packed = match fill(|out, len| unsafe { ev_tree_info(handle, out, len) }) {
+            Ok(p) => p,
+            Err(e) => {
+                unsafe { ev_tree_close(handle) };
+                return Err(e);
+            }
+        };
+        let mut r = Reader(&packed);
+        let mut nodes = vec![Node::default(); r.u64() as usize];
+        let mut marks = vec![Mark::default(); r.u64() as usize];
+        let mut extra = vec![0; r.u64() as usize];
+        let cut = r.byte() != 0;
+        let at = r.u64() as usize;
+        let (why, format) = (r.text(), r.text());
+        unsafe { ev_tree_take(handle, nodes.as_mut_ptr(), nodes.len(), marks.as_mut_ptr(), marks.len(), extra.as_mut_ptr(), extra.len()) };
+        trapped()?;
+        marks.sort_unstable_by_key(|m| m.node);
+        Ok(Tree { format, nodes, marks, extra, text_len: text.len(), error: (!why.is_empty()).then_some((at, why)), cut })
+    }
+
+    fn at<'a>(&'a self, text: &'a [u8], at: u32, len: u32) -> &'a [u8] {
+        let (at, len) = (at as usize, len as usize);
+        let (from, at) = if at >= self.text_len && len > 0 { (&self.extra[..], at - self.text_len) } else { (text, at) };
+        from.get(at..at + len).unwrap_or_default()
+    }
+
+    /// The key's name. Empty in a list. `text` is what the tree was read from.
+    pub fn key<'a>(&'a self, text: &'a [u8], n: &Node) -> &'a [u8] {
+        if n.in_list() { &[] } else { self.at(text, n.key_at, n.key_len) }
+    }
+
+    /// The value, for a node that holds no others.
+    pub fn value<'a>(&'a self, text: &'a [u8], n: &Node) -> &'a [u8] {
+        if n.holds() { &[] } else { self.at(text, n.value_at, n.value_len) }
+    }
+
+    /// The anchors and tags of node `i`, as in the file.
+    pub fn mark<'a>(&'a self, text: &'a [u8], i: usize) -> Option<&'a [u8]> {
+        let at = self.marks.binary_search_by_key(&(i as u32), |m| m.node).ok()?;
+        Some(self.at(text, self.marks[at].at, self.marks[at].len))
     }
 }
 

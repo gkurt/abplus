@@ -1,0 +1,143 @@
+/// TOML as a tree. A table can be added to later in the file, so its keys are gathered first.
+namespace viewcore
+
+/// `down`, `last` and `next` are 0 for none, which is the root.
+priv struct Gathered { priv key: Place, priv value: Place, priv kind: NodeKind, priv up: u64, priv down: u64, priv last: u64, priv next: u64 }
+
+priv struct Gather {
+    priv all: Vec<Gathered>
+    /// Tables and lists by the number of what they are in, and their name.
+    priv named: Map<str, u64>
+}
+
+priv fn gather(mut g: Gather, up: u64, key: Place, kind: NodeKind, value: Place) -> u64 {
+    let n = g.all.len()
+    g.all.push(Gathered { key, value, kind, up, down: 0, last: 0, next: 0 })
+    if n == 0 { return 0 }
+    let before = g.all[up].last
+    if before == 0 { g.all[up].down = n } else { g.all[before].next = n }
+    g.all[up].last = n
+    n
+}
+
+/// The table `name` in `up`, made if it isn't there. In a list of tables it is the last one.
+priv fn table_in(mut g: Gather, up: u64, text: [u8], seg: toml.KeySegment, mut t: Tree) -> u64 {
+    let id = "${up} ${seg.name}"
+    let at = g.named.get_cloned(id) ?? 0
+    if at == 0 {
+        at = gather(mut g, up, segment(text, seg, mut t), .Map, Place { at: seg.span.start, len: 0 })
+        g.named.insert(move id, at)
+    }
+    if g.all[at].kind == NodeKind.List { g.all[at].last } else { at }
+}
+
+/// Where a key is, without its quotes.
+priv fn segment(text: [u8], seg: toml.KeySegment, mut t: Tree) -> Place {
+    let name = std.bytes.of_str(seg.name)
+    let s = seg.span
+    let at = if name.len() < s.end - s.start { s.start + 1 } else { s.start }
+    if has_prefix(text, at, name) { return Place { at, len: name.len() } }
+    t.add(name)
+}
+
+priv fn toml_tree(text: [u8], from: u64, mut t: Tree) fails { TreeStop } {
+    let doc = try { toml.parse_cst_bytes_with(text, .V1_1)? } catch { e => { bad(e.offset, "${e.msg}.")?; return } }
+    let g = Gather { all: [], named: Map.new() }
+    let root = gather(mut g, 0, Place { at: 0, len: 0 }, .Map, Place { at: from, len: 0 })
+    for section in doc.sections {
+        let at = root
+        let keys = section.header_keys
+        for i in 0..keys.len() {
+            if i + 1 < keys.len() || section.kind == toml.HeaderKind.Table { at = table_in(mut g, at, text, keys[i], mut t); continue }
+            let id = "${at} ${keys[i].name}"
+            let list = g.named.get_cloned(id) ?? 0
+            let place = Place { at: section.header_line_span.start, len: 0 }
+            if list == 0 {
+                list = gather(mut g, at, segment(text, keys[i], mut t), .List, place)
+                g.named.insert(move id, list)
+            }
+            at = gather(mut g, list, Place { at: 0, len: 0 }, .Map, place)
+        }
+        for item in section.items {
+            if item is .Entry(e) { toml_entry(text, e.keys, e.value, at, mut g, mut t)? }
+        }
+    }
+    // Now they go into the tree in order.
+    let i = 0u64
+    while true {
+        let it = g.all[i]
+        t.name(it.key)
+        if it.kind == NodeKind.Map || it.kind == NodeKind.List {
+            t.begin(it.kind, it.value.at)?
+            if it.down != 0 { i = it.down; continue }
+            t.finish()
+        } else { t.leaf(it.kind, it.value)? }
+        while i != 0 && g.all[i].next == 0 {
+            i = g.all[i].up
+            t.finish()
+        }
+        if i == 0 { return }
+        i = g.all[i].next
+    }
+}
+
+priv fn toml_entry(text: [u8], keys: Vec<toml.KeySegment>, value: toml.CstValue, up: u64, mut g: Gather, mut t: Tree) fails { TreeStop } {
+    let at = up
+    for i in 0..keys.len() - 1 { at = table_in(mut g, at, text, keys[i], mut t) }
+    let last = keys[keys.len() - 1]
+    let key = segment(text, last, mut t)
+    toml_value(text, key, last.name, value, at, mut g, mut t)?
+}
+
+priv fn toml_value(text: [u8], key: Place, name: str, value: toml.CstValue, up: u64, mut g: Gather, mut t: Tree) fails { TreeStop } {
+    match value {
+        .Array { arr } => {
+            let at = gather(mut g, up, key, .List, Place { at: arr.span.start, len: 0 })
+            for item in arr.items { toml_value(text, Place { at: 0, len: 0 }, "", item.value, at, mut g, mut t)? }
+        }
+        .InlineTable { table } => {
+            let at = gather(mut g, up, key, .Map, Place { at: table.span.start, len: 0 })
+            if name.len() > 0 { g.named.insert("${up} ${name}", at) }
+            for e in table.entries { toml_entry(text, e.keys, e.value, at, mut g, mut t)? }
+        }
+        .Scalar { span } => {
+            let c = text[span.start]
+            if c != '"' && c != '\'' {
+                let v = text[span.start..span.end]
+                let kind = if c == 't' || c == 'f' { NodeKind.Bool } else if is_date(v) || v.len > 4 && v[2] == ':' { NodeKind.Date } else { NodeKind.Number }
+                let _ = gather(mut g, up, key, kind, Place { at: span.start, len: span.end - span.start })
+                return
+            }
+            let quotes = if span.end - span.start >= 6 && text[span.start + 1] == c && text[span.start + 2] == c { 3u64 } else { 1u64 }
+            let from = span.start + quotes
+            let to = span.end - quotes
+            // A line break right after the opening quotes isn't part of the text.
+            if quotes == 3 { from += if has_prefix(text, from, b"\r\n") { 2 } else if text[from] == '\n' { 1 } else { 0 } }
+            let place = Place { at: from, len: to - from }
+            if c == '"' && std.bytes.find_byte(text, from, to, '\\') < to {
+                let extra = t.extra.len()
+                toml_unescape(text, from, to, mut t)?
+                place = t.since(extra)
+            }
+            let _ = gather(mut g, up, key, .String, place)
+        }
+    }
+}
+
+/// A backslash at the end of a line takes the break and all space after it away.
+priv fn toml_unescape(text: [u8], from: u64, to: u64, mut t: Tree) fails { TreeStop } {
+    let a = from
+    let i = from
+    while i < to {
+        if text[i] != '\\' { i += 1; continue }
+        let e = i + 1
+        while e < to && (text[e] == ' ' || text[e] == '\t' || text[e] == '\r') { e += 1 }
+        if e < to && text[e] == '\n' {
+            unescape(text, a, i, mut t)?
+            while e < to && std.bytes.is_space(text[e]) { e += 1 }
+            a = e
+            i = e
+        } else { i += 2 }
+    }
+    unescape(text, a, to, mut t)?
+}
