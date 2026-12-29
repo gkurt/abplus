@@ -339,7 +339,7 @@ Above the tree is the path of its folder: click a part of it to go there, or the
 have the same path above them. The arrow before a path goes back to the folder or file that was there before.
 
 Click a folder to expand it in the tree and to show its contents as a grid on the right. Click it again to collapse it. A click on its icon only
-expands or collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
+expands or collapses it. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
 path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
 down keys also show the selected file in the panel. Pictures, films, PDFs and
 documents have previews.

@@ -422,7 +422,29 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
                 s.fold(w, &kept, false);
             }
         });
+    out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, folder, level, look)));
     grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, From::Tree)
+}
+
+/// The part of a row on the line of an open folder above it. A click closes that folder.
+fn rail(w: WinId, folder: &Path, level: u32, look: Look) -> El {
+    let closed = folder.to_owned();
+    let line = el().key("line").pin(Some(ICON / 2.0 - 1.0), Some(0.0), None, Some(0.0)).w(2.0).fill(Color::TRANSPARENT).group_fill(look.muted);
+    el().key(format!("rail{level}"))
+        .pin(Some(PAD + level as f32 * STEP), Some(0.0), None, Some(0.0))
+        .w(ICON)
+        .hover_group_shared(format!("rail:{}", folder.display()))
+        .focusable(false)
+        .a11y_hidden()
+        .child(line)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.focus("files", false);
+            s.fold(w, &closed, true);
+            // The row of the folder can be above what is on screen.
+            let files = &mut s.win_mut(w).files;
+            let row = id(files.row_of(&closed));
+            files.tree.reveal(&row, tx);
+        })
 }
 
 /// An empty row with its lines for the levels above it.

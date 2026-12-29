@@ -29,7 +29,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
 
 /// What the mouse and single keys do, which tooltips leave out.
 fn tips(k: &Kit) -> El {
-    const TIPS: [(&str, &str); 16] = [
+    const TIPS: [(&str, &str); 17] = [
         ("F1 or ⇧⌘P", "Open the command menu"),
         ("F", "Full screen, while no text is being edited"),
         ("M", "Maximize or restore. In the player M mutes the sound"),
@@ -42,6 +42,7 @@ fn tips(k: &Kit) -> El {
         ("⌥-click a fold in a tree of data", "Fold or unfold everything inside"),
         ("⌥ in the menu of a file", "Change to Copy Path, Move Here, Copy Name, Delete Immediately and Open in New Window"),
         ("Click a folder's icon", "Expand or collapse it without opening it in a panel"),
+        ("Click the line beside a folder's contents", "Collapse that folder"),
         ("Double-click a repository", "Show its files in the side panel"),
         ("Drop a folder on a panel", "Show its contents in that panel"),
         ("Drop a folder on the file tree", "Show it in the tree"),

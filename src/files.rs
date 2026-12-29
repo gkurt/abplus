@@ -196,6 +196,11 @@ impl Files {
         self.entries.get(self.tree.index_of(id)?)
     }
 
+    /// The folders whose rows a row is in, from the nearest.
+    pub fn above<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = &'a Path> {
+        path.ancestors().skip(1).take_while(|p| *p != self.root).filter(|p| self.entry(&id(p)).is_some())
+    }
+
     /// The folder whose row stands for `dir`.
     pub fn row_of<'a>(&'a self, dir: &'a Path) -> &'a Path {
         self.joined.get(dir).map_or(dir, PathBuf::as_path)
@@ -417,6 +422,8 @@ mod tests {
         assert_eq!(names(&files), ["a / b / c", "d", "x.txt", "z"]);
         assert_eq!(files.open_folders().len(), 4);
         assert_eq!(files.joined(&root.join("a/b/c")).len(), 3);
+        assert_eq!(files.above(&root.join("a/b/c/x.txt")).collect::<Vec<_>>(), [root.join("a/b/c")]);
+        assert_eq!(files.above(&root.join("z")).count(), 0);
 
         // The open file is found through a shared row.
         files.tree.set_expanded(&id(&root.join("a/b/c")), false);
@@ -437,6 +444,7 @@ mod tests {
         assert_eq!(names(&files), ["a", "b / c", "z"]);
         files.open_apart(&root.join("a/b"));
         assert_eq!(names(&files), ["a", "b", "c", "z"]);
+        assert_eq!(files.above(&root.join("a/b/c")).collect::<Vec<_>>(), [root.join("a/b"), root.join("a")]);
         files.closed(&root.join("a/b"));
         assert_eq!(names(&files), ["a", "b / c", "z"]);
         files.tree.set_expanded(&id(&root.join("a/b/c")), true);
