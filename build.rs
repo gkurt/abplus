@@ -22,23 +22,25 @@ fn main() {
         .unwrap_or_else(|e| panic!("can't run {blood}: {e}. Install Blood from https://blood-lang.org"));
     assert!(status.success(), "the Blood core did not build");
     println!("cargo:rustc-link-search=native={}", out.display());
-    build_objc(&out);
+    build_objc(&out, "defaults", &["AppKit", "UniformTypeIdentifiers"]);
+    build_objc(&out, "openin", &["AppKit", "UniformTypeIdentifiers"]);
+    build_objc(&out, "media", &["AVFoundation", "CoreMedia"]);
+    build_objc(&out, "web", &["AppKit", "Network", "WebKit"]);
     println!("cargo:rustc-link-lib=static=viewcore");
 }
 
-/// The Objective-C that talks to AppKit.
-fn build_objc(out: &Path) {
-    for name in ["defaults", "openin"] {
-        let source = format!("src/{name}.m");
-        println!("cargo:rerun-if-changed={source}");
-        let (object, library) = (out.join(format!("{name}.o")), out.join(format!("lib{name}.a")));
-        let clang = Command::new("clang").args(["-c", "-O2", "-fobjc-arc", "-mmacosx-version-min=15.0", &source, "-o"]).arg(&object).status();
-        assert!(clang.is_ok_and(|s| s.success()), "{source} did not compile");
-        let _ = fs::remove_file(&library);
-        let ar = Command::new("ar").arg("rcs").arg(&library).arg(&object).status();
-        assert!(ar.is_ok_and(|s| s.success()), "ar failed");
-        println!("cargo:rustc-link-lib=static={name}");
+/// Compiles `src/{name}.m` and links it with the frameworks it uses.
+fn build_objc(out: &Path, name: &str, frameworks: &[&str]) {
+    let source = format!("src/{name}.m");
+    println!("cargo:rerun-if-changed={source}");
+    let (object, library) = (out.join(format!("{name}.o")), out.join(format!("lib{name}.a")));
+    let clang = Command::new("clang").args(["-c", "-O2", "-fobjc-arc", "-mmacosx-version-min=15.0", &source, "-o"]).arg(&object).status();
+    assert!(clang.is_ok_and(|s| s.success()), "{source} did not compile");
+    let _ = fs::remove_file(&library);
+    let ar = Command::new("ar").arg("rcs").arg(&library).arg(&object).status();
+    assert!(ar.is_ok_and(|s| s.success()), "ar failed");
+    println!("cargo:rustc-link-lib=static={name}");
+    for framework in frameworks {
+        println!("cargo:rustc-link-lib=framework={framework}");
     }
-    println!("cargo:rustc-link-lib=framework=AppKit");
-    println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
 }

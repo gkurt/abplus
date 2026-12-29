@@ -92,6 +92,7 @@ priv fn binary_name(f: [u8]) -> str {
     if has_prefix(f, 0, b"\x7fELF") { return "ELF binary" }
     if has_prefix(f, 0, b"MZ") { return "Windows binary" }
     if has_prefix(f, 0, b"\x00asm") { return "WebAssembly binary" }
+    if has_prefix(f, 4, b"ftypM4A") { return "MPEG-4 audio, as binary" }
     if has_prefix(f, 4, b"ftyp") { return "MP4 video, as binary" }
     if has_prefix(f, 0, b"ID3") || has_prefix(f, 0, b"\xff\xfb") { return "MP3 audio, as binary" }
     if has_prefix(f, 0, b"bplist00") { return "Property list, as binary" }

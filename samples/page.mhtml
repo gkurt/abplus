@@ -1,0 +1,72 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://example.com/a/page.html
+Subject: Saved page
+MIME-Version: 1.0
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="----MultipartBoundary--abc----"
+
+------MultipartBoundary--abc----
+Content-Type: text/html
+Content-ID: <frame-1@mhtml.blink>
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://example.com/a/page.html
+
+<!DOCTYPE html><html><head><title>Saved page</title><link rel=3D"stylesheet=
+" href=3D"https://example.com/style.css?v=3D1&amp;w=3D2"></head>
+<body><h1>Saved page</h1><p>Picture with a relative address: <img src=3D"..=
+/dot.png" width=3D"24"></p><p>With a whole one: <img src=3D"https://example=
+.com/dot.png" width=3D"24"></p>
+<p><a href=3D"https://example.com/elsewhere">A page that was not saved</a><=
+/p></body></html>
+------MultipartBoundary--abc----
+Content-Type: text/css
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://example.com/style.css?v=1&w=2
+
+h1 { color: #1a6fb4; } body { font: 16px -apple-system; margin: 32px; backg=
+round: url(https://example.com/dot.png) no-repeat right top; }
+------MultipartBoundary--abc----
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Location: https://example.com/dot.png
+
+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
+y2JYlM0EPJYAAAAASUVORK5CYII=
+
+------MultipartBoundary--abc------
