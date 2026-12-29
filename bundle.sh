@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds dist/AB+.app with its Quick Look extension, signed for this Mac only.
+# ABP_SIGN="Apple Development" signs with a certificate instead. macOS then keeps Full Disk Access when the app is updated.
 set -eu
 cd "$(dirname "$0")"
 # Cargo says where the build script left the core, which the extension links too.
@@ -190,5 +191,5 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+codesign --force --sign "${ABP_SIGN:--}" "$app"
 echo "Built $app"

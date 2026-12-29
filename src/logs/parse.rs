@@ -101,9 +101,8 @@ impl Scan<'_> {
                 self.one_of(b":");
                 self.number(2).is_some()
             };
-            if !zone {
-                self.at = end;
-            } else if space && self.b.get(self.at).is_some_and(u8::is_ascii_digit) {
+            // `14:30:00 -1234 5` has a number after the clock, not a zone.
+            if !zone || (space && self.b.get(self.at).is_some_and(u8::is_ascii_digit)) {
                 self.at = end;
             }
         }

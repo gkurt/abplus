@@ -196,7 +196,7 @@ impl Log {
                 let mut at = h.at;
                 if let (Some(t), Some(before)) = (at, last) {
                     // A log without dates goes past midnight, and one without years past New Year.
-                    let round = if t < 86_400_000 && t >= 0 {
+                    let round = if (0..86_400_000).contains(&t) {
                         86_400_000
                     } else if (946_684_800_000..978_307_200_000).contains(&t) {
                         366 * 86_400_000
@@ -429,9 +429,8 @@ fn said(line: &[u8], most: usize) -> Said {
         let place = |r: &Range<usize>, c: u8| {
             moved
                 .iter()
-                .filter_map(move |&(a, b, to)| {
-                    (r.start.max(a) < r.end.min(b)).then(|| (r.start.max(a) - a + to..r.end.min(b) - a + to, Role::Code(c)))
-                })
+                .filter(|&&(a, b, _to)| r.start.max(a) < r.end.min(b))
+                .map(|&(a, b, to)| (r.start.max(a) - a + to..r.end.min(b) - a + to, Role::Code(c)))
                 .collect::<Vec<_>>()
         };
         let mut all: Vec<_> = codes.iter().flat_map(|(r, c)| place(r, *c)).collect();
@@ -460,7 +459,7 @@ fn json_said(line: &[u8], fields: &[Field], most: usize) -> Said {
         _ => raw,
     };
     let main = named(line, fields, &parse::MESSAGE);
-    let mut out = Said { time, message: main.map(&value).unwrap_or_default().replace('\n', " ⏎ "), ..Said::default() };
+    let mut out = Said { time, message: main.map(value).unwrap_or_default().replace('\n', " ⏎ "), ..Said::default() };
     for f in fields {
         let (key, v) = (String::from_utf8_lossy(&line[f.key.clone()]).into_owned(), value(f));
         if f.value != h.time && f.value != h.word && main != Some(f) && out.message.len() < most {

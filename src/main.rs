@@ -811,6 +811,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Files can have changed while another app was in front.
 pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
+    git::in_front(focused);
     if focused {
         let w = s.window_of(tx.window_key());
         s.front = w;

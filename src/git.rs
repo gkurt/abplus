@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -573,6 +574,16 @@ struct Watched {
 /// The folders whose repositories are on screen.
 static WATCHED: Mutex<Option<HashMap<PathBuf, Watched>>> = Mutex::new(None);
 const EVERY: Duration = Duration::from_secs(2);
+/// Another app is in front.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// The app came to the front, or left it. What changed meanwhile shows at once.
+pub fn in_front(on: bool) {
+    let was_away = AWAY.swap(!on, Ordering::Relaxed);
+    if on && was_away {
+        WATCHED.lock().unwrap().iter_mut().flat_map(HashMap::values_mut).for_each(|w| w.next = Instant::now());
+    }
+}
 
 /// Looks at these repositories again and again, and no longer at others.
 pub fn watch(roots: &[PathBuf]) {
@@ -605,8 +616,9 @@ fn look() {
             let found = status(&root).ok().map(Arc::new);
             let mut all = WATCHED.lock().unwrap();
             let Some(w) = all.as_mut().and_then(|a| a.get_mut(&root)) else { continue };
-            // A large repository takes long, so it is looked at less often.
-            w.next = Instant::now() + EVERY.max(start.elapsed() * 20);
+            // A large repository takes long and keeps several cores busy, so it is looked at less often.
+            let pause = if AWAY.load(Ordering::Relaxed) { (EVERY * 2).max(start.elapsed() * 200) } else { EVERY.max(start.elapsed() * 50) };
+            w.next = Instant::now() + pause;
             let Some(found) = found.filter(|f| w.last.as_ref() != Some(f)) else { continue };
             w.last = Some(found.clone());
             drop(all);
@@ -624,12 +636,12 @@ pub fn now() -> i64 {
 /// How long ago a moment was, such as `3 h ago`.
 pub fn ago(at: i64) -> String {
     match now() - at {
-        ..60 => "just now".into(),
-        s @ ..3_600 => format!("{} min ago", s / 60),
-        s @ ..86_400 => format!("{} h ago", s / 3_600),
-        ..172_800 => "yesterday".into(),
-        s @ ..2_592_000 => format!("{} days ago", s / 86_400),
-        s @ ..31_536_000 => {
+        i64::MIN..60 => "just now".into(),
+        s @ 60..3_600 => format!("{} min ago", s / 60),
+        s @ 3_600..86_400 => format!("{} h ago", s / 3_600),
+        86_400..172_800 => "yesterday".into(),
+        s @ 172_800..2_592_000 => format!("{} days ago", s / 86_400),
+        s @ 2_592_000..31_536_000 => {
             let n = s / 2_592_000;
             format!("{n} month{} ago", if n == 1 { "" } else { "s" })
         }
@@ -811,7 +823,7 @@ mod tests {
 
     #[test]
     fn lines_and_tracks_are_read() {
-        let l = parse_lines("3\t1\ta.rs\0-\t-\tb.png\0002\t0\t\0old\0new\0");
+        let l = parse_lines("3\t1\ta.rs\0-\t-\tb.png\x002\t0\t\0old\0new\0");
         assert_eq!((l.len(), l["a.rs"], l["new"]), (2, Lines { added: 3, removed: 1 }, Lines { added: 2, removed: 0 }));
         let mut b = Branch::default();
         parse_track("[ahead 3, behind 12]", &mut b);

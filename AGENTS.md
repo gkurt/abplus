@@ -31,7 +31,11 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/window.rs`, `src/tabs.rs`, `src/pane.rs`: windows, tabs, and one open file.
 - `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files.
 - `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
-- `src/archive.rs`, `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/office.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
+- `src/archive.rs`, `src/code.rs`, `src/data.rs`, `src/logs.rs`, `src/picture.rs`, `src/pdf.rs`, `src/web.rs`, `src/office.rs`,
+  `src/media.rs`, `src/repo.rs`: those viewers. `src/data/syntax.rs` writes a tree in the syntax of its file, `src/logs/parse.rs` finds times and levels.
+  `src/view.rs` draws the rest.
+- `src/git.rs`: runs `git` and keeps an eye on the repositories on screen. `src/repo.rs` draws one.
+- `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
@@ -53,6 +57,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - A file opened from an archive is unpacked to `$TMPDIR/abplus-open-<pid>-<n>/<number>/`. Names in an archive never pick the place.
 - `core/office*.blood` write Word and PowerPoint files as HTML for `src/web.m`. The page has no scripts; `src/office/page.js` runs
   in a world of its own beside it. Everything from a file has to go through `Out.text`, `dec`, `font_css` or a colour.
+- A repository is untrusted too, and its settings can name programs. Every `git` call goes through `command` in `git.rs`, which
+  turns those off. A new kind of call needs a line in the test `a_repository_cannot_run_its_own_programs`.
+- A viewer with workers of its own waits for them in `poll` in headless runs. `Body::busy` is for viewers that wait for `State`.
+- Selectable text needs `.selection_color(selection())`, because Rune's own colour can't be seen on a light page.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.

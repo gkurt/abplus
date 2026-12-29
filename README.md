@@ -19,7 +19,8 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, Parquet, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines, notebooks), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, EPUB, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
-| Pages | PDF (up to 64 MB) |
+| Log | Logs with times or levels: `.log`, text and JSON lines, also with terminal colours, and web server logs |
+| Pages | PDF |
 | Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`). Not `.ppt` |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
@@ -27,6 +28,8 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 | Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
+
+A folder with a Git repository opens as a [repository](#git-repositories).
 
 A file compressed with gzip, zstd or xz opens as what is inside it.
 
@@ -45,14 +48,22 @@ Each panel has a picker with the viewers that suit its file. The one picked last
 - **Table** for CSV, spreadsheets, databases and lists of JSON objects
 - **Files** for archives, with **Table** as a plain list
 - **Tree** for JSON, YAML, TOML and other data and config files
+- **Log** for logs, with levels, a chart and filters
 - **Code** with colours, folding (from brackets, indentation or tags), search and line wrap
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
 - **Slides** for PowerPoint, **Document** for Word, RTF and OpenDocument text
 - **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file
 
-In a tree, click a row to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
+A tree is written the way its file is: JSON with its brackets and commas, YAML with its dashes, XML with its tags. Click a row
+to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
 and fold, Cmd-G goes to the next match of a search. A tree holds up to 20 million values of a file of up to 1 GB, and lists
 up to a million rows at once.
+
+A picture zooms with a pinch, Cmd and the scroll wheel, or the buttons. Drag to move it, or drag the small map that shows while
+it is larger than the panel. 1 shows it in full size and Cmd-0 fits it to the panel. SVG files stay sharp and play their animations.
+
+Text can be selected and copied in tables, trees, code, logs, PDF and web pages, Markdown and documents. Links open in the browser when clicked, and links to
+other files open in AB+.
 
 Slides are scaled to the panel, one after another, with a strip of small ones to jump. The arrow keys go from slide to
 slide, and a button shows the speaker notes. Common charts are drawn from the values in the file; other charts are a box
@@ -64,6 +75,29 @@ Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never 
 file, and their links open in the browser.
 
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
+
+## Logs
+
+Each entry has its line number, time, level and message. Lines that belong to it, such as a stack trace, open with a click,
+and so do the fields of a JSON entry. The buttons at the top show only errors, warnings and so on, with how many there are.
+The chart shows when entries were written, and a click on a bar goes there. E and Shift-E go to the next and previous error.
+
+"Follow" stays at the end while more is written. Of a log over 1 GB, only the last 1 GB is shown.
+
+## Git repositories
+
+When the side panel's folder is in a Git repository, a row under its name shows the branch, how many commits there are to push
+and to pull, and how many files have changed. Files in the tree show M (changed), N (new), D (deleted) or R (moved).
+Click the row, or press Shift-Cmd-G, to open the repository in a tab:
+
+- **Changes**: staged, not staged, new and in conflict, each with its lines
+- **History**: the last 500 commits here and on the other side, with ↑ for those to push and ↓ for those to pull
+- **Branches** and **Stashes**
+
+The arrow keys go through the list and Return opens the file. The view follows what happens on disk. AB+ never changes a
+repository. The one exception is the "Fetch" button, which asks the other side for what is new and leaves your files alone.
+
+AB+ uses the `git` that Homebrew, MacPorts or Apple's tools installed. Settings in a repository that would run a program are ignored.
 
 ## Archives
 
@@ -132,7 +166,8 @@ the end. Playing media are left alone.
 ## Side panel
 
 Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.
-Click the folder's name for the folders around it. Cmd-B hides the panel and Cmd-Shift-O picks a folder.
+Click the folder's name for the folders around it. Cmd-B hides the panel and Cmd-Shift-O picks a folder. The button at the top switches between
+light and dark (Shift-Cmd-L).
 
 ## Open in
 
@@ -143,7 +178,13 @@ terminals (which open in the file's folder) and Finder. Cmd-Shift-E uses the las
 
 Settings (Cmd-,) can make AB+ the default app for all the types it lists, or for one group of them. It notes the app that
 each type had, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
-default browser. Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
+default browser. Types that already open in AB+ have a check.
+
+"Allow full access…" opens the page of System Settings where you can let AB+ read every file, so that macOS stops asking
+for each folder. macOS takes this back when an app with no certificate is updated. To keep it, build with one of yours:
+`ABP_SIGN="Apple Development" ./bundle.sh`.
+
+Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 
 ## Layout
 
@@ -156,7 +197,8 @@ default browser. Settings are kept in `~/Library/Application Support/AB+/setting
   `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
-  `archive.rs`, `code.rs`, `data.rs`, `web.rs`, `office.rs` and `media.rs` are the viewers that draw themselves. `side.rs` and `files.rs` are the side
+  `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
+  viewers that draw themselves. `git.rs` reads repositories. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).

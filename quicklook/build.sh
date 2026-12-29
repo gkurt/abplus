@@ -8,4 +8,4 @@ cp "$here/Info.plist" "$appex/Contents/Info.plist"
 clang -O2 -fobjc-arc -fapplication-extension -mmacosx-version-min=15.0 -Wl,-dead_strip -e _NSExtensionMain \
   "$here/Preview.m" "$here/page.m" "$here/colours.m" "$library" -o "$appex/Contents/MacOS/ABPreview" \
   -framework Foundation -framework QuickLookUI -framework UniformTypeIdentifiers -lsqlite3 -lcompression
-codesign --force --sign - --entitlements "$here/entitlements.plist" "$appex"
+codesign --force --sign "${ABP_SIGN:--}" --entitlements "$here/entitlements.plist" "$appex"
