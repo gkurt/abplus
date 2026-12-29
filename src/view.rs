@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use rune::tok::type_;
-use rune::{Align, Cx, El, Key, KeyEvent, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, Cx, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, Kit, Markdown, SegmentedControl, Select, SelectAppearance, SplitPane, Table,
-    TableColumn, TableState, TextInput, root,
+    Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit, Markdown, SegmentedControl, Select, SelectAppearance,
+    SplitPane, Table, TableColumn, TableState, TextInput, root,
     shell::{SIDEBAR, resolve_drop_target},
 };
 
@@ -16,7 +16,7 @@ use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
-use crate::window::WinId;
+use crate::window::{Tab, WinId};
 use crate::{Dragged, State, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
@@ -33,14 +33,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     let inset = cx.titlebar_inset();
     let mut layer = Vec::new();
-    let side = if s.settings.panel { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
+    let solo = s.win(w).tab().and_then(Tab::solo).is_some() && !s.win(w).settings_open;
+    let full = cx.is_full_screen();
+    let with_side = s.settings.panel && !solo;
+    let side = if with_side { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
     let main = if s.win(w).settings_open {
         preferences::view(s, w, &k)
     } else {
-        panels(s, w, [0.0, 0.0, width - side, height - tabs::STRIP], &k, &mut layer)
+        panels(s, w, [0.0, 0.0, width - side, height - if solo && s.win(w).full && full { 0.0 } else { tabs::STRIP }], full, &k, &mut layer)
     };
-    let main = tabs::with_strip(tabs::strip(s, w, width - side, if s.settings.panel { 0.0 } else { inset }, &k), main);
-    let body = if s.settings.panel {
+    // On the whole screen a file goes without the tabs.
+    let main = if solo && s.win(w).full && full {
+        main
+    } else {
+        tabs::with_strip(tabs::strip(s, w, width - side, with_side, if with_side { 0.0 } else { inset }, &k), main)
+    };
+    let body = if with_side {
         SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
             .key("split")
             .min_sizes(160.0, 300.0)
@@ -57,14 +65,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// The open files side by side. `area` is where they go in the window.
-fn panels(s: &State, w: WinId, area: [f32; 4], k: &Kit, layer: &mut Vec<El>) -> El {
+fn panels(s: &State, w: WinId, area: [f32; 4], full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(tab) = s.win(w).tab() else { return welcome(s, w, k) };
     let floating = RefCell::new(layer);
-    let rects = tab.layout.leaf_rects(area);
-    let dock = Dock::new(&tab.layout, |id| {
+    let layout = tab.shown();
+    let rects = layout.leaf_rects(area);
+    let dock = Dock::new(&layout, |id| {
         let rect = rects.iter().find(|(i, _)| *i == id).map_or(area, |r| r.1);
         match s.pane(*id) {
-            Some(p) => panel(s, w, p, rect[2], k, &mut floating.borrow_mut()),
+            Some(p) => panel(s, w, p, rect[2], full, k, &mut floating.borrow_mut()),
             None => el(),
         }
     })
@@ -93,6 +102,10 @@ fn panels(s: &State, w: WinId, area: [f32; 4], k: &Kit, layer: &mut Vec<El>) -> 
             }
         })
         .on_drop_files(move |s: &mut State, files, tx| {
+            if let Some(tab) = s.take_dragged_tab() {
+                let at = tx.drop_point().and_then(|at| target_at(s, w, at)).unwrap_or(DockDropTarget::Empty);
+                return s.drop_at(w, &Dragged::Tab(tab), at);
+            }
             let target = tx.drop_point().and_then(|at| target_at(s, w, at)).unwrap_or(DockDropTarget::Empty);
             for (i, f) in files.iter().enumerate() {
                 if i == 0 { s.drop_file(w, f, target.clone()) } else { s.load_in_tab(w, f) }
@@ -102,12 +115,12 @@ fn panels(s: &State, w: WinId, area: [f32; 4], k: &Kit, layer: &mut Vec<El>) -> 
 
 /// The panel and edge under a point on the panels.
 fn target_at(s: &State, w: WinId, at: PointerEvent) -> Option<DockDropTarget<PaneId>> {
-    resolve_drop_target(&s.win(w).tab()?.layout, [0.0, 0.0, at.w, at.h], [at.x, at.y], DockZoneConfig::default())
+    resolve_drop_target(&s.win(w).tab()?.shown(), [0.0, 0.0, at.w, at.h], [at.x, at.y], DockZoneConfig::default())
 }
 
-fn panel(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
-    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, width, k, layer));
+    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, width, full, k, layer));
     if let Some(e) = &p.error {
         out = out.child(notice(e, k));
     } else if let Some(o) = p.open.as_ref().filter(|o| !o.info.note.is_empty()) {
@@ -129,7 +142,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<El>
     out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
 
-fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
     let tab = s.win(w).tab();
     let several = tab.is_some_and(|t| t.layout.pane_count() > 1);
@@ -230,7 +243,30 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
         }
         bar = bar.children(openin::button(s, id, width, k, layer));
     }
-    if several {
+    if p.open.is_some() {
+        let solo = tab.and_then(Tab::solo).is_some();
+        let full = full && s.win(w).full;
+        let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
+        let mut size = row().key("size").shrink_by(0.0).gap(2.0);
+        if !full {
+            size = size.child(
+                button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" })
+                    .on_press(move |s: &mut State| s.toggle_solo(w, id))
+                    .build(k)
+                    .key("maximize"),
+            );
+        }
+        if width >= 420.0 {
+            size = size.child(
+                button(if full { &LEAVE_FULL } else { &FULL }, if full { "Exit full screen" } else { "Full screen" })
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_full(w, id, full, tx))
+                    .build(k)
+                    .key("full-screen"),
+            );
+        }
+        bar = bar.child(size);
+    }
+    if several && tab.and_then(Tab::solo).is_none() {
         bar = bar.child(
             IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State| s.close_pane(id)).build(k).key(format!("close-{id}")),
         );
@@ -238,8 +274,29 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
     col().w_full().child(bar).children(below)
 }
 
-pub fn panel_button(k: &Kit) -> El {
-    IconButton::new(&SIDEBAR).help("Show or hide files").on_press(|s: &mut State| s.toggle_panel()).build(k).key("panel-toggle")
+static MAXIMIZE: Icon = Icon {
+    name: "ab-maximize",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3.5" width="11" height="9" rx="1.5" stroke="currentColor" fill="none"/><path d="M2.5 6H13.5" stroke="currentColor" fill="none"/>"#,
+};
+static RESTORE: Icon = Icon {
+    name: "ab-restore",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="5.5" width="8" height="7" rx="1.5" stroke="currentColor" fill="none"/><path d="M5.5 3.5H12A1.5 1.5 0 0 1 13.5 5V10" stroke="currentColor" fill="none"/>"#,
+};
+static FULL: Icon = Icon {
+    name: "ab-full",
+    view: 16.0,
+    body: r#"<path d="M9.5 2.5H13.5V6.5M13.5 2.5L9.5 6.5M6.5 13.5H2.5V9.5M2.5 13.5L6.5 9.5" stroke="currentColor" fill="none"/>"#,
+};
+static LEAVE_FULL: Icon = Icon {
+    name: "ab-leave-full",
+    view: 16.0,
+    body: r#"<path d="M9.5 2.5V6.5H13.5M9.5 6.5L13.5 2.5M6.5 13.5V9.5H2.5M6.5 9.5L2.5 13.5" stroke="currentColor" fill="none"/>"#,
+};
+
+pub fn panel_button(w: WinId, k: &Kit) -> El {
+    IconButton::new(&SIDEBAR).help("Show or hide files").on_press(move |s: &mut State| s.toggle_panel(w)).build(k).key("panel-toggle")
 }
 
 fn open(s: &State, id: PaneId) -> Option<&Open> {

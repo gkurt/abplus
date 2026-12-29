@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use rune::{SharedWindowSpec, Tx, WindowHandle, WindowOptions, WindowPlacement};
+use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPlacement};
 use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
@@ -10,6 +10,7 @@ use crate::files::{self, Files};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
+use crate::tabs::STRIP;
 
 pub type WinId = u64;
 pub type TabId = u64;
@@ -22,12 +23,37 @@ pub const MIN_SIZE: (f32, f32) = (560.0, 360.0);
 /// The first window's handle, which Rune hands out before the state can be reached.
 pub static FIRST_WINDOW: Mutex<Option<WindowHandle>> = Mutex::new(None);
 
+/// Where a new window goes.
+pub enum Place {
+    /// A little below the window in use.
+    Beside,
+    /// Under a point on the screen, in pixels or in points.
+    Pixels((i32, i32)),
+    Points((f64, f64)),
+}
+
 /// Panels side by side.
 pub struct Tab {
     pub id: TabId,
     pub layout: DockLayout<PaneId>,
     /// The panel that a file picked in the side panel opens in.
     pub focus: PaneId,
+    /// The panel that fills the window, over the others and the side panel.
+    pub solo: Option<PaneId>,
+}
+
+impl Tab {
+    pub fn solo(&self) -> Option<PaneId> {
+        self.solo.filter(|p| self.layout.contains(p))
+    }
+
+    /// The panels to draw.
+    pub fn shown(&self) -> DockLayout<PaneId> {
+        let Some(only) = self.solo() else { return self.layout.clone() };
+        let mut layout = DockLayout::empty();
+        layout.set_root(only);
+        layout
+    }
 }
 
 pub struct Win {
@@ -40,6 +66,8 @@ pub struct Win {
     pub hover: Option<DockDropTarget<PaneId>>,
     pub files: Files,
     pub settings_open: bool,
+    /// The window went to full screen for one file.
+    pub full: bool,
     /// Where a dragged tab or file would go in the strip of tabs.
     pub strip_drop: Option<usize>,
     /// Its place on the screen, in points.
@@ -62,6 +90,7 @@ impl Win {
             hover: None,
             files: Files::new(root),
             settings_open: false,
+            full: false,
             strip_drop: None,
             place: (120.0, 80.0),
             closing: false,
@@ -84,7 +113,7 @@ impl Win {
     pub fn add_tab(&mut self) -> TabId {
         let id = next_version();
         let at = self.tabs.iter().position(|t| t.id == self.active).map_or(self.tabs.len(), |i| i + 1);
-        self.tabs.insert(at, Tab { id, layout: DockLayout::empty(), focus: 0 });
+        self.tabs.insert(at, Tab { id, layout: DockLayout::empty(), focus: 0, solo: None });
         self.active = id;
         id
     }
@@ -194,6 +223,7 @@ impl State {
         let mut target = target;
         for id in from.layout.panes().into_iter().copied() {
             let Some(t) = self.win_mut(w).tab_mut() else { return };
+            t.solo = None;
             if let DockOutcome::Replaced { previous } = t.layout.apply_drop(id, &target, 0.5) {
                 // What was there gets a tab of its own.
                 let win = self.win_mut(w);
@@ -210,23 +240,60 @@ impl State {
         self.follow(w);
     }
 
-    /// Opens a window with `tab`, or with an empty one. `at` is where the tab was let go on the screen.
-    pub fn open_window(&mut self, tab: Option<TabId>, at: Option<(i32, i32)>, tx: &mut Tx) {
+    /// Lets a panel fill the window, or puts everything back.
+    pub fn toggle_solo(&mut self, w: WinId, pane: PaneId) {
+        if let Some(t) = self.win_mut(w).tab_mut() {
+            t.solo = if t.solo().is_some() { None } else { Some(pane) };
+            t.focus = pane;
+        }
+        self.follow(w);
+    }
+
+    /// Shows only this file on the whole screen, or goes back. `on` is what the window does now.
+    pub fn toggle_full(&mut self, w: WinId, pane: PaneId, on: bool, tx: &mut Tx) {
+        let win = self.win_mut(w);
+        win.full = !on;
+        if let Some(t) = win.tab_mut() {
+            t.solo = (!on).then_some(pane);
+            t.focus = pane;
+        }
+        tx.set_full_screen(!on);
+        self.follow(w);
+    }
+
+    /// Escape goes back from a file that fills the window or the screen.
+    pub fn leave_solo(&mut self, w: WinId, tx: &mut Tx) -> bool {
+        let Some(pane) = self.win(w).tab().and_then(Tab::solo) else { return false };
+        if self.win(w).full {
+            self.toggle_full(w, pane, true, tx);
+        } else {
+            self.toggle_solo(w, pane);
+        }
+        true
+    }
+
+    /// Opens a window with `tab`, or with an empty one.
+    pub fn open_window(&mut self, tab: Option<TabId>, at: Place, tx: &mut Tx) {
         let (x, y) = self.win(self.window_of(tx.window_key())).place;
         let w = self.add_window(tab);
         let mut options = WindowOptions::default();
         options.min_size = Some(MIN_SIZE);
         // The pointer ends up on the tab.
-        options.position = at.map(|(x, y)| (x - 160, y - 40));
+        if let Place::Pixels((x, y)) = at {
+            options.position = Some((x - 160, y - 40));
+        }
         let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", SIZE, crate::view::view)
             .options(options)
+            .titlebar(Titlebar::new(STRIP))
             .poll(crate::poll)
             .on_key(crate::on_key)
             .on_focus(crate::on_focus)
             .on_placement(on_placement)
             .on_close(on_close);
-        if at.is_none() {
-            spec = spec.logical_position((x + 28.0, y + 28.0));
+        match at {
+            Place::Beside => spec = spec.logical_position((x + 28.0, y + 28.0)),
+            Place::Points((x, y)) => spec = spec.logical_position((x - 80.0, y - 20.0)),
+            Place::Pixels(_) => {}
         }
         self.win_mut(w).handle = Some(tx.open_shared_window(spec));
         self.refresh(w);
@@ -274,16 +341,25 @@ impl State {
 
     /// Brings a window to the front.
     pub fn raise(&self, w: WinId) {
-        let first = FIRST_WINDOW.lock().unwrap();
-        if let Some(h) = self.win(w).handle.as_ref().or(first.as_ref().filter(|_| self.win(w).key == MAIN)) {
+        if let Some(h) = self.handle(w) {
             h.focus();
         }
     }
 
+    pub fn handle(&self, w: WinId) -> Option<WindowHandle> {
+        let first = || (self.win(w).key == MAIN).then(|| FIRST_WINDOW.lock().unwrap().clone()).flatten();
+        self.win(w).handle.clone().or_else(first)
+    }
+
     /// Tells the viewers which of them are on screen.
     pub fn update_shown(&mut self) {
-        let on: Vec<PaneId> =
-            self.windows.iter().filter(|w| !w.settings_open).filter_map(Win::tab).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
+        let on: Vec<PaneId> = self
+            .windows
+            .iter()
+            .filter(|w| !w.settings_open)
+            .filter_map(Win::tab)
+            .flat_map(|t| t.shown().panes().into_iter().copied().collect::<Vec<_>>())
+            .collect();
         for p in &mut self.panes {
             let now = on.contains(&p.id);
             if let Some(body) = p.open.as_mut().filter(|o| o.on_screen != now).map(|o| {
@@ -399,6 +475,31 @@ mod tests {
         s.drop_tab(w, t[1], DockDropTarget::Leaf { pane, edge: DockEdge::Center });
         assert_eq!((s.win(w).tabs.len(), s.panes.len(), s.win(w).active), (2, 2, t[0]), "nothing is closed");
         assert_eq!(s.win(w).tabs[1].focus, pane);
+    }
+
+    #[test]
+    fn one_panel_fills_the_window() {
+        let (mut s, w, t) = state(&[2, 1]);
+        s.show_tab(w, t[0]);
+        let pane = s.focused(w);
+        s.toggle_solo(w, pane);
+        assert_eq!(s.win(w).tab().unwrap().shown().panes(), [&pane]);
+        s.toggle_solo(w, pane);
+        assert_eq!(s.win(w).tab().unwrap().shown().pane_count(), 2);
+        s.toggle_solo(w, pane);
+        s.close_pane(pane);
+        assert_eq!(s.win(w).tab().unwrap().shown().pane_count(), 1, "the other panel shows once it is closed");
+        s.toggle_solo(w, s.focused(w));
+        s.drop_tab(w, t[1], DockDropTarget::Leaf { pane: s.focused(w), edge: DockEdge::Right });
+        assert_eq!(s.win(w).tab().unwrap().shown().pane_count(), 2, "a drop shows both");
+    }
+
+    #[test]
+    fn a_dragged_tab_comes_back_as_a_tab() {
+        let (mut s, w, t) = state(&[1, 1]);
+        s.dragged_tab = Some(t[0]);
+        s.drop_files_on_strip(w, &["/no/such/file".into()], 2);
+        assert_eq!((order(&s, w), s.panes.len(), s.dragged_tab), (vec![t[1], t[0]], 2, None));
     }
 
     #[test]

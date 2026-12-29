@@ -3,6 +3,7 @@
 mod code;
 mod core;
 mod data;
+mod drag;
 mod files;
 mod icons;
 mod load;
@@ -106,6 +107,8 @@ pub struct State {
     pub changing: bool,
     pub change_result: Option<String>,
     pub apps: openin::Apps,
+    /// The tab being dragged, also while other apps see it as its files.
+    dragged_tab: Option<window::TabId>,
 }
 
 /// The file named on the command line, for `setup`, which can't capture anything.
@@ -134,6 +137,7 @@ impl State {
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
+            dragged_tab: None,
         }
     }
 
@@ -240,6 +244,7 @@ impl State {
             split => {
                 let id = self.add_pane();
                 if let Some(t) = self.win_mut(w).tab_mut() {
+                    t.solo = None;
                     t.layout.apply_drop(id, &split, 0.5);
                     t.focus = id;
                 }
@@ -484,8 +489,10 @@ impl State {
         }
     }
 
-    pub fn toggle_panel(&mut self) {
-        self.settings.panel = !self.settings.panel;
+    pub fn toggle_panel(&mut self, w: WinId) {
+        // A file that fills the window hides the side panel, so asking for it brings everything back.
+        let solo = self.win_mut(w).tab_mut().and_then(|t| t.solo().is_some().then(|| t.solo = None)).is_some();
+        self.settings.panel = solo || !self.settings.panel;
         self.save_settings();
     }
 
@@ -620,7 +627,10 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             p.table.reset_selection();
         }
         Key::Command('f') => tx.focus(format!("filter-{focus}"), true),
-        _ => return p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx)),
+        _ => {
+            let took = p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx));
+            return took || (ev.key == Key::Escape && s.leave_solo(w, tx));
+        }
     }
     true
 }
@@ -694,6 +704,8 @@ fn main() {
         }
         s.raise(s.front);
     })
+    // The tabs are in the titlebar. Without this macOS moves the window from any press there, on a tab too.
+    .titlebar(rune::Titlebar::new(tabs::STRIP))
     .on_focus(on_focus)
     // The app goes on while another window is open.
     .keep_running()
@@ -704,7 +716,7 @@ fn main() {
         let w = here(s, tx);
         s.toggle_settings(w);
     }))
-    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, None, tx)))
+    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, window::Place::Beside, tx)))
     .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
     .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
         let w = here(s, tx);
@@ -732,12 +744,21 @@ fn main() {
         let w = here(s, tx);
         s.close_pane(s.focused(w));
     }))
-    .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, _| s.toggle_panel()))
+    .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, tx| s.toggle_panel(here(s, tx))))
+    .menu_item(menu("View", "Maximize or Restore", "cmd+shift+m", |s, tx| {
+        let w = here(s, tx);
+        s.toggle_solo(w, s.focused(w));
+    }))
+    .menu_item(menu("View", "File in Full Screen", "cmd+shift+f", |s, tx| {
+        let w = here(s, tx);
+        let on = s.win(w).full;
+        s.toggle_full(w, s.focused(w), on, tx);
+    }))
     .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
     .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
     .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
         let tab = s.win(here(s, tx)).active;
-        s.open_window(Some(tab), None, tx);
+        s.open_window(Some(tab), window::Place::Beside, tx);
     }))
     .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
     .run();

@@ -9,6 +9,9 @@ if [ "${1:-}" = fix ]; then
   cargo fmt
 fi
 cargo fmt --check
-(cd core && blood check && blood test)
+# The Blood checks don't touch Cargo's folder, so both run at once.
+(cd core && blood check && blood test) &
+blood=$!
 cargo clippy --release --all-targets -- -D warnings
 cargo test --release
+wait $blood

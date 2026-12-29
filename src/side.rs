@@ -60,8 +60,16 @@ impl Look {
 /// `inset` is the room that the window's own buttons take. What floats goes in `layer`.
 pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let (files, look) = (&s.win(w).files, Look::new(k));
-    let head =
-        row().key("side-head").w_full().h(crate::tabs::STRIP).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
+    let head = row()
+        .key("side-head")
+        .w_full()
+        .h(crate::tabs::STRIP)
+        .pl(inset + 8.0)
+        .pr(8.0)
+        .center_y()
+        .justify_end()
+        .window_drag()
+        .child(panel_button(w, k));
     let mut out = col()
         .key("side")
         .w_full()
@@ -338,12 +346,13 @@ fn star(path: &Path, on: bool, look: Look) -> El {
 
 /// What rows in both lists do: they can be dragged, and have a menu.
 fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, favorite: bool) -> El {
-    let (drag, menu) = (path.to_owned(), path.to_owned());
-    e.on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone())))).drag_preview_label(name).on_secondary_press(
-        move |s: &mut State, at: PointerPress, _| {
+    let (drag, out, menu) = (path.to_owned(), path.to_owned(), path.to_owned());
+    e.drag_out(move |_: &State| Some(crate::drag::file_item(out.clone())))
+        .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone()))))
+        .drag_preview_label(name)
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _| {
             s.win_mut(w).files.menu = Some(RowMenu { path: menu.clone(), kind, favorite, at });
-        },
-    )
+        })
 }
 
 fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {

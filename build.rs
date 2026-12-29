@@ -23,6 +23,7 @@ fn main() {
     assert!(status.success(), "the Blood core did not build");
     println!("cargo:rustc-link-search=native={}", out.display());
     build_objc(&out, "defaults", &["AppKit", "UniformTypeIdentifiers"]);
+    build_objc(&out, "drag", &["AppKit"]);
     build_objc(&out, "openin", &["AppKit", "UniformTypeIdentifiers"]);
     build_objc(&out, "media", &["AVFoundation", "CoreMedia"]);
     build_objc(&out, "web", &["AppKit", "Network", "WebKit"]);

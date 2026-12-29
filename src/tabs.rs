@@ -1,12 +1,12 @@
 //! The strip of tabs at the top of a window. A tab can be dragged along it, onto the panels to split
 //! them, to another window, or out of every window to get its own.
 
-use rune::{DragPayload, El, PayloadDragOutcome, PayloadHoverPhase, Tx, col, el, row, text};
+use rune::{DragPayload, El, PayloadHoverPhase, Tx, col, el, row, text};
 use rune_kit::{Button, IconButton, Kit};
 
 use crate::load::file_name;
 use crate::view::panel_button;
-use crate::window::{Tab, TabId, WinId};
+use crate::window::{Tab, WinId};
 use crate::{Dragged, State};
 
 pub const STRIP: f32 = 44.0;
@@ -14,12 +14,12 @@ const TAB_H: f32 = 30.0;
 const GAP: f32 = 4.0;
 
 /// `inset` is the room that the window's own buttons take at the start.
-pub fn strip(s: &State, w: WinId, width: f32, inset: f32, k: &Kit) -> El {
+pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &Kit) -> El {
     let win = s.win(w);
     let mut bar = row().key("strip").w_full().h(STRIP).pl(inset + 8.0).pr(8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
     let mut left = width - inset - 16.0 - 34.0 - 68.0;
-    if !s.settings.panel {
-        bar = bar.child(panel_button(k));
+    if !with_side {
+        bar = bar.child(panel_button(w, k));
         left -= 34.0;
     }
     let each = (left / win.tabs.len().max(1) as f32 - GAP).clamp(44.0, 200.0);
@@ -59,6 +59,17 @@ pub fn strip(s: &State, w: WinId, width: f32, inset: f32, k: &Kit) -> El {
                     s.move_tab(new, w, at);
                 }
             }
+        })
+        .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).strip_drop = Some(place(s, at.x)))
+        .on_drop_hover(move |s: &mut State, over, _| {
+            if !over {
+                s.win_mut(w).strip_drop = None;
+            }
+        })
+        .on_drop_files(move |s: &mut State, files, tx| {
+            let at = tx.drop_point().map_or(s.win(w).tabs.len(), |at| place(s, at.x));
+            s.win_mut(w).strip_drop = None;
+            s.drop_files_on_strip(w, files, at);
         });
     bar.child(lane).child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"))
 }
@@ -108,17 +119,10 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .on_press(move |s: &mut State| s.show_tab(w, id))
         .on_middle_press(move |s: &mut State| s.close_tab(w, id))
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::Tab(id))))
-        .on_payload_drag_end(move |s: &mut State, how, tx| dragged_out(s, id, how, tx));
+        .on_payload_drag_start(move |s: &mut State, _, tx| s.tab_drag_started(id, tx))
+        .on_payload_drag_end(move |s: &mut State, how, tx| s.tab_drag_ended(id, how, tx))
+        .on_drag_end(move |s: &mut State, how, tx| s.tab_files_dropped(id, how, tx));
     if drop_before { row().center_y().gap(GAP).child(mark(true, k)).child(chip) } else { chip }
-}
-
-/// A tab let go outside every window gets one of its own, unless it already has one.
-fn dragged_out(s: &mut State, tab: TabId, how: PayloadDragOutcome, tx: &mut Tx) {
-    let PayloadDragOutcome::ReleasedOutside { screen } = how else { return };
-    let alone = s.windows.iter().any(|w| w.tabs.len() == 1 && w.tabs[0].id == tab);
-    if !alone {
-        s.open_window(Some(tab), screen, tx);
-    }
 }
 
 static PLUS: rune::Icon = rune::Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };

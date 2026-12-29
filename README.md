@@ -61,6 +61,12 @@ Web pages open with scripts and content from other sites off. The strip above a 
 Cmd-T and Cmd-W open and close tabs, Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
 
+A tab is also its file. Drop it on Finder or another app to copy or open the file there; rows of the file tree work the
+same way. Dropped on the desktop, or where nothing takes files, a tab gets a window of its own.
+
+The buttons at the right of a file let it fill the window (Shift-Cmd-M) or the whole screen (Shift-Cmd-F). Escape goes
+back.
+
 ## Side panel
 
 Favorites sit above the folder tree. Add one with the star on a row, from its menu, or by dragging it there.

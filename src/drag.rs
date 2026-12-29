@@ -1,0 +1,113 @@
+//! Dragging a tab. Over this app's windows and the desktop it stays a tab. Over another app's window it becomes the files
+//! in it, so that Finder, an editor or a chat can take them.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use rune::{DragItem, DragOutcome, PayloadDragOutcome, Tx};
+
+use crate::pane::Pane;
+use crate::window::{Place, TabId, WinId};
+use crate::{APP, State};
+
+unsafe extern "C" {
+    safe fn ab_over_other_app() -> bool;
+    safe fn ab_escape_down() -> bool;
+    fn ab_pointer(x: *mut f64, y: *mut f64);
+}
+
+/// The tab being dragged, for the thread that watches the pointer. 0 when there is none.
+static DRAGGED: AtomicU64 = AtomicU64::new(0);
+
+fn pointer() -> (f64, f64) {
+    let (mut x, mut y) = (0.0, 0.0);
+    // SAFETY: both point to live numbers.
+    unsafe { ab_pointer(&mut x, &mut y) };
+    (x, y)
+}
+
+/// A row of the file tree is the file itself everywhere outside this app.
+pub fn file_item(path: PathBuf) -> DragItem {
+    DragItem::new().file(path).files_only().within_app()
+}
+
+impl State {
+    fn tab_files(&self, tab: TabId) -> Vec<PathBuf> {
+        let Some(t) = self.windows.iter().flat_map(|w| &w.tabs).find(|t| t.id == tab) else { return Vec::new() };
+        t.layout.panes().into_iter().filter_map(|id| self.pane(*id).and_then(Pane::path).cloned()).collect()
+    }
+
+    /// Watches where the pointer goes, because Rune reports nothing between leaving a window and the drop.
+    pub fn tab_drag_started(&mut self, tab: TabId, tx: &Tx) {
+        DRAGGED.store(tab, Ordering::Relaxed);
+        self.dragged_tab = Some(tab);
+        let Some(app) = APP.get().cloned() else { return };
+        let Some(window) = self.handle(self.window_of(tx.window_key())) else { return };
+        thread::spawn(move || {
+            while DRAGGED.load(Ordering::Relaxed) == tab {
+                if ab_over_other_app() {
+                    app.update_window(&window, move |s, tx| s.hand_over(tab, tx));
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+        });
+    }
+
+    /// Turns the drag of a tab into one of its files.
+    fn hand_over(&mut self, tab: TabId, tx: &mut Tx) {
+        if tx.active_app_drag().is_none() || DRAGGED.load(Ordering::Relaxed) != tab {
+            return;
+        }
+        let files = self.tab_files(tab);
+        if !files.is_empty() {
+            tx.handoff_drag_out(files.into_iter().fold(DragItem::new(), DragItem::file).files_only().within_app());
+        }
+    }
+
+    pub fn tab_drag_ended(&mut self, tab: TabId, how: PayloadDragOutcome, tx: &mut Tx) {
+        DRAGGED.store(0, Ordering::Relaxed);
+        if how == PayloadDragOutcome::HandedOff {
+            return;
+        }
+        self.dragged_tab = None;
+        if let PayloadDragOutcome::ReleasedOutside { screen } = how {
+            self.tear_out(tab, screen.map_or(Place::Beside, Place::Pixels), tx);
+        }
+    }
+
+    /// The files of a tab were let go. Where nothing took them, the tab gets a window.
+    pub fn tab_files_dropped(&mut self, tab: TabId, how: DragOutcome, tx: &mut Tx) {
+        let untaken = matches!(how, DragOutcome::NotAccepted | DragOutcome::Cancelled) && !ab_escape_down();
+        if self.dragged_tab.take().is_some() && untaken {
+            self.tear_out(tab, Place::Points(pointer()), tx);
+        }
+    }
+
+    /// Gives a tab a window of its own, unless it already has one.
+    fn tear_out(&mut self, tab: TabId, at: Place, tx: &mut Tx) {
+        if !self.windows.iter().any(|w| w.tabs.len() == 1 && w.tabs[0].id == tab) {
+            self.open_window(Some(tab), at, tx);
+        }
+    }
+
+    /// The files that were dropped here are a tab of this app that came back.
+    pub fn take_dragged_tab(&mut self) -> Option<TabId> {
+        self.dragged_tab.take()
+    }
+
+    /// Files dropped on the strip of tabs get tabs there.
+    pub fn drop_files_on_strip(&mut self, w: WinId, files: &[PathBuf], at: usize) {
+        if let Some(tab) = self.take_dragged_tab() {
+            return self.move_tab(tab, w, at);
+        }
+        for (i, f) in files.iter().enumerate() {
+            self.load_in_tab(w, f);
+            if !f.is_dir() {
+                let new = self.win(w).active;
+                self.move_tab(new, w, at + i);
+            }
+        }
+    }
+}
