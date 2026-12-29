@@ -1,8 +1,12 @@
 [package]
-name = "viewer"
+name = "abplus"
 version = "0.1.0"
 edition = "2024"
 description = "Opens any file and shows what is in it"
+
+[[bin]]
+name = "abp"
+path = "src/main.rs"
 
 [features]
 # Rune's headless flags, such as `--snap out.png -- data.csv`. Not for the app people install.

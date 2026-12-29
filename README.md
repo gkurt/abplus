@@ -1,11 +1,12 @@
-# Viewer
+# AB+
 
-Opens any file and shows what is in it. A [Blood](https://blood-lang.org) core reads the file, and
+The universal recipient: opens any file and shows what is in it. A [Blood](https://blood-lang.org) core reads the file, and
 [Rune](https://github.com/anomalyco/rune) draws the window.
 
 ```sh
-./bundle.sh                       # builds dist/Viewer.app
-cargo run --release -- data.csv   # or without a bundle
+./bundle.sh                       # builds dist/AB+.app
+ln -s "$PWD/abp" ~/.local/bin/abp   # once, for the command
+abp data.csv
 ```
 
 You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command line tools. macOS only for now.

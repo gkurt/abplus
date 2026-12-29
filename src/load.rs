@@ -50,7 +50,7 @@ pub fn load(path: &Path, sheet: usize) -> Result<Loaded, String> {
 fn sips(path: &Path) -> Result<Vec<u8>, String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let out = env::temp_dir().join(format!("viewer-{}-{}.png", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let out = env::temp_dir().join(format!("abplus-{}-{}.png", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let args = ["-s".as_ref(), "format".as_ref(), "png".as_ref(), path.as_os_str(), "--out".as_ref(), out.as_os_str()];
     let png = run("/usr/bin/sips", args).and_then(|_| fs::read(&out).map_err(|_| "macOS can't read this picture".into()));
     let _ = fs::remove_file(&out);

@@ -354,7 +354,7 @@ fn menu(title: &str, keys: &str, action: fn(&mut State, &mut Tx)) -> MenuItem<St
 }
 
 fn main() {
-    // `viewer data.csv`, or `viewer --snap out.png -- data.csv` with Rune's own flags first.
+    // `abp data.csv`, or `abp --snap out.png -- data.csv` with Rune's own flags first.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
     *FIRST.lock().unwrap() = args.get(at).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from);
@@ -369,7 +369,7 @@ fn main() {
         }),
         poll: Some(|s: &mut State, _, tx: &mut Tx| s.poll(tx)),
         on_key: Some(on_key),
-        ..AppSpec::new("Viewer", (1100.0, 720.0), State::new, view::view)
+        ..AppSpec::new("AB+", (1100.0, 720.0), State::new, view::view)
     };
     App::new(spec)
         .on_open_files(|s, files, _| {

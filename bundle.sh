@@ -1,20 +1,20 @@
 #!/bin/sh
-# Builds dist/Viewer.app, signed for this Mac only.
+# Builds dist/AB+.app, signed for this Mac only.
 set -eu
 cd "$(dirname "$0")"
 cargo build --release
-app=dist/Viewer.app
+app="dist/AB+.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp target/release/viewer "$app/Contents/MacOS/viewer"
+cp target/release/abp "$app/Contents/MacOS/abp"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Viewer</string>
-  <key>CFBundleIdentifier</key><string>local.lab.viewer</string>
-  <key>CFBundleExecutable</key><string>viewer</string>
+  <key>CFBundleName</key><string>AB+</string>
+  <key>CFBundleIdentifier</key><string>local.lab.abplus</string>
+  <key>CFBundleExecutable</key><string>abp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
