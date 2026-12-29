@@ -231,9 +231,9 @@ pub fn Pkg.open(file: [u8]) -> Pkg fails { OfficeError } {
     opts.max_inflate_bytes = MAX_PART
     opts.max_inflated_bytes = 1_099_511_627_776
     opts.max_entries = 200_000
-    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => {
+    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { _e => {
         if has_prefix(file, 0, b"\xd0\xcf\x11\xe0") { fail OfficeError.Bad("it is locked with a password, or in an older format") }
-        fail OfficeError.Bad("it is damaged: ${std.text.show(e)}")
+        fail OfficeError.Bad("the file is damaged or cut short")
     } }
     Pkg { zip: move archive, opts, parts: [], read: 0 }
 }
