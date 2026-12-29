@@ -286,22 +286,23 @@ impl Body for Paper {
             out.push(
                 Button::new(format!("{zoom}%"))
                     .variant(ButtonVariant::Ghost)
-                    .help("Actual size (Cmd-0)")
+                    .help("Actual size")
+                    .shortcut(crate::keys::ACTUAL_SIZE)
                     .on_press(with(id, |p| p.command('0')))
                     .build(k)
                     .key("zoom-reset"),
             );
         }
         if width > 760.0 {
-            out.push(button(&ZOOM_OUT, "Smaller (Cmd-minus)").on_press(with(id, |p| p.command('-'))).build(k).key("zoom-out"));
-            out.push(button(&ZOOM_IN, "Larger (Cmd-plus)").on_press(with(id, |p| p.command('+'))).build(k).key("zoom-in"));
+            out.push(button(&ZOOM_OUT, "Smaller").shortcut(crate::keys::ZOOM_OUT).on_press(with(id, |p| p.command('-'))).build(k).key("zoom-out"));
+            out.push(button(&ZOOM_IN, "Larger").shortcut(crate::keys::ZOOM_IN).on_press(with(id, |p| p.command('+'))).build(k).key("zoom-in"));
         }
         if self.slides.is_empty() {
             return out;
         }
         if width > 620.0 {
-            out.push(button(&UP, "Previous slide (Left arrow)").on_press(with(id, |p| p.step(-1))).build(k).key("slide-back"));
-            out.push(button(&DOWN, "Next slide (Right arrow)").on_press(with(id, |p| p.step(1))).build(k).key("slide-next"));
+            out.push(button(&UP, "Previous slide").shortcut("←").on_press(with(id, |p| p.step(-1))).build(k).key("slide-back"));
+            out.push(button(&DOWN, "Next slide").shortcut("→").on_press(with(id, |p| p.step(1))).build(k).key("slide-next"));
         }
         if self.slides.iter().any(|s| !s.notes.is_empty()) {
             let help = if self.notes { "Hide the speaker notes" } else { "Show the speaker notes" };

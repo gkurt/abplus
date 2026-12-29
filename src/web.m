@@ -422,6 +422,12 @@ void web_find(void *web, const char *text, bool backwards) {
     }];
 }
 
+/// Lets what is behind the page through where it paints nothing. There is no public name for this on macOS.
+void web_clear(void *web) {
+    WKWebView *view = ((__bridge AbWeb *)web)->view;
+    if ([view respondsToSelector:NSSelectorFromString(@"_setDrawsBackground:")]) [view setValue:@NO forKey:@"drawsBackground"];
+}
+
 void web_shown(void *web, bool on) {
     AbWeb *w = (__bridge AbWeb *)web;
     w->view.hidden = !on;

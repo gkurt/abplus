@@ -70,6 +70,7 @@ unsafe extern "C" {
     fn web_find(web: *mut c_void, text: *const c_char, backwards: bool);
     fn web_shown(web: *mut c_void, on: bool);
     fn web_state(web: *mut c_void, out: *mut Now);
+    fn web_clear(web: *mut c_void);
     fn web_close(web: *mut c_void);
 }
 
@@ -111,6 +112,16 @@ impl Web {
             web_help(self.raw, helper.as_ptr(), zooms);
             web_load(self.raw, false, false);
         }
+    }
+
+    /// Loads the page as it is.
+    pub fn load(&self) {
+        unsafe { web_load(self.raw, false, false) };
+    }
+
+    /// Shows what is behind the page where it paints nothing.
+    pub fn clear(&self) {
+        unsafe { web_clear(self.raw) };
     }
 
     /// Runs `script` where the helper runs.
@@ -417,15 +428,16 @@ impl Body for Page {
             out.push(
                 Button::new(format!("{zoom}%"))
                     .variant(ButtonVariant::Ghost)
-                    .help("Actual size (Cmd-0)")
+                    .help("Actual size")
+                    .shortcut(crate::keys::ACTUAL_SIZE)
                     .on_press(with(id, |p| p.command('0')))
                     .build(k)
                     .key("zoom-reset"),
             );
         }
         if width > 760.0 {
-            out.push(button(&ZOOM_OUT, "Smaller (Cmd-minus)").on_press(with(id, |p| p.command('-'))).build(k).key("zoom-out"));
-            out.push(button(&ZOOM_IN, "Larger (Cmd-plus)").on_press(with(id, |p| p.command('+'))).build(k).key("zoom-in"));
+            out.push(button(&ZOOM_OUT, "Smaller").shortcut(crate::keys::ZOOM_OUT).on_press(with(id, |p| p.command('-'))).build(k).key("zoom-out"));
+            out.push(button(&ZOOM_IN, "Larger").shortcut(crate::keys::ZOOM_IN).on_press(with(id, |p| p.command('+'))).build(k).key("zoom-in"));
         }
         if width > 560.0 {
             let help = if self.scripts { "Scripts are on. Turn them off" } else { "Scripts are off. Turn them on" };
@@ -434,7 +446,7 @@ impl Body for Page {
             out.push(button(&GLOBE, help).pressed(self.remote).on_press(with(id, |p| p.allow(p.scripts, !p.remote))).build(k).key("remote"));
         }
         if self.in_place && width > 480.0 {
-            out.push(button(&RELOAD, "Reload (Cmd-R)").on_press(with(id, |p| p.command('r'))).build(k).key("reload"));
+            out.push(button(&RELOAD, "Reload").shortcut("cmd+r").on_press(with(id, |p| p.command('r'))).build(k).key("reload"));
         }
         out
     }

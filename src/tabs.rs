@@ -7,7 +7,7 @@ use rune_kit::{Button, IconButton, Kit};
 use crate::load::file_name;
 use crate::view::panel_button;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State};
+use crate::{Dragged, State, keys};
 
 pub const STRIP: f32 = 44.0;
 const TAB_H: f32 = 30.0;
@@ -32,8 +32,9 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
         let at = ((x + (each + GAP) / 2.0) / (each + GAP)).max(0.0) as usize;
         at.min(s.win(w).tabs.len())
     };
-    let tabs =
-        tabs.child(mark(end, k)).child(IconButton::new(&PLUS).help("New tab").on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
+    let tabs = tabs
+        .child(mark(end, k))
+        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
     // The room after the tabs takes drops too.
     let lane = row()
         .key("lane")
@@ -109,7 +110,12 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .hover_group()
         .child(text(name.clone()).font(k.ty.text_small).color(ink).grow(1.0).min_w(0.0).truncate_middle());
     if width > 70.0 || active {
-        let close = IconButton::new(k.glyph.close).label("Close tab").on_press(move |s: &mut State| s.close_tab(w, id)).build(k).key("close");
+        let close = IconButton::new(k.glyph.close)
+            .help("Close tab")
+            .shortcut(keys::CLOSE_TAB)
+            .on_press(move |s: &mut State| s.close_tab(w, id))
+            .build(k)
+            .key("close");
         chip = chip.child(if active { close } else { close.group_opacity(0.0, 1.0) });
     }
     chip = if active { chip.fill(k.c.page).border(1.0, k.c.border_base) } else { chip.hover_fill(k.c.page) };

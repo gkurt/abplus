@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="240" height="160">
+  <style>
+    .turn { transform-origin: 70px 80px; animation: turn 2s linear infinite }
+    @keyframes turn { to { transform: rotate(360deg) } }
+  </style>
+  <rect class="turn" x="40" y="50" width="60" height="60" rx="8" fill="#009fff"/>
+  <circle cx="170" cy="80" r="20" fill="#ff5a5f">
+    <animate attributeName="r" values="12;34;12" dur="1.6s" repeatCount="indefinite"/>
+  </circle>
+  <text x="120" y="150" text-anchor="middle" font-family="Helvetica" font-size="12" fill="#888">moves in two ways</text>
+</svg>

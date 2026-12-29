@@ -1,0 +1,18 @@
+//! Shortcuts that both a menu and a tooltip name.
+
+pub const SETTINGS: &str = "cmd+,";
+pub const NEW_TAB: &str = "cmd+t";
+pub const CLOSE_TAB: &str = "cmd+w";
+pub const CLOSE_PANEL: &str = "cmd+shift+w";
+pub const OPEN: &str = "cmd+o";
+pub const OPEN_LAST: &str = "cmd+shift+e";
+pub const TERMINAL: &str = "cmd+ctrl+t";
+pub const SIDE: &str = "cmd+b";
+pub const THEME: &str = "cmd+shift+l";
+pub const MAXIMIZE: &str = "cmd+shift+m";
+pub const FULL_SCREEN: &str = "cmd+shift+f";
+pub const ACTUAL_SIZE: &str = "cmd+0";
+/// Alone, as Cmd-1 is left for tabs.
+pub const WHOLE_SIZE: &str = "1";
+pub const ZOOM_IN: &str = "cmd+=";
+pub const ZOOM_OUT: &str = "cmd+-";

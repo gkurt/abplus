@@ -332,7 +332,7 @@ fn look_up(file: &Path, text: bool, last: Option<&Path>) -> (Vec<Raw>, Vec<Raw>)
     (rank(&all, &groups, last), terminals)
 }
 
-fn app_icon(app: &Path) -> Pixels {
+pub fn app_icon(app: &Path) -> Pixels {
     let side = ICON as usize * 2;
     let mut rgba = vec![0; side * side * 4];
     // SAFETY: the buffer holds `side` rows of `side` pixels.
@@ -513,7 +513,7 @@ fn choose(s: &mut State, pane: PaneId, tx: &mut Tx) {
     });
 }
 
-fn picture(p: &Pixels) -> El {
+pub fn picture(p: &Pixels) -> El {
     el().size(ICON, ICON).pixels(p).a11y_hidden()
 }
 
@@ -598,9 +598,20 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
         let help = format!("Open in {}", a.raw.name);
         let press = move |s: &mut State| open_last(s, pane);
         let main = if width >= 900.0 {
-            Button::new(&a.raw.name).variant(ButtonVariant::Ghost).leading(picture(&a.icon)).help(help).on_press(press).build(k)
+            Button::new(&a.raw.name)
+                .variant(ButtonVariant::Ghost)
+                .leading(picture(&a.icon))
+                .help(help)
+                .shortcut(crate::keys::OPEN_LAST)
+                .on_press(press)
+                .build(k)
         } else {
-            IconButton::from_el(picture(&a.icon)).variant(IconButtonVariant::Ghost).help(help).on_press(press).build(k)
+            IconButton::from_el(picture(&a.icon))
+                .variant(IconButtonVariant::Ghost)
+                .help(help)
+                .shortcut(crate::keys::OPEN_LAST)
+                .on_press(press)
+                .build(k)
         };
         both = both.child(main.key(format!("open-in-main-{pane}"))).child(el().w(1.0).h(16.0).fill(k.c.border_base));
     }

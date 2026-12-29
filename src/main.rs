@@ -1,5 +1,6 @@
 //! Opens any file and shows what is in it. The Blood core reads the file, this draws it with Rune.
 
+mod access;
 mod archive;
 mod code;
 mod core;
@@ -8,12 +9,14 @@ mod drag;
 mod files;
 mod finder;
 mod icons;
+mod keys;
 mod live;
 mod load;
 mod media;
 mod office;
 mod openin;
 mod pane;
+mod picture;
 mod preferences;
 mod session;
 mod settings;
@@ -25,8 +28,8 @@ mod web;
 mod window;
 
 use std::any::Any;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,12 +39,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
-use rune_kit::{DockDropTarget, DockEdge, SortDir};
+use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 
 use crate::core::{Kind, Sort};
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Pdf, next_version};
-use crate::settings::{Defaults, Settings};
+use crate::settings::{Defaults, Settings, Theme};
 use crate::viewer::{Body, Viewer};
 use crate::window::{TabId, Win, WinId};
 
@@ -82,7 +85,10 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
-    Defaults(Defaults),
+    Defaults {
+        now: Defaults,
+        icons: HashMap<PathBuf, Pixels>,
+    },
     DefaultsSet {
         failed: Vec<(String, String)>,
         now: Defaults,
@@ -120,6 +126,16 @@ pub struct State {
     listing: usize,
     pub settings: Settings,
     pub defaults: Option<Defaults>,
+    /// The icons of the apps in `defaults`.
+    pub app_icons: HashMap<PathBuf, Pixels>,
+    /// macOS lets AB+ read every file. Looked at while the settings show.
+    pub full_access: bool,
+    /// Whether the window is dark now, which the system can decide.
+    pub dark: Cell<bool>,
+    /// The person wants less motion.
+    pub still: Cell<bool>,
+    /// For handlers of a picture that is gone.
+    pub no_zoom: ImageZoom,
     /// A change of default apps is under way.
     pub changing: bool,
     pub change_result: Option<String>,
@@ -165,6 +181,11 @@ impl State {
             listing: 0,
             settings,
             defaults: None,
+            app_icons: HashMap::new(),
+            full_access: false,
+            dark: Cell::new(false),
+            still: Cell::new(false),
+            no_zoom: ImageZoom::new(),
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
@@ -431,7 +452,10 @@ impl State {
             Done::Apps { key, found } => self.apps.arrived(key, found),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
-            Done::Defaults(now) => self.defaults = Some(now),
+            Done::Defaults { now, icons } => {
+                self.defaults = Some(now);
+                self.app_icons = icons;
+            }
             Done::DefaultsSet { failed, now } => {
                 self.changing = false;
                 self.change_result = Some(match &failed[..] {
@@ -608,8 +632,25 @@ impl State {
         let open = win.settings_open;
         self.change_result = None;
         if open {
-            self.work(|| Done::Defaults(settings::defaults()));
+            self.look_at_system();
         }
+    }
+
+    /// Asks macOS again for what the settings screen shows of it.
+    fn look_at_system(&mut self) {
+        self.full_access = access::is_full();
+        self.work(|| {
+            let now = settings::defaults();
+            let apps: BTreeSet<&PathBuf> = now.values().collect();
+            let icons = apps.into_iter().map(|a| (a.clone(), openin::app_icon(a))).collect();
+            Done::Defaults { now, icons }
+        });
+    }
+
+    /// Goes from dark to light or back, whatever the system has.
+    pub fn toggle_theme(&mut self) {
+        self.settings.theme = if self.dark.get() { Theme::Light } else { Theme::Dark };
+        self.save_settings();
     }
 
     /// Saves shortly after the last change, so that dragging a divider writes once.
@@ -695,8 +736,11 @@ impl State {
     }
 
     /// Runs before each frame of each window.
-    fn poll(&mut self, tx: &mut Tx) -> bool {
+    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.absorb();
+        for body in self.panes.iter_mut().filter_map(|p| p.open.as_mut()?.body.as_mut()) {
+            changed |= body.frame(now, tx);
+        }
         // The first window goes on polling after it has closed, and has nothing to show then.
         let key = tx.window_key().unwrap_or(window::MAIN);
         let Some(w) = self.windows.iter().find(|w| w.key == key).map(|w| w.id) else { return changed };
@@ -747,8 +791,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    s.poll(tx)
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    s.poll(now, tx)
 }
 
 /// Files can have changed while another app was in front.
@@ -757,6 +801,10 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
         let w = s.window_of(tx.window_key());
         s.front = w;
         s.refresh(w);
+        // The person may come back from System Settings.
+        if s.windows.iter().any(|w| w.settings_open) && !s.changing {
+            s.look_at_system();
+        }
     }
 }
 
@@ -835,15 +883,15 @@ fn main() {
     .on_close(window::on_close)
     .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
     .on_placement(window::on_placement)
-    .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {
+    .menu_item(menu("", "Settings…", keys::SETTINGS, |s, tx| {
         let w = here(s, tx);
         s.toggle_settings(w);
     }))
     .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
         s.open_window(None, window::Place::Beside, tx);
     }))
-    .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
-    .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
+    .menu_item(menu("File", "New Tab", keys::NEW_TAB, |s, tx| s.new_tab(here(s, tx))))
+    .menu_item(menu("File", "Open…", keys::OPEN, |s, tx| {
         let w = here(s, tx);
         s.choose(w, tx);
     }))
@@ -852,8 +900,8 @@ fn main() {
         let w = here(s, tx);
         s.choose_folder(w, tx);
     }))
-    .menu_item(menu("File", "Open in Last App", "cmd+shift+e", |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
-    .menu_item(menu("File", "Open Folder in Terminal", "cmd+ctrl+t", |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
+    .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
+    .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
     .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
         let w = here(s, tx);
         s.step(w, 1);
@@ -862,20 +910,21 @@ fn main() {
         let w = here(s, tx);
         s.step(w, -1);
     }))
-    .menu_item(menu("File", "Close Tab", "cmd+w", |s, tx| {
+    .menu_item(menu("File", "Close Tab", keys::CLOSE_TAB, |s, tx| {
         let w = here(s, tx);
         s.close_tab(w, s.win(w).active);
     }))
-    .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| {
+    .menu_item(menu("File", "Close Panel", keys::CLOSE_PANEL, |s, tx| {
         let w = here(s, tx);
         s.close_pane(s.focused(w));
     }))
-    .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, tx| s.toggle_panel(here(s, tx))))
-    .menu_item(menu("View", "Maximize or Restore", "cmd+shift+m", |s, tx| {
+    .menu_item(menu("View", "Show or Hide Files", keys::SIDE, |s, tx| s.toggle_panel(here(s, tx))))
+    .menu_item(menu("View", "Light or Dark", keys::THEME, |s, _| s.toggle_theme()))
+    .menu_item(menu("View", "Maximize or Restore", keys::MAXIMIZE, |s, tx| {
         let w = here(s, tx);
         s.toggle_solo(w, s.focused(w));
     }))
-    .menu_item(menu("View", "File in Full Screen", "cmd+shift+f", |s, tx| {
+    .menu_item(menu("View", "File in Full Screen", keys::FULL_SCREEN, |s, tx| {
         let w = here(s, tx);
         let on = s.win(w).full;
         s.toggle_full(w, s.focused(w), on, tx);

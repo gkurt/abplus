@@ -10,9 +10,9 @@ use std::{env, fs, process};
 
 use rune::{Image, ImageCache, PdfPreview, SvgRasterOptions};
 
-use crate::archive;
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
+use crate::{archive, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -104,6 +104,9 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Kind::Image if out.info.format == "SVG" => svg_fonts(),
         Kind::Pdf => out.pdf = Some(PdfPreview::open(out.doc.file().into()).map_err(|e| e.to_string())?),
         _ => {}
+    }
+    if viewer == Viewer::Picture {
+        out.make = Some(picture::make((out.info.format == "SVG").then(|| out.doc.file().to_vec())));
     }
     Ok(out)
 }

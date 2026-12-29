@@ -11,7 +11,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, Te
 use crate::files::{self, Entry, Kind, RowMenu, home, id};
 use crate::icons;
 use crate::load::file_name;
-use crate::view::{notice, panel_button};
+use crate::view::{notice, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{Done, Dragged, State};
 
@@ -71,7 +71,9 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .pr(8.0)
         .center_y()
         .justify_end()
+        .gap(2.0)
         .window_drag()
+        .child(theme_button(k))
         .child(panel_button(w, k));
     let mut out = col()
         .key("side")
@@ -408,6 +410,7 @@ fn foot(s: &State, w: WinId, k: &Kit) -> El {
     let gear = IconButton::new(&GEAR)
         .variant(IconButtonVariant::Ghost)
         .help("Settings")
+        .shortcut(crate::keys::SETTINGS)
         .pressed(win.settings_open)
         .on_press(move |s: &mut State| s.toggle_settings(w));
     row()

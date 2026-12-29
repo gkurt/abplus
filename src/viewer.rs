@@ -193,6 +193,11 @@ pub trait Body: Any {
         false
     }
 
+    /// Runs before each frame of a window, for what moves by itself. Returns whether to draw again.
+    fn frame(&mut self, _now: f64, _tx: &mut Tx) -> bool {
+        false
+    }
+
     /// Waits for a worker, which headless runs then wait for too.
     fn busy(&self) -> bool {
         false

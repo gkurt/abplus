@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use rune::tok::type_;
-use rune::{Align, Cx, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{
     Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit, Markdown, SegmentedControl, Select, SelectAppearance,
     SplitPane, Table, TableColumn, TableState, TextInput, root,
@@ -17,7 +17,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, finder, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, finder, keys, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -29,6 +29,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Theme::Light => false,
         Theme::Dark => true,
     });
+    s.dark.set(k.dark);
+    s.still.set(cx.system_reduced_motion());
+    // Drawn here instead of by macOS, which waits longer and can't be told to hurry.
+    cx.help_look(help_look(&k));
     let w = s.window_of(cx.window_key());
     let (width, height) = cx.window_size();
     let inset = cx.titlebar_inset();
@@ -63,6 +67,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     layer.extend(finder::view(s, w, &k));
     root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer)
+}
+
+fn help_look(k: &Kit) -> HelpLook {
+    HelpLook::system(k.dark)
+        .font(k.ty.text_xsmall)
+        .radius(6.0)
+        .padding(8.0, 5.0)
+        .max_width(Some(360.0))
+        .delay(0.15)
+        .skip_delay(0.6)
+        .fade(0.08, 0.05, 1.0)
 }
 
 /// The open files side by side. `area` is where they go in the window.
@@ -134,7 +149,6 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             (Some(b), _) => b.view(s, p, k),
             (_, Viewer::Table) if o.info.columns.is_empty() => message("This file is empty.", k),
             (_, Viewer::Table) => table(s, p, o, k),
-            (_, Viewer::Picture) => picture(o, k),
             (_, Viewer::Pages) => pages(id, o, k),
             (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(o, k),
             _ => lines(p, o, k),
@@ -247,11 +261,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     if p.open.is_some() {
         let solo = tab.and_then(Tab::solo).is_some();
         let full = full && s.win(w).full;
-        let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
+        let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
         let mut size = row().key("size").shrink_by(0.0).gap(2.0);
         if !full {
             size = size.child(
-                button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" })
+                button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" }, keys::MAXIMIZE)
                     .on_press(move |s: &mut State| s.toggle_solo(w, id))
                     .build(k)
                     .key("maximize"),
@@ -259,7 +273,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         }
         if width >= 420.0 {
             size = size.child(
-                button(if full { &LEAVE_FULL } else { &FULL }, if full { "Exit full screen" } else { "Full screen" })
+                button(if full { &LEAVE_FULL } else { &FULL }, if full { "Exit full screen" } else { "Full screen" }, keys::FULL_SCREEN)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_full(w, id, full, tx))
                     .build(k)
                     .key("full-screen"),
@@ -269,7 +283,12 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     }
     if several && tab.and_then(Tab::solo).is_none() {
         bar = bar.child(
-            IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State| s.close_pane(id)).build(k).key(format!("close-{id}")),
+            IconButton::new(k.glyph.close)
+                .help("Close panel")
+                .shortcut(keys::CLOSE_PANEL)
+                .on_press(move |s: &mut State| s.close_pane(id))
+                .build(k)
+                .key(format!("close-{id}")),
         );
     }
     col().w_full().child(bar).children(below)
@@ -297,8 +316,33 @@ static LEAVE_FULL: Icon = Icon {
 };
 
 pub fn panel_button(w: WinId, k: &Kit) -> El {
-    IconButton::new(&SIDEBAR).help("Show or hide files").on_press(move |s: &mut State| s.toggle_panel(w)).build(k).key("panel-toggle")
+    IconButton::new(&SIDEBAR)
+        .help("Show or hide files")
+        .shortcut(keys::SIDE)
+        .on_press(move |s: &mut State| s.toggle_panel(w))
+        .build(k)
+        .key("panel-toggle")
 }
+
+pub fn theme_button(k: &Kit) -> El {
+    IconButton::new(if k.dark { &SUN } else { &MOON })
+        .help(if k.dark { "Light theme" } else { "Dark theme" })
+        .shortcut(keys::THEME)
+        .on_press(|s: &mut State| s.toggle_theme())
+        .build(k)
+        .key("theme-toggle")
+}
+
+static SUN: Icon = Icon {
+    name: "ab-sun",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="2.75" stroke="currentColor" fill="none"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.46 4.46M11.54 11.54L12.6 12.6M3.4 12.6L4.46 11.54M11.54 4.46L12.6 3.4" stroke="currentColor" stroke-linecap="round" fill="none"/>"#,
+};
+static MOON: Icon = Icon {
+    name: "ab-moon",
+    view: 16.0,
+    body: r#"<path d="M13.5 9.6A5.75 5.75 0 0 1 6.4 2.5A5.75 5.75 0 1 0 13.5 9.6Z" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
+};
 
 fn open(s: &State, id: PaneId) -> Option<&Open> {
     s.pane(id)?.open.as_ref()
@@ -334,7 +378,7 @@ fn summary(p: &Pane) -> String {
     if let Some(pdf) = &o.pdf {
         out += &format!("  ·  {}", count(pdf.count, "page"));
     }
-    if let Some([w, h]) = o.image.as_ref().and_then(|i| i.size()) {
+    if let Some([w, h]) = o.image.as_ref().and_then(|i| i.size()).filter(|_| o.info.format != "SVG") {
         out += &format!("  ·  {w} × {h}");
     }
     out += &format!("  ·  {size}");
@@ -507,23 +551,6 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
                 )
                 .virtual_rows_version(o.version),
         )
-}
-
-fn picture(o: &Open, k: &Kit) -> El {
-    let Some(image) = &o.image else { return message("This picture can't be shown.", k) };
-    if let Some(e) = image.error() {
-        return message(&format!("This picture can't be shown: {e}"), k);
-    }
-    // Small pictures keep their size, large ones shrink to fit.
-    let [w, h] = image.size().unwrap_or([1, 1]).map(|v| v as f32);
-    col()
-        .key("picture")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(16.0)
-        .center()
-        .child(el().key("pixels").w_full().h_full().max_w(w).max_h(h).pixels_fit(image.pixels(), SurfaceFit::Fit))
 }
 
 fn markdown(o: &Open, k: &Kit) -> El {

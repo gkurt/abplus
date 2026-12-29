@@ -633,15 +633,16 @@ impl Playing {
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         let playing = self.clip.is_playing();
         let mut out = row().key("buttons").w_full().h(32.0).gap(4.0).center_y().child(
-            button(if playing { &PAUSE } else { &PLAY }, if playing { "Pause (Space)" } else { "Play (Space)" })
+            button(if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" })
+                .shortcut("Space")
                 .on_press(with(id, Playing::toggle))
                 .build(k)
                 .key("play"),
         );
         if !self.clip.is_audio() && width > 420.0 {
             out = out
-                .child(button(&BACK, "Previous frame (comma)").on_press(with(id, |p| p.step(-1))).build(k).key("frame-back"))
-                .child(button(&FORWARD, "Next frame (period)").on_press(with(id, |p| p.step(1))).build(k).key("frame-forward"));
+                .child(button(&BACK, "Previous frame").shortcut(",").on_press(with(id, |p| p.step(-1))).build(k).key("frame-back"))
+                .child(button(&FORWARD, "Next frame").shortcut(".").on_press(with(id, |p| p.step(1))).build(k).key("frame-forward"));
         }
         // The exact time matters when going frame by frame.
         let exact = !self.clip.is_audio() && !playing && self.time() > 0.0;
@@ -662,7 +663,8 @@ impl Playing {
             );
         }
         out = out.child(
-            button(&LOOP, "Repeat (L)")
+            button(&LOOP, "Repeat")
+                .shortcut("L")
                 .pressed(self.clip.looping())
                 .on_press(with(id, |p| p.clip.set_looping(!p.clip.looping())))
                 .build(k)
@@ -671,7 +673,8 @@ impl Playing {
         if self.clip.has_sound() != Some(false) {
             let silent = self.level() <= 0.0;
             out = out.child(
-                button(if silent { &MUTED } else { &SPEAKER }, if silent { "Unmute (M)" } else { "Mute (M)" })
+                button(if silent { &MUTED } else { &SPEAKER }, if silent { "Unmute" } else { "Mute" })
+                    .shortcut("M")
                     .on_press(with(id, Playing::mute))
                     .build(k)
                     .key("mute"),

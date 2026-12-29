@@ -1,14 +1,16 @@
 //! The settings screen.
 
 use rune::tok::type_;
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, col, el, icon as glyph, row, text};
 use rune_kit::{Button, Kit, SegmentedControl, Switch};
 
-use crate::State;
+use std::path::PathBuf;
+
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::view::{BAR, notice};
 use crate::window::WinId;
+use crate::{State, access};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let bar = row()
@@ -20,7 +22,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .center_y()
         .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
         .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
-    let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(defaults(s, k)).child(looks(s, w, k));
+    let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(looks(s, w, k)).child(file_access(s, w, k)).child(defaults(s, k));
     col()
         .key("settings-page")
         .w_full()
@@ -70,38 +72,96 @@ fn defaults(s: &State, k: &Kit) -> El {
         None => format!("AB+ opens {have} of {all} types."),
     };
     out = out.child(text(state).key("default-state").font(k.ty.text_small).color(k.c.text_base).wrap().w_full().role("status"));
+    let icon = |app: Option<&PathBuf>| match app.and_then(|a| s.app_icons.get(a)) {
+        Some(p) => el().size(14.0, 14.0).pixels(p).a11y_hidden(),
+        None => el().size(14.0, 14.0).radius(4.0).border(1.0, k.c.border_base).a11y_hidden(),
+    };
     for (i, Group { name, extensions, .. }) in GROUPS.iter().enumerate() {
-        let missing = extensions.iter().filter(|e| !ours(e)).count();
+        let have = extensions.iter().filter(|e| ours(e)).count();
         let mut chips = row().w_full().flex_wrap().gap(6.0);
         for ext in *extensions {
-            let other = now.get(*ext).filter(|a| **a != app).map(|a| file_name(a).trim_end_matches(".app").to_owned());
-            let help = match &other {
-                Some(a) => format!("Opens in {a}"),
-                None if ours(ext) => "Opens in AB+".into(),
+            let opens = now.get(*ext);
+            let help = match opens {
+                Some(a) => format!("Opens in {}", file_name(a).trim_end_matches(".app")),
                 None => "No default app".into(),
             };
-            let (ink, fill) = if ours(ext) { (k.c.text_base, k.c.surface_raised) } else { (k.c.text_muted, k.c.bg_base) };
-            chips =
-                chips.child(row().key(*ext).px(8.0).py(3.0).radius(6.0).fill(fill).help(help).child(text(*ext).font(k.ty.text_xsmall).color(ink)));
+            let chip =
+                row().key(*ext).h(24.0).pl(5.0).pr(8.0).gap(5.0).center_y().radius(6.0).label(format!("{ext}. {help}")).help(help).child(icon(opens));
+            chips = chips.child(if ours(ext) {
+                chip.fill(k.alpha(k.c.text_accent, 0.16))
+                    .border(1.0, k.alpha(k.c.text_accent, 0.5))
+                    .child(text(*ext).font(k.ty.text_xsmall_medium).color(k.c.text_base))
+                    .child(glyph(&rune_kit::glyphs::CHECK, 12.0).color(k.c.text_accent).a11y_hidden())
+            } else {
+                chip.fill(k.c.bg_base).border(1.0, k.c.border_muted).child(text(*ext).font(k.ty.text_xsmall).color(k.c.text_muted))
+            });
         }
-        out = out.child(
-            col()
-                .key(format!("group-{i}"))
-                .w_full()
-                .gap(6.0)
-                .child(
-                    row().w_full().center_y().gap(8.0).child(text(*name).font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0)).child(
-                        Button::new(if missing == 0 { "Set" } else { "Use AB+" })
-                            .disabled(s.changing || missing == 0)
-                            .on_press(move |s: &mut State| s.become_default(GROUPS[i].extensions.to_vec()))
-                            .build(k)
-                            .key(format!("default-{i}")),
-                    ),
-                )
-                .child(chips),
-        );
+        let all = have == extensions.len();
+        let state = match have {
+            0 => "None open in AB+".into(),
+            _ if all => "All open in AB+".into(),
+            n => format!("{n} of {} open in AB+", extensions.len()),
+        };
+        let title = row()
+            .grow(1.0)
+            .gap(8.0)
+            .items_baseline()
+            .child(text(*name).font(k.ty.text_small_medium).color(k.c.text_base))
+            .child(text(state).key("state").font(k.ty.text_xsmall).color(k.c.text_muted));
+        let mut head = row().w_full().h(28.0).center_y().gap(8.0).child(title);
+        if !all {
+            head = head.child(
+                Button::new("Use AB+")
+                    .disabled(s.changing)
+                    .on_press(move |s: &mut State| s.become_default(GROUPS[i].extensions.to_vec()))
+                    .build(k)
+                    .key(format!("default-{i}")),
+            );
+        }
+        out = out.child(col().key(format!("group-{i}")).w_full().gap(6.0).child(head).child(chips));
     }
     out
+}
+
+fn file_access(s: &State, w: WinId, k: &Kit) -> El {
+    let (state, more) = if s.full_access {
+        ("AB+ has full access", "It can read every file that you can.")
+    } else {
+        (
+            "macOS asks for each folder",
+            "With full access, AB+ can read every file that you can, and macOS stops asking. Turn on AB+ in the list that opens, or add it with the + button there. Then quit AB+ and open it again.",
+        )
+    };
+    let mark = if s.full_access {
+        glyph(&rune_kit::glyphs::CHECK, 16.0).color(k.c.text_accent)
+    } else {
+        glyph(&rune_kit::glyphs::LOCK, 16.0).color(k.c.text_muted)
+    };
+    col().key("access").w_full().gap(12.0).child(heading("File access", k)).child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .items_start()
+            .child(row().h(20.0).center_y().child(mark.a11y_hidden()))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(text(state).key("state").font(k.ty.text_small_medium).color(k.c.text_base).role("status"))
+                    .child(text(more).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full()),
+            )
+            .child(
+                Button::new(if s.full_access { "Change…" } else { "Allow full access…" })
+                    .on_press(move |s: &mut State| {
+                        if let Err(e) = access::open_settings() {
+                            s.win_mut(w).files.error = Some(e);
+                        }
+                    })
+                    .build(k)
+                    .key("full-access"),
+            ),
+    )
 }
 
 fn looks(s: &State, w: WinId, k: &Kit) -> El {
