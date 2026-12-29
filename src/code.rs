@@ -334,7 +334,9 @@ impl Code {
             .color(look.ink)
             .color_spans_shared(spans)
             .text_highlights(marks)
-            .selectable(true);
+            .selectable(true)
+            .selection_color(crate::view::selection());
+        code = crate::links::on(code, &self.text.all[r.start as usize..r.end as usize], id, look.link);
         // The rows of a long line are already as wide as the panel.
         if self.wrap && self.text.range(line).len() <= LONG {
             code = code.wrap_anywhere().min_w(0.0).shrink();
@@ -399,6 +401,7 @@ struct Look {
     theme: SyntaxTheme,
     mono: rune::TextStyle,
     ink: rune::Color,
+    link: rune::Color,
     faint: rune::Color,
     page: rune::Color,
     chip: rune::Color,
@@ -425,6 +428,7 @@ impl Body for Code {
             theme: SyntaxTheme::from_kit(k),
             mono: k.ty.mono,
             ink: k.c.text_base,
+            link: k.c.text_accent,
             faint: k.c.text_faint,
             page: k.c.bg_base,
             chip: k.c.text_base.alpha(0.14),

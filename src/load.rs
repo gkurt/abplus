@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Arc, Once};
 use std::{env, fs, process};
 
-use rune::{Image, ImageCache, PdfPreview, SvgRasterOptions};
+use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
@@ -19,7 +19,6 @@ pub struct Loaded {
     pub info: Info,
     /// A PNG of a picture in a format that Rune can't decode itself.
     converted: Option<Vec<u8>>,
-    pub pdf: Option<PdfPreview>,
     /// The file's size on disk. The document can hold a converted copy.
     pub size: usize,
     pub viewer: Viewer,
@@ -53,7 +52,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let choices = viewer::choices(&info, &name);
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
-    let mut out = Loaded { doc, info, converted: None, pdf: None, size, viewer, choices, make: None };
+    let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
     if viewer == Viewer::Archive {
         let own = match out.doc.text()? {
             Cow::Owned(own) => Some(own),
@@ -70,8 +69,8 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let mode = match viewer {
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Slides | Viewer::Document => Mode::Text,
-        // A player reads the file itself, so its bytes need no list of lines.
-        Viewer::Hex | Viewer::Media => Mode::Hex,
+        // macOS reads these itself, so their bytes need no list of lines.
+        Viewer::Hex | Viewer::Media | Viewer::Pages => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
@@ -102,7 +101,6 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             out.info = Info { format, note: "Only the text is shown, without its layout.".into(), ..out.doc.info()? };
         }
         Kind::Image if out.info.format == "SVG" => svg_fonts(),
-        Kind::Pdf => out.pdf = Some(PdfPreview::open(out.doc.file().into()).map_err(|e| e.to_string())?),
         _ => {}
     }
     if viewer == Viewer::Picture {

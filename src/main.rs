@@ -10,12 +10,14 @@ mod files;
 mod finder;
 mod icons;
 mod keys;
+mod links;
 mod live;
 mod load;
 mod media;
 mod office;
 mod openin;
 mod pane;
+mod pdf;
 mod picture;
 mod preferences;
 mod session;
@@ -38,12 +40,12 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
+use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, Pixels, TextEdit, Tx, Waker};
 use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 
 use crate::core::{Kind, Sort};
 use crate::load::Loaded;
-use crate::pane::{Open, Pane, PaneId, Pdf, next_version};
+use crate::pane::{Open, Pane, PaneId, next_version};
 use crate::settings::{Defaults, Settings, Theme};
 use crate::viewer::{Body, Viewer};
 use crate::window::{TabId, Win, WinId};
@@ -70,12 +72,6 @@ pub enum Done {
         pane: PaneId,
         ticket: u64,
         shown: Result<usize, String>,
-    },
-    Page {
-        pane: PaneId,
-        version: u64,
-        index: usize,
-        page: Option<PageImage>,
     },
     Listed {
         win: WinId,
@@ -431,12 +427,6 @@ impl State {
                     _ => {}
                 }
             }
-            Done::Page { pane, version, index, page } => {
-                let open = self.pane_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.version == version);
-                if let Some(pdf) = open.and_then(|o| o.pdf.as_mut()) {
-                    pdf.arrived(index, page.map(|p| Pixels::from_rgba(p.width, p.height, p.rgba)));
-                }
-            }
             Done::Listed { win, dir, hidden, result } => {
                 self.listing -= 1;
                 if hidden == self.settings.hidden
@@ -468,7 +458,7 @@ impl State {
     }
 
     fn loaded(&mut self, id: PaneId, ticket: u64, path: PathBuf, again: bool, result: Result<Loaded, String>) {
-        let (send, waker) = (self.send.clone(), self.waker.clone());
+        let waker = self.waker.clone();
         let image = result.as_ref().ok().and_then(|l| l.image(&self.images));
         let Some(pane) = self.pane_mut(id).filter(|p| p.ticket == ticket) else { return };
         pane.loading = None;
@@ -492,14 +482,12 @@ impl State {
         // Laying out more than this at once would be slow, so it is shown as text.
         let markdown = (l.viewer == Viewer::Reader && l.doc.file().len() < 1 << 20).then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
         let shown = l.info.total;
-        let pdf = l.pdf.map(|p| Pdf::new(p, version, send, waker, id));
         let open = Open {
             path,
             doc: l.doc,
             info: l.info,
             shown,
             image,
-            pdf,
             size: l.size,
             markdown,
             viewer: l.viewer,

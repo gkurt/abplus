@@ -216,13 +216,9 @@ impl Paper {
     fn notes_panel(&self, k: &Kit) -> El {
         let notes = self.slides.get(self.at()).map_or("", |s| s.notes.trim());
         let (said, colour) = if notes.is_empty() { ("No notes for this slide", k.c.text_muted) } else { (notes, k.c.text_base) };
-        col()
-            .key("notes")
-            .w_full()
-            .h(140.0)
-            .fill(k.c.page)
-            .scroll(ScrollSpec::default())
-            .child(text(said).font(k.ty.body).color(colour).w_full().px(16.0).py(12.0).wrap().selectable(true))
+        col().key("notes").w_full().h(140.0).fill(k.c.page).scroll(ScrollSpec::default()).child(
+            text(said).font(k.ty.body).color(colour).w_full().px(16.0).py(12.0).wrap().selectable(true).selection_color(crate::view::selection()),
+        )
     }
 }
 

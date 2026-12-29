@@ -17,7 +17,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, finder, keys, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, finder, keys, links, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -31,6 +31,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     });
     s.dark.set(k.dark);
     s.still.set(cx.system_reduced_motion());
+    cx.foreground(k.c.text_base);
     // Drawn here instead of by macOS, which waits longer and can't be told to hurry.
     cx.help_look(help_look(&k));
     let w = s.window_of(cx.window_key());
@@ -149,8 +150,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             (Some(b), _) => b.view(s, p, k),
             (_, Viewer::Table) if o.info.columns.is_empty() => message("This file is empty.", k),
             (_, Viewer::Table) => table(s, p, o, k),
-            (_, Viewer::Pages) => pages(id, o, k),
-            (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(o, k),
+            (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(id, o, k),
             _ => lines(p, o, k),
         },
     };
@@ -375,9 +375,6 @@ fn summary(p: &Pane) -> String {
     if o.info.kind == Kind::Table {
         out += &format!("  ·  {}", count(o.info.columns.len(), "column"));
     }
-    if let Some(pdf) = &o.pdf {
-        out += &format!("  ·  {}", count(pdf.count, "page"));
-    }
     if let Some([w, h]) = o.image.as_ref().and_then(|i| i.size()).filter(|_| o.info.format != "SVG") {
         out += &format!("  ·  {w} × {h}");
     }
@@ -396,6 +393,11 @@ pub fn notice(message: &str, k: &Kit) -> El {
         .py(8.0)
         .fill(k.c.surface_raised)
         .child(text(message).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"))
+}
+
+/// Behind selected text. Rune's own is white, which nobody sees on a light page.
+pub fn selection() -> rune::Color {
+    rune::Color::srgb(0x2f7bf6).alpha(0.3)
 }
 
 pub fn message(what: &str, k: &Kit) -> El {
@@ -444,12 +446,16 @@ fn table(s: &State, p: &Pane, o: &Open, k: &Kit) -> El {
         let align = if c.numeric { Align::End } else { Align::Start };
         t = t.column(TableColumn::new(i.to_string(), &c.name).width(140.0).min(48.0).max(1200.0).align(align).sortable());
     }
+    let number = (k.ty.text_small, k.c.text_muted);
     let numeric: Vec<bool> = o.info.columns.iter().map(|c| c.numeric).collect();
     let grid = t
         .cell(move |s: &State, i, col| {
             let Some(o) = open(s, id) else { return Cell::text("") };
             let Some(r) = o.row(i) else { return Cell::text("") };
-            let Ok(c) = col.parse::<usize>() else { return Cell::text(thousands(r.source as usize + 1)).muted() };
+            let Ok(c) = col.parse::<usize>() else {
+                // Not a part of what gets copied.
+                return Cell::el(text(thousands(r.source as usize + 1)).font(number.0).color(number.1).unselectable());
+            };
             let value = one_line(r.cells.get(c).map_or("", String::as_str));
             if numeric.get(c) == Some(&true) { Cell::text(value).mono() } else { Cell::text(value) }
         })
@@ -465,6 +471,7 @@ fn table(s: &State, p: &Pane, o: &Open, k: &Kit) -> El {
         })
         .scroll_wide(true)
         .virtual_columns(true)
+        .selectable_cells(true)
         .zebra(true)
         .build(s, k)
         .grow(1.0)
@@ -477,13 +484,13 @@ fn table(s: &State, p: &Pane, o: &Open, k: &Kit) -> El {
         .min_h(0.0)
         .child(col().key("grid").grow(1.0).h_full().min_w(0.0).min_h(0.0).fill(k.c.bg_base).clip_rounded(0.0).child(grid));
     if let Some(r) = p.picked.and_then(|i| o.row(i)) {
-        body = body.child(record(o, &r, k));
+        body = body.child(record(id, o, &r, k));
     }
     body
 }
 
 /// Every field of the picked row, in full.
-fn record(o: &Open, r: &crate::core::Row, k: &Kit) -> El {
+fn record(id: PaneId, o: &Open, r: &crate::core::Row, k: &Kit) -> El {
     let mut list = col()
         .key(format!("record-{}", r.source))
         .w_full()
@@ -494,7 +501,11 @@ fn record(o: &Open, r: &crate::core::Row, k: &Kit) -> El {
         let name = o.info.columns.get(c).map_or("", |c| c.name.as_str());
         // The listing cuts long cells, so those are read again whole.
         let full = if short.len() >= 590 { o.doc.cell(r.source, c) } else { short.clone() };
-        let value = if full.is_empty() { text("Empty").color(k.c.text_faint) } else { text(full).color(k.c.text_base).selectable(true) };
+        let value = if full.is_empty() {
+            text("Empty").color(k.c.text_faint)
+        } else {
+            links::plain(text(full.as_str()).color(k.c.text_base).selectable(true).selection_color(selection()), &full, id, k.c.text_accent)
+        };
         list = list.child(
             col()
                 .key(format!("f{c}"))
@@ -514,7 +525,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
     }
     let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 20.0;
     let hex = o.viewer == Viewer::Hex;
-    let (mono, ink, faint) = (k.ty.mono, k.c.text_base, k.c.text_faint);
+    let (mono, ink, faint, accent) = (k.ty.mono, k.c.text_base, k.c.text_faint, k.c.text_accent);
     // Someone who is at the end of a log that grows stays at the end.
     let follow = ScrollSpec { stick_bottom: p.at_end };
     col()
@@ -546,43 +557,33 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
                         if !hex {
                             out = out.child(text(thousands(n as usize)).font(mono).color(faint).align(Align::End).w(gutter));
                         }
-                        out.child(text(line).font(mono).color(ink).selectable(true).wrap_anywhere().grow(1.0).min_w(0.0))
+                        let words = text(line.as_str())
+                            .font(mono)
+                            .color(ink)
+                            .selectable(true)
+                            .selection_color(selection())
+                            .wrap_anywhere()
+                            .grow(1.0)
+                            .min_w(0.0);
+                        out.child(if hex { words } else { links::plain(words, &line, id, accent) })
                     },
                 )
                 .virtual_rows_version(o.version),
         )
 }
 
-fn markdown(o: &Open, k: &Kit) -> El {
+fn markdown(id: PaneId, o: &Open, k: &Kit) -> El {
     let src = o.markdown.as_deref().unwrap_or_default();
     col().key("markdown").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
-        col()
-            .w_full()
-            .items_center()
-            .px(24.0)
-            .py(28.0)
-            .child(col().w_full().max_w(720.0).selection_group(true).child(Markdown::new(src).scroll_wide(true).build(k))),
-    )
-}
-
-fn pages(id: PaneId, o: &Open, k: &Kit) -> El {
-    let Some(pdf) = &o.pdf else { return message("This PDF can't be shown.", k) };
-    let (paper, edge) = (rune::Color::WHITE, k.c.border_base);
-    col().key("pages").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_deep).scroll(ScrollSpec::default()).child(
-        col().key("rows").w_full().py(8.0).virtual_rows(
-            pdf.count,
-            1100.0,
-            |_: &State, i| Cow::Owned(i.to_string()),
-            move |s: &State, i| {
-                let page = open(s, id).and_then(|o| o.pdf.as_ref()).and_then(|p| p.page(i));
-                let (w, h) = page.as_ref().map_or((816.0, 1056.0), |p| {
-                    let (w, h) = p.size();
-                    (816.0, 816.0 * h as f32 / w as f32)
-                });
-                let sheet = el().key("page").label(format!("Page {}", i + 1)).role("img").size(w, h).fill(paper).border(1.0, edge);
-                let sheet = if let Some(p) = &page { sheet.pixels(p) } else { sheet };
-                row().w_full().justify_center().py(8.0).child(sheet)
-            },
+        col().w_full().items_center().px(24.0).py(28.0).child(
+            col().w_full().max_w(720.0).selection_group(true).child(
+                Markdown::new(src)
+                    .selectable(true)
+                    .scroll_wide(true)
+                    .on_link_tx(move |s: &mut State, url, tx| links::open(s, id, url, tx))
+                    .on_link_key(id)
+                    .build(k),
+            ),
         ),
     )
 }

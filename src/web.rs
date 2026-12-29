@@ -509,15 +509,17 @@ impl Body for Page {
 /// Who wrote the mail, to whom and about what.
 fn letterhead(m: &Mail, k: &Kit) -> El {
     let subject = if m.subject.is_empty() { "No subject" } else { &m.subject };
-    let mut out = col()
-        .key("letterhead")
-        .w_full()
-        .px(12.0)
-        .pt(4.0)
-        .pb(12.0)
-        .gap(3.0)
-        .fill(k.c.page)
-        .child(text(subject).font(k.ty.body_medium).color(k.c.text_base).w_full().wrap().max_lines(3).selectable(true).mb(4.0));
+    let mut out = col().key("letterhead").w_full().px(12.0).pt(4.0).pb(12.0).gap(3.0).fill(k.c.page).child(
+        text(subject)
+            .font(k.ty.body_medium)
+            .color(k.c.text_base)
+            .w_full()
+            .wrap()
+            .max_lines(3)
+            .selectable(true)
+            .selection_color(crate::view::selection())
+            .mb(4.0),
+    );
     let mut lines = m.fields.clone();
     if !m.attachments.is_empty() {
         let names: Vec<String> = m.attachments.iter().take(40).map(|(name, size)| format!("{name} ({})", crate::view::bytes(*size))).collect();
@@ -525,12 +527,17 @@ fn letterhead(m: &Mail, k: &Kit) -> El {
     }
     for (name, value) in lines {
         out = out.child(
-            row()
-                .key(name)
-                .w_full()
-                .gap(8.0)
-                .child(text(name).font(k.ty.text_small).color(k.c.text_muted).w(64.0))
-                .child(text(value).font(k.ty.text_small).color(k.c.text_base).grow(1.0).min_w(0.0).wrap_anywhere().max_lines(3).selectable(true)),
+            row().key(name).w_full().gap(8.0).child(text(name).font(k.ty.text_small).color(k.c.text_muted).w(64.0)).child(
+                text(value)
+                    .font(k.ty.text_small)
+                    .color(k.c.text_base)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap_anywhere()
+                    .max_lines(3)
+                    .selectable(true)
+                    .selection_color(crate::view::selection()),
+            ),
         );
     }
     out

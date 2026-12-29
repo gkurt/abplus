@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Link, Mods, ScrollSpec, Tx, Waker, col, el, icon, row, text};
+use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, icon, row, text};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Button, IconButton, Kit};
 
@@ -1080,7 +1080,7 @@ impl TreeView {
             chevron = chevron.child(icon(&rune_kit::glyphs::CHEVRON_DOWN, 14.0).key("glyph").color(ink.muted).icon_rotation(turn));
         }
         let line = d.line(r, open, Limit { most: ON_ROW, needle: &self.needle });
-        out = out.child(chevron).child(self.code(line, picked, ink));
+        out = out.child(chevron).child(self.code(id, line, picked, ink));
         let n = &d.nodes()[node];
         if !end && let Some(c) = colour(d.value(n)).filter(|_| !n.holds()) {
             out = out.child(swatch(c, ink.edge));
@@ -1099,17 +1099,20 @@ impl TreeView {
     }
 
     /// The text of a row, with its colours, its links and the match in it.
-    fn code(&self, line: Line, current: bool, ink: &Ink) -> El {
+    fn code(&self, id: PaneId, line: Line, current: bool, ink: &Ink) -> El {
         let spans: Rc<[ColorSpan]> = line.parts.iter().map(|(r, role)| ColorSpan::new(r.start as u32, r.end as u32, ink.of(*role))).collect();
         let found = if self.searching() { self.needle.find(line.text.as_bytes()) } else { None };
         let found = found.filter(|&(a, b)| line.text.is_char_boundary(a) && line.text.is_char_boundary(b));
-        let mut out = text(line.text).key("code").font(ink.mono).color(ink.muted).color_spans_shared(spans).selectable(true).truncate().min_w(0.0);
-        for (range, url) in line.links {
-            out = out.link(Link::new(range, url));
-        }
-        out = out.on_link(|_: &mut State, url, tx| {
-            let _ = tx.open_url(url);
-        });
+        let mut out = text(line.text)
+            .key("code")
+            .font(ink.mono)
+            .color(ink.muted)
+            .color_spans_shared(spans)
+            .selectable(true)
+            .selection_color(crate::view::selection())
+            .truncate()
+            .min_w(0.0);
+        out = crate::links::with(out, line.links, id, ink.link);
         match found {
             Some((a, b)) => out.text_highlight(Kit::neutral(ink.dark).find_highlight(a..b, current)),
             None => out,
@@ -1167,7 +1170,17 @@ impl TreeView {
             .w_full()
             .gap(6.0)
             .center_y()
-            .child(text(place).key("path").font(k.ty.mono).color(k.c.text_muted).selectable(true).truncate_middle().grow(1.0).min_w(0.0))
+            .child(
+                text(place)
+                    .key("path")
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted)
+                    .selectable(true)
+                    .selection_color(crate::view::selection())
+                    .truncate_middle()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
             .children((!self.place.is_empty()).then(|| copy("path", "Copy path")))
             .child(copy("value", if n.holds() { "Copy as JSON" } else { "Copy value" }));
         let mut body = row().key("detail-value").w_full().gap(8.0);
@@ -1189,8 +1202,8 @@ impl TreeView {
         let colour = if n.holds() || bytes.is_empty() { k.c.text_muted } else { ink.of(Role::Value(n.kind())) };
         let value = text(shown).key("full").font(k.ty.mono).wrap_anywhere().grow(1.0).min_w(0.0);
         body = body.child(match link(bytes) {
-            Some(url) => value.color(ink.link).selectable(true).href(url),
-            None => value.color(colour).selectable(true),
+            Some(url) => value.color(ink.link).selectable(true).selection_color(crate::view::selection()).href(url),
+            None => value.color(colour).selectable(true).selection_color(crate::view::selection()),
         });
         let mut list = col().w_full().gap(6.0).child(body);
         if bytes.len() > IN_DETAIL {
@@ -1267,6 +1280,7 @@ impl TreeView {
                             .color(k.c.text_base)
                             .wrap()
                             .selectable(true)
+                            .selection_color(crate::view::selection())
                             .role("status"),
                     )
                     .child(code)

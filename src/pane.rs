@@ -1,17 +1,14 @@
 //! One panel: an open file with its own filter, sort order and selection.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
-use std::thread;
 
-use rune::{Image, PdfPreview, Pixels, TextEdit, Waker};
+use rune::{Image, TextEdit};
 use rune_kit::{SortDir, TableState};
 
-use crate::Done;
 use crate::core::{Doc, Info, Row, Sort};
 use crate::viewer::{Body, Viewer};
 
@@ -22,62 +19,6 @@ const BLOCK: usize = 64;
 /// Blocks kept before the cache starts over.
 const MAX_BLOCKS: usize = 64;
 
-/// A PDF whose pages are drawn by a worker when they come into view.
-pub struct Pdf {
-    pub count: usize,
-    /// `None` for a page that can't be drawn.
-    pages: RefCell<HashMap<usize, Option<Pixels>>>,
-    asked: RefCell<HashSet<usize>>,
-    ask: Sender<usize>,
-}
-
-/// A drawn page takes about 8 MB, so only this many stay.
-const MAX_PAGES: usize = 24;
-const PAGE_EDGE: u32 = 1800;
-
-impl Pdf {
-    pub fn new(pdf: PdfPreview, version: u64, send: Sender<Done>, waker: Waker, pane: PaneId) -> Pdf {
-        let (ask, asked) = channel::<usize>();
-        let count = pdf.page_count();
-        thread::spawn(move || {
-            for index in asked {
-                let page = pdf.rasterize(index, PAGE_EDGE).ok();
-                if send.send(Done::Page { pane, version, index, page }).is_err() {
-                    break;
-                }
-                waker();
-            }
-        });
-        Pdf { count, pages: RefCell::default(), asked: RefCell::default(), ask }
-    }
-
-    /// The page if it is drawn. Asks for it otherwise.
-    pub fn page(&self, index: usize) -> Option<Pixels> {
-        if let Some(p) = self.pages.borrow().get(&index) {
-            return p.clone();
-        }
-        if self.asked.borrow_mut().insert(index) {
-            let _ = self.ask.send(index);
-        }
-        None
-    }
-
-    pub fn arrived(&mut self, index: usize, page: Option<Pixels>) {
-        let pages = self.pages.get_mut();
-        if pages.len() >= MAX_PAGES {
-            // The one furthest away is the least likely to be needed.
-            let far = *pages.keys().max_by_key(|k| k.abs_diff(index)).unwrap();
-            pages.remove(&far);
-        }
-        pages.insert(index, page);
-        self.asked.get_mut().remove(&index);
-    }
-
-    pub fn waiting(&self) -> bool {
-        !self.asked.borrow().is_empty()
-    }
-}
-
 pub struct Open {
     pub path: PathBuf,
     pub doc: Arc<Doc>,
@@ -85,7 +26,6 @@ pub struct Open {
     /// Rows left after filtering.
     pub shown: usize,
     pub image: Option<Image>,
-    pub pdf: Option<Pdf>,
     pub size: usize,
     /// The source of a Markdown file.
     pub markdown: Option<String>,
@@ -195,10 +135,7 @@ impl Pane {
     /// Waits for a worker.
     pub fn busy(&self) -> bool {
         let body = self.open.as_ref().and_then(|o| o.body.as_ref());
-        (self.loading.is_some() && self.later.is_none())
-            || self.arranging
-            || body.is_some_and(|b| b.busy())
-            || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)
+        (self.loading.is_some() && self.later.is_none()) || self.arranging || body.is_some_and(|b| b.busy())
     }
 
     pub fn wants_arranging(&self) -> bool {

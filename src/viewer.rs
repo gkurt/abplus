@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, archive, code, data, media, office, web};
+use crate::{State, archive, code, data, media, office, pdf, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -154,6 +154,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Code => code::prepare(source).map(Some),
         Viewer::Data => data::prepare(source).map(Some),
         Viewer::Web => web::prepare(source).map(Some),
+        Viewer::Pages => pdf::prepare(source).map(Some),
         Viewer::Media => media::prepare(source).map(Some),
         Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
         _ => Ok(None),
