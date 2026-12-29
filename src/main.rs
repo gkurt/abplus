@@ -20,6 +20,7 @@ mod load;
 mod logs;
 mod math;
 mod media;
+mod menubar;
 mod model;
 mod notebook;
 mod office;
@@ -131,6 +132,7 @@ pub struct State {
     pub windows: Vec<Win>,
     /// Stands in for a window that has just closed.
     gone: Win,
+    menu_bar: Option<menubar::MenuBar>,
     /// The window used last.
     pub front: WinId,
     /// Folders being read.
@@ -141,6 +143,8 @@ pub struct State {
     pub app_icons: HashMap<PathBuf, Pixels>,
     /// macOS lets AB+ read every file. Looked at while the settings show.
     pub full_access: bool,
+    /// Finder shows AB+ in its menu.
+    pub in_finder: bool,
     /// Whether the window is dark now, which the system can decide.
     pub dark: Cell<bool>,
     /// The person wants less motion.
@@ -194,11 +198,13 @@ impl State {
             panes: Vec::new(),
             windows: vec![main],
             gone: Win::new("", &settings),
+            menu_bar: None,
             listing: 0,
             settings,
             defaults: None,
             app_icons: HashMap::new(),
             full_access: false,
+            in_finder: false,
             dark: Cell::new(false),
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
@@ -655,6 +661,7 @@ impl State {
     /// Asks macOS again for what the settings screen shows of it.
     fn look_at_system(&mut self) {
         self.full_access = access::is_full();
+        self.in_finder = settings::in_finder();
         self.work(|| {
             let now = settings::defaults();
             let apps: BTreeSet<&PathBuf> = now.values().collect();
@@ -760,6 +767,7 @@ impl State {
     /// Runs before each frame of each window.
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.absorb();
+        self.keep_menu_bar();
         for body in self.panes.iter_mut().filter_map(|p| p.open.as_mut()?.body.as_mut()) {
             changed |= body.frame(now, tx);
         }
@@ -848,6 +856,11 @@ fn here(s: &State, tx: &Tx) -> WinId {
     s.window_of(tx.window_key())
 }
 
+/// For commands that also make sense when every window is closed.
+fn here_or_new(s: &mut State, tx: &mut Tx) -> WinId {
+    if s.windows.is_empty() { s.some_window(tx) } else { here(s, tx) }
+}
+
 fn main() {
     if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
         std::process::exit(model::help(&env::args_os().skip(2).collect::<Vec<_>>()));
@@ -895,79 +908,86 @@ fn main() {
         app = app.logical_position((x, y));
     }
     let _ = APP.set(app.handle());
-    app.on_open_files(|s, files, _| {
-        for f in files {
-            s.go_to(s.front, f);
-        }
-        s.raise(s.front);
-    })
-    // The tabs are in the titlebar. Without this macOS moves the window from any press there, on a tab too.
-    .titlebar(rune::Titlebar::new(tabs::STRIP))
-    .on_focus(on_focus)
-    // The app goes on while another window is open.
-    .keep_running()
-    .on_quit(session::on_quit)
-    .on_close(window::on_close)
-    .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
-    .on_placement(window::on_placement)
-    .menu_item(menu("", "Settings…", keys::SETTINGS, |s, tx| {
-        let w = here(s, tx);
-        s.toggle_settings(w);
-    }))
-    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
-        s.open_window(None, window::Place::Beside, tx);
-    }))
-    .menu_item(menu("File", "New Tab", keys::NEW_TAB, |s, tx| s.new_tab(here(s, tx))))
-    .menu_item(menu("File", "Open…", keys::OPEN, |s, tx| {
-        let w = here(s, tx);
-        s.choose(w, tx);
-    }))
-    .menu_item(menu("File", "Go to File…", "cmd+p", |s, tx| s.open_finder(here(s, tx))))
-    .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
-        let w = here(s, tx);
-        s.choose_folder(w, tx);
-    }))
-    .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
-    .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
-    .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
-        let w = here(s, tx);
-        s.step(w, 1);
-    }))
-    .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
-        let w = here(s, tx);
-        s.step(w, -1);
-    }))
-    .menu_item(menu("File", "Close Tab", keys::CLOSE_TAB, |s, tx| {
-        let w = here(s, tx);
-        s.close_tab(w, s.win(w).active);
-    }))
-    .menu_item(menu("File", "Close Panel", keys::CLOSE_PANEL, |s, tx| {
-        let w = here(s, tx);
-        s.close_pane(s.focused(w));
-    }))
-    .menu_item(menu("View", "Show or Hide Files", keys::SIDE, |s, tx| s.toggle_panel(here(s, tx))))
-    .menu_item(menu("View", "Show Repository", keys::REPO, |s, tx| {
-        let w = here(s, tx);
-        if let Some(root) = s.repo_of(w) {
-            s.open_repo(w, &root);
-        }
-    }))
-    .menu_item(menu("View", "Light or Dark", keys::THEME, |s, _| s.toggle_theme()))
-    .menu_item(menu("View", "Maximize or Restore", keys::MAXIMIZE, |s, tx| {
-        let w = here(s, tx);
-        s.toggle_solo(w, s.focused(w));
-    }))
-    .menu_item(menu("View", "File in Full Screen", keys::FULL_SCREEN, |s, tx| {
-        let w = here(s, tx);
-        let on = s.win(w).full;
-        s.toggle_full(w, s.focused(w), on, tx);
-    }))
-    .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
-    .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
-    .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
-        let tab = s.win(here(s, tx)).active;
-        s.open_window(Some(tab), window::Place::Beside, tx);
-    }))
-    .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
-    .run();
+    app.on_open_files(|s, files, tx| s.open_files(files, tx))
+        // Someone clicks the icon in the Dock, and every window may be closed.
+        .on_reopen(|s, _, tx| {
+            let none = s.windows.is_empty();
+            s.some_window(tx);
+            none
+        })
+        // The tabs are in the titlebar. Without this macOS moves the window from any press there, on a tab too.
+        .titlebar(rune::Titlebar::new(tabs::STRIP))
+        .on_focus(on_focus)
+        // The app goes on while another window is open.
+        .keep_running()
+        .on_quit(session::on_quit)
+        .on_close(window::on_close)
+        .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
+        .on_placement(window::on_placement)
+        .menu_item(menu("", "Settings…", keys::SETTINGS, |s, tx| {
+            let w = here_or_new(s, tx);
+            s.toggle_settings(w);
+        }))
+        .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
+            s.open_window(None, window::Place::Beside, tx);
+        }))
+        .menu_item(menu("File", "New Tab", keys::NEW_TAB, |s, tx| {
+            let w = here_or_new(s, tx);
+            s.new_tab(w);
+        }))
+        .menu_item(menu("File", "Open…", keys::OPEN, |s, tx| {
+            let w = here_or_new(s, tx);
+            s.choose(w, tx);
+        }))
+        .menu_item(menu("File", "Go to File…", "cmd+p", |s, tx| {
+            let w = here_or_new(s, tx);
+            s.open_finder(w);
+        }))
+        .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
+            let w = here_or_new(s, tx);
+            s.choose_folder(w, tx);
+        }))
+        .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
+        .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
+        .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
+            let w = here(s, tx);
+            s.step(w, 1);
+        }))
+        .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
+            let w = here(s, tx);
+            s.step(w, -1);
+        }))
+        .menu_item(menu("File", "Close Tab", keys::CLOSE_TAB, |s, tx| {
+            let w = here(s, tx);
+            s.close_tab(w, s.win(w).active);
+        }))
+        .menu_item(menu("File", "Close Panel", keys::CLOSE_PANEL, |s, tx| {
+            let w = here(s, tx);
+            s.close_pane(s.focused(w));
+        }))
+        .menu_item(menu("View", "Show or Hide Files", keys::SIDE, |s, tx| s.toggle_panel(here(s, tx))))
+        .menu_item(menu("View", "Show Repository", keys::REPO, |s, tx| {
+            let w = here(s, tx);
+            if let Some(root) = s.repo_of(w) {
+                s.open_repo(w, &root);
+            }
+        }))
+        .menu_item(menu("View", "Light or Dark", keys::THEME, |s, _| s.toggle_theme()))
+        .menu_item(menu("View", "Maximize or Restore", keys::MAXIMIZE, |s, tx| {
+            let w = here(s, tx);
+            s.toggle_solo(w, s.focused(w));
+        }))
+        .menu_item(menu("View", "File in Full Screen", keys::FULL_SCREEN, |s, tx| {
+            let w = here(s, tx);
+            let on = s.win(w).full;
+            s.toggle_full(w, s.focused(w), on, tx);
+        }))
+        .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
+        .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
+        .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
+            let tab = s.win(here(s, tx)).active;
+            s.open_window(Some(tab), window::Place::Beside, tx);
+        }))
+        .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
+        .run();
 }

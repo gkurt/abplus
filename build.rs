@@ -22,7 +22,7 @@ fn main() {
         .unwrap_or_else(|e| panic!("can't run {blood}: {e}. Install Blood from https://blood-lang.org"));
     assert!(status.success(), "the Blood core did not build");
     println!("cargo:rustc-link-search=native={}", out.display());
-    build_objc(&out, "defaults", &["AppKit", "UniformTypeIdentifiers"]);
+    build_objc(&out, "defaults", &["AppKit", "FinderSync", "UniformTypeIdentifiers"]);
     build_objc(&out, "drag", &["AppKit"]);
     build_objc(&out, "openin", &["AppKit", "UniformTypeIdentifiers"]);
     build_objc(&out, "font", &["AppKit", "CoreText"]);

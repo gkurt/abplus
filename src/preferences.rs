@@ -22,7 +22,16 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .center_y()
         .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
         .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
-    let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(looks(s, w, k)).child(file_access(s, w, k)).child(defaults(s, k));
+    let page = col()
+        .w_full()
+        .max_w(620.0)
+        .px(24.0)
+        .py(20.0)
+        .gap(28.0)
+        .child(looks(s, w, k))
+        .child(mac(s, k))
+        .child(file_access(s, w, k))
+        .child(defaults(s, k));
     col()
         .key("settings-page")
         .w_full()
@@ -121,6 +130,59 @@ fn defaults(s: &State, k: &Kit) -> El {
         out = out.child(col().key(format!("group-{i}")).w_full().gap(6.0).child(head).child(chips));
     }
     out
+}
+
+/// Where AB+ is on the Mac besides its windows.
+fn mac(s: &State, k: &Kit) -> El {
+    let line = |name: &str, more: &str| {
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base))
+            .child(text(more).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+    };
+    let bar = Switch::new(s.settings.menu_bar).label("Icon in the menu bar").hide_label().on_toggle(|s: &mut State| {
+        s.settings.menu_bar = !s.settings.menu_bar;
+        s.save_settings();
+    });
+    let finder = if s.in_finder {
+        "Right-click files or folders in Finder to open them or their repository in AB+."
+    } else {
+        "Right-click files or folders in Finder to open them in AB+. macOS leaves this off until you turn on AB+ in the list that opens."
+    };
+    let has_bundle = settings::bundle().is_some();
+    col()
+        .key("mac")
+        .w_full()
+        .gap(16.0)
+        .child(heading("Menu bar and Finder", k))
+        .child(
+            row()
+                .key("menu-bar")
+                .w_full()
+                .gap(10.0)
+                .items_start()
+                .child(line(
+                    "Icon in the menu bar",
+                    "It opens recent files and favorites, and files that you drop on it. AB+ keeps running when its windows are closed.",
+                ))
+                .child(bar.build(k)),
+        )
+        .children(has_bundle.then(|| {
+            row()
+                .key("finder")
+                .w_full()
+                .gap(10.0)
+                .items_start()
+                .child(line(if s.in_finder { "AB+ is in Finder's menu" } else { "AB+ in Finder's menu" }, finder))
+                .child(
+                    Button::new(if s.in_finder { "Change…" } else { "Turn on…" })
+                        .on_press(|_: &mut State| settings::show_finder_settings())
+                        .build(k)
+                        .key("finder-menu"),
+                )
+        }))
 }
 
 fn file_access(s: &State, w: WinId, k: &Kit) -> El {

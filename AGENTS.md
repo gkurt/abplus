@@ -46,6 +46,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
   colours, `check.sh` tests both without Finder.
+- `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.
 - `samples/`: a small file for each format. Tests read them, so don't reformat them.
 
@@ -77,6 +78,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.
+
+- With the icon in the menu bar there can be no window at all. `State::win` then gives an empty one, and `some_window` opens one.
+- Finder's extension is sandboxed, and macOS lets it hand over only types that `CFBundleDocumentTypes` in `bundle.sh` lists.
+  Its menu can be tested without Finder by replacing `FIFinderSyncController.defaultController`.
 
 The Quick Look extension is sandboxed, may use about 100 MB and should answer within a second.
 

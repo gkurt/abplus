@@ -109,6 +109,11 @@ The chart shows when entries were written, and a click on a bar goes there. E an
 
 "Follow" stays at the end while more is written. Of a log over 1 GB, only the last 1 GB is shown.
 
+## Menu bar
+
+AB+ has an icon in the menu bar with recent files, favorites and commands to open more. Drop files on it to open them. While it is
+there, AB+ keeps running when its last window is closed. Settings has a switch to hide it, and AB+ then quits with its last window.
+
 ## Git repositories
 
 When the side panel's folder is in a Git repository, a row under its name shows the branch, how many commits there are to push
@@ -145,6 +150,9 @@ than 200 times, or files with a password. macOS has to unpack all of a 7-Zip or 
 listed.
 
 ## Quick Look
+
+Right-click files or folders in Finder and pick "Open in AB+". A file in a Git repository also has "Show Repository in AB+". macOS
+leaves this off at first: press "Turn on…" under "Menu bar and Finder" in Settings, and turn on AB+ in the list that opens.
 
 Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once
 after installing it. System Settings > General > Login Items & Extensions > Quick Look turns it on and off.
@@ -234,9 +242,9 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
-  viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `side.rs` and `files.rs` are the side
+  viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs` and `files.rs` are the side
   panel, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
-- `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library.
+- `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
 

@@ -412,17 +412,20 @@ pub fn size_of([w, h]: [f64; 2]) -> (f32, f32) {
     ((w as f32).clamp(MIN_SIZE.0, 8000.0), (h as f32).clamp(MIN_SIZE.1, 8000.0))
 }
 
-/// A window has closed: its files go with it, and the app after the last one.
+/// A window has closed: its files go with it. After the last one the app goes too, unless its icon is in the menu bar.
 pub fn on_close(s: &mut State, tx: &mut Tx) {
     let key = tx.window_key().unwrap_or(MAIN).to_owned();
     let Some(at) = s.windows.iter().position(|w| w.key == key) else { return };
     // The last window comes back at the next start, so it is saved while it is still here.
+    let stays = s.settings.menu_bar && !s.quitting;
     if s.windows.len() == 1 {
-        s.quit();
+        if stays { s.save_session() } else { s.quit() }
     }
     let win = s.windows.remove(at);
+    s.gone.at = win.at;
     s.panes.retain(|p| !win.tabs.iter().any(|t| t.layout.contains(&p.id)));
     match s.windows.first() {
+        None if stays => {}
         None => tx.quit(),
         Some(next) if s.front == win.id => s.front = next.id,
         _ => {}

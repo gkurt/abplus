@@ -27,6 +27,8 @@ pub struct Settings {
     pub root: Option<PathBuf>,
     /// Tabs and windows come back at the next start.
     pub reopen: bool,
+    /// AB+ has an icon in the menu bar, and goes on without windows.
+    pub menu_bar: bool,
     /// The viewer picked last for each extension.
     pub viewers: BTreeMap<String, Viewer>,
     /// The app that opened each extension last from "Open in".
@@ -46,6 +48,7 @@ impl Default for Settings {
             panel_width: 240.0,
             root: None,
             reopen: true,
+            menu_bar: true,
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
@@ -85,8 +88,10 @@ impl Settings {
             Theme::Light => "light",
             Theme::Dark => "dark",
         };
-        let mut out =
-            format!("theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\n", self.hidden, self.panel, self.panel_width, self.reopen);
+        let mut out = format!(
+            "theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\nmenu_bar={}\n",
+            self.hidden, self.panel, self.panel_width, self.reopen, self.menu_bar
+        );
         if let Some(r) = &self.root {
             out += &format!("root={}\n", r.display());
         }
@@ -117,6 +122,7 @@ impl Settings {
                     }
                 }
                 "reopen" => s.reopen = value == "true",
+                "menu_bar" => s.menu_bar = value == "true",
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(160.0, 600.0),
@@ -243,6 +249,24 @@ pub fn take_over(extensions: &[&str], app: &Path, now: &Defaults, before: &mut D
 pub fn give_back(app: &Path, now: &Defaults, before: &Defaults) -> Defaults {
     let ours = |ext: &String| now.get(ext).is_some_and(|a| a == app);
     before.iter().filter(|(ext, old)| ours(ext) && old.exists()).map(|(e, a)| (e.clone(), a.clone())).collect()
+}
+
+/// Whether Finder's menu has AB+. macOS asks the person, not the app.
+pub fn in_finder() -> bool {
+    unsafe extern "C" {
+        fn ab_in_finder() -> bool;
+    }
+    // SAFETY: it takes nothing and returns a flag.
+    bundle().is_some() && unsafe { ab_in_finder() }
+}
+
+/// Opens the list in System Settings where it is turned on.
+pub fn show_finder_settings() {
+    unsafe extern "C" {
+        fn ab_show_finder_settings();
+    }
+    // SAFETY: called on the main thread, as button presses are.
+    unsafe { ab_show_finder_settings() }
 }
 
 #[cfg(test)]

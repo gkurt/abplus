@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/AB+.app with its Quick Look extension, signed for this Mac only.
+# Builds dist/AB+.app with its Quick Look and Finder extensions, signed for this Mac only.
 # ABP_SIGN="Apple Development" signs with a certificate instead. macOS then keeps Full Disk Access when the app is updated.
 set -eu
 cd "$(dirname "$0")"
@@ -13,6 +13,7 @@ cp icon/built/AppIcon.icns icon/built/Assets.car "$app/Contents/Resources/"
 target="${CARGO_TARGET_DIR:-target}/release"
 cp "$target/abp" "$app/Contents/MacOS/abp"
 quicklook/build.sh "$core/libviewcore.a" "$app/Contents/PlugIns/ABPreview.appex"
+finder/build.sh "$app/Contents/PlugIns/ABFinder.appex"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -220,6 +221,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
         <string>public.tab-separated-values-text</string>
         <string>public.data</string>
         <string>public.content</string>
+        <!-- Finder's menu can only hand over what is listed here. -->
+        <string>public.directory</string>
       </array>
     </dict>
   </array>

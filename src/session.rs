@@ -185,9 +185,16 @@ impl State {
         });
     }
 
-    pub fn quit(&mut self) {
-        if !self.quitting && self.saved.is_some() {
+    pub fn save_session(&self) {
+        if self.saved.is_some() {
             Session::save(&self.print_session());
+        }
+    }
+
+    pub fn quit(&mut self) {
+        // Without a window, what should come back was saved when the last one closed.
+        if !self.quitting && !self.windows.is_empty() {
+            self.save_session();
         }
         if !self.quitting {
             // For those that remember where the reader was.
