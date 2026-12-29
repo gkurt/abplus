@@ -1,0 +1,33 @@
+# A sample with most of what YAML has.
+defaults: &defaults
+  replicas: 2
+  image: "shop:1.10"
+  probe: { path: /health, seconds: 5 }
+
+services:
+  - name: web
+    <<: *defaults
+    ports: [80, 443]
+    site: https://example.com/shop
+    colours:
+      brand: "#3b82f6"
+      ink: "#0f172a"
+  - name: worker
+    <<: *defaults
+    replicas: 12
+    schedule: ~
+    enabled: true
+    since: 2026-12-29
+    secret: !Ref WorkerSecret
+
+notes: |
+  First line.
+    Indented line.
+
+  Last line.
+summary: >-
+  Folded text goes on
+  over several lines.
+---
+kind: second document
+big: 12345678901234567890.123456789

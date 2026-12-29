@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed version="1.0">
+  <title>News &amp; notes</title>
+  <entry id="1"><title>First</title><link href="https://example.com/1"/></entry>
+  <entry id="2"><title>Second</title><body>Some <b>bold</b> text</body></entry>
+</feed>

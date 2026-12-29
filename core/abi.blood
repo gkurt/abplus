@@ -112,3 +112,41 @@ priv fn give(b: Vec<u8>, mut out: [u8]) -> u64 {
     if b.len() <= out.len { let _ = std.slice.copy_bytes(mut out, b) }
     b.len()
 }
+
+// Trees ------------------------------------------------------------------------------------------
+
+/// Reads `text` as a tree. `ev_tree_take` or `ev_tree_close` frees it.
+@export("ev_tree")
+pub fn ev_tree(text: [u8], name: [u8]) -> u64 {
+    std.hot.box_new_shared<Tree>(read_tree(text, std.text.from_utf8_lossy(name)))
+}
+
+@export("ev_tree_close")
+pub fn ev_tree_close(tree: u64) { let _ = std.hot.try_box_drop<Tree>(tree) }
+
+/// How many nodes and marks there are, how long the extra text is, whether the tree is cut off,
+/// where the error is, its message and the format.
+@export("ev_tree_info")
+pub fn ev_tree_info(tree: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Tree, Vec<u8>>(tree, { t =>
+        let b = std.bytes.Bytes.new()
+        b.push_u64_le(t.nodes.len())
+        b.push_u64_le(t.marks.len())
+        b.push_u64_le(t.extra.len())
+        b.push_byte(if t.full { 1 } else { 0 })
+        b.push_u64_le(t.error_at)
+        put(mut b, std.bytes.of_str(t.error))
+        put(mut b, std.bytes.of_str(t.format))
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// Copies the tree out in one go and frees it. The caller makes room by the counts of `ev_tree_info`.
+@export("ev_tree_take")
+pub fn ev_tree_take(tree: u64, mut nodes: [Node], mut marks: [Mark], mut extra: [u8]) {
+    let t = std.hot.box_into_inner<Tree>(tree)
+    let _ = std.slice.copy_from(mut nodes, t.nodes.view_of())
+    let _ = std.slice.copy_from(mut marks, t.marks.view_of())
+    let _ = std.slice.copy_bytes(mut extra, t.extra.view_of())
+}

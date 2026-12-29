@@ -1,0 +1,314 @@
+/// XML and Apple's property lists, as text or binary, as a tree.
+namespace viewcore
+
+/// Text of an element that hasn't got a node of its own yet.
+@derive(Copy)
+priv struct Waiting { priv text: Place, priv some: bool, priv name: Place }
+
+priv fn xml_why(e: xml.Error) -> (u64, str) {
+    match e {
+        .Malformed { at, fault } => (at, match fault {
+            .MissingName => "A tag has no name here."
+            .BadName => "This isn't a name that a tag can have."
+            .MissingEquals => "An attribute needs an = and a value."
+            .MissingQuote => "The value of an attribute needs quotes."
+            .BadAttribute => "This attribute is there twice, or has a character it can't have."
+            .BadMarkup => "This < doesn't start a tag. In text, write it as &lt;."
+            .InvalidComment => "Comments can't have -- in them."
+            .InvalidPi => "This <? ?> isn't valid."
+            .UnexpectedCdataEnd => "There is a ]]> with no start."
+            .InvalidUtf8 => "The text isn't valid UTF-8 here."
+            .InvalidChar => "XML can't have this character."
+        })
+        .Truncated { at } => (at, "The file ends inside this tag.")
+        .TooLarge { at, .. } => (at, "This part is too large.")
+        .TooManyAttributes { at, .. } => (at, "This tag has too many attributes.")
+        .WrongState { at } => (at, "Reading stopped here.")
+    }
+}
+
+priv fn xml_tree(text: [u8], mut t: Tree) fails { TreeStop } {
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: text.len + 1, ..xml.Options.standard() })
+    s.push(text)
+    s.finish()
+    let waiting: Vec<Waiting> = []
+    let plist = false
+    let started = false
+    t.begin(.Map, 0)?
+    while true {
+        let step = try { s.next()? } catch { e => {
+            let (at, why) = xml_why(e)
+            bad(at, why)?
+            return
+        } }
+        let .Token { token } = step else { break }
+        let name = Place { at: token.name_start, len: token.name_end - token.name_start }
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                let empty = token.kind is .EmptyTag
+                if !started && cut(text, name) == b"plist" { plist = true; t.format = "Property list" }
+                if started && waiting.len() == 0 { bad(token.start, "There is a second element after the first one ended.")? }
+                started = true
+                if plist { plist_start(text, token.start, name, empty, waiting.len(), mut t)? } else {
+                    if waiting.len() > 0 { flush_text(waiting.len() - 1, mut waiting, mut t)? }
+                    let node = t.nodes.len()
+                    t.name(name)
+                    t.begin(.Map, token.start)?
+                    let attrs = token.attrs(text)
+                    while attrs.next(text) is .Some(a) {
+                        t.name_attribute(Place { at: a.name_start, len: a.name_end - a.name_start })
+                        let v = decoded(text, Place { at: a.value_start, len: a.value_end - a.value_start }, mut t)
+                        t.leaf(.String, v)?
+                    }
+                    if empty { close_element(node, .None, mut t)? }
+                }
+                if !empty { waiting.push(Waiting { text: Place { at: token.start, len: 0 }, some: false, name }) }
+            }
+            .EndTag => {
+                if waiting.len() == 0 { bad(token.start, "This closes a tag that isn't open.")? }
+                let w = waiting[waiting.len() - 1]
+                if cut(text, w.name) != cut(text, name) {
+                    bad(token.start, "This closes ${quote_name(text, name)}, but ${quote_name(text, w.name)} is still open.")?
+                }
+                waiting.truncate(waiting.len() - 1)
+                if plist { plist_end(text, w, mut t)? } else {
+                    let node = t.open[t.open.len() - 1]
+                    close_element(node, if w.some { .Some(w.text) } else { .None }, mut t)?
+                }
+            }
+            .Text | .Cdata => {
+                let raw = Place { at: token.body_start, len: token.body_end - token.body_start }
+                let p = if token.kind is .Cdata { raw } else { trimmed(text, raw.at, raw.at + raw.len) }
+                if p.len == 0 { continue }
+                if waiting.len() == 0 {
+                    if p.at == 0 && p.len == 3 && text[0] == 0xef { continue }
+                    bad(p.at, "There is text outside of the first element.")?
+                }
+                let w = waiting.len() - 1
+                if token.kind is .Text { p = decoded(text, p, mut t) }
+                if waiting[w].some { p = join_text(text, waiting[w].text, p, mut t) }
+                waiting[w].text = p
+                waiting[w].some = true
+            }
+            _ => {}
+        }
+    }
+    if waiting.len() > 0 {
+        let w = waiting[waiting.len() - 1]
+        bad(w.name.at - 1, "${quote_name(text, w.name)} is never closed.")?
+    }
+    if !started { bad(text.len, "There is no element in this file.")? }
+    if !plist { t.finish() }
+}
+
+priv fn quote_name(text: [u8], name: Place) -> str { "<${std.text.from_utf8_lossy(cut(text, name))}>" }
+
+/// The text at a place, in the file or in `extra`.
+priv fn text_at(text: [u8], p: Place, t: Tree) -> Vec<u8> {
+    if p.at < t.base { return cut(text, p).to_vec() }
+    t.extra.view_of()[p.at - t.base..p.at - t.base + p.len].to_vec()
+}
+
+priv fn join_text(text: [u8], a: Place, b: Place, mut t: Tree) -> Place {
+    let first = text_at(text, a, t)
+    let second = text_at(text, b, t)
+    let from = t.extra.len()
+    t.extra.push_bytes(first)
+    t.extra.push_byte(' ')
+    t.extra.push_bytes(second)
+    t.since(from)
+}
+
+/// The text with its entities resolved.
+priv fn decoded(text: [u8], p: Place, mut t: Tree) -> Place {
+    if std.bytes.find_byte(text, p.at, p.at + p.len, '&') == p.at + p.len { return p }
+    let from = t.extra.len()
+    xml.decode_into(cut(text, p), mut t.extra)
+    t.since(from)
+}
+
+/// Gives text between elements a node of its own.
+priv fn flush_text(w: u64, mut waiting: Vec<Waiting>, mut t: Tree) fails { TreeStop } {
+    if !waiting[w].some { return }
+    waiting[w].some = false
+    let p = waiting[w].text
+    let name = t.add(b"#text")
+    t.name(name)
+    t.leaf(.String, p)?
+}
+
+/// An element with only text in it becomes that text.
+priv fn close_element(node: u64, text: Option<Place>, mut t: Tree) fails { TreeStop } {
+    let bare = t.nodes[node].value_len == 0
+    if !bare && text is .Some(p) {
+        let name = t.add(b"#text")
+        t.name(name)
+        t.leaf(.String, p)?
+    }
+    t.finish()
+    if !bare { return }
+    let p = text ?? Place { at: t.nodes[node].value_at.to_u64(), len: 0 }
+    t.nodes[node].value_at = p.at.to_u32()
+    t.nodes[node].value_len = p.len.to_u32()
+    t.nodes[node].shape = t.nodes[node].shape & 0xffff_ff80 | kind_code(.String)
+}
+
+priv fn plist_start(text: [u8], at: u64, name: Place, empty: bool, depth: u64, mut t: Tree) fails { TreeStop } {
+    let end = Place { at, len: 0 }
+    match std.text.from_utf8_lossy(cut(text, name)) {
+        // The map around it goes, so that its keys are the first ones.
+        "plist" => { if depth == 0 { t.finish(); t.nodes.truncate(1); t.nodes[0].value_len = 0; t.name(end) } }
+        "dict" => { t.begin(.Map, at)?; if empty { t.finish() } }
+        "array" => { t.begin(.List, at)?; if empty { t.finish() } }
+        "true" | "false" => t.leaf(.Bool, name)?
+        "string" | "data" | "key" => { if empty { t.leaf(.String, end)? } }
+        "integer" | "real" | "date" => { if empty { bad(at, "This value is empty.")? } }
+        other => bad(at, "A property list can't have a <${other}>.")?
+    }
+}
+
+priv fn plist_end(text: [u8], w: Waiting, mut t: Tree) fails { TreeStop } {
+    match std.text.from_utf8_lossy(cut(text, w.name)) {
+        "dict" | "array" => t.finish()
+        "key" => t.name(w.text)
+        "string" => t.leaf(.String, w.text)?
+        "integer" | "real" => t.leaf(.Number, w.text)?
+        "date" => t.leaf(.Date, w.text)?
+        "data" => t.leaf(.Data, w.text)?
+        _ => {}
+    }
+}
+
+// Binary property lists --------------------------------------------------------------------------
+
+priv struct Plist { priv ends: u64, priv table: u64, priv offset_size: u64, priv ref_size: u64, priv count: u64 }
+
+priv fn big_endian(b: [u8], at: u64, size: u64) -> u64 fails { TreeStop } {
+    if at > b.len || size > b.len - at { bad(at, "The file is cut short or damaged.")? }
+    let v = 0u64
+    for i in at..at + size { v = v << 8 | b[i].to_u64() }
+    v
+}
+
+priv fn binary_plist(b: [u8], mut t: Tree) fails { TreeStop } {
+    if b.len < 40 { bad(b.len, "The file is cut short.")? }
+    let end = b.len - 32
+    let p = Plist { ends: end, table: big_endian(b, end + 24, 8)?, offset_size: b[end + 6].to_u64(), ref_size: b[end + 7].to_u64(), count: big_endian(b, end + 8, 8)? }
+    let sound = p.offset_size > 0 && p.offset_size <= 8 && p.ref_size > 0 && p.ref_size <= 8 && p.table < end && p.count <= (end - p.table) / p.offset_size
+    if !sound { bad(end, "The file is cut short or damaged.")? }
+    plist_object(b, p, big_endian(b, end + 16, 8)?, 0, mut t)?
+}
+
+priv fn plist_object(b: [u8], p: Plist, id: u64, depth: u64, mut t: Tree) fails { TreeStop } {
+    if id >= p.count { bad(p.table, "A value points outside of the file.")? }
+    let at = big_endian(b, p.table + id * p.offset_size, p.offset_size)?
+    if at >= p.ends { bad(p.table, "A value points outside of the file.")? }
+    if depth > 200 { bad(at, "There are more than 200 levels here.")? }
+    let high = b[at] >> 4
+    let low = (b[at] & 15).to_u64()
+    let from = at + 1
+    match high {
+        0 => {
+            if low != 8 && low != 9 { return t.leaf(.Null, Place { at, len: 0 })? }
+            return t.leaf(.Bool, t.add(std.bytes.of_str("${low == 9}")))?
+        }
+        1 => {
+            // Eight bytes have a sign. Sixteen are for large numbers without one.
+            if low > 4 { bad(at, "This number is too large.")? }
+            let size = 1u64 << low
+            let v = if low == 4 { big_endian(b, from + 8, 8)? } else { big_endian(b, from, size)? }
+            return t.leaf(.Number, t.add(std.bytes.of_str(if low == 3 { "${v.to_i64()}" } else { "${v}" })))?
+        }
+        2 => {
+            let v = if low == 2 { std.f32.from_bits(big_endian(b, from, 4)?.to_u32()).to_f64() } else { std.f64.from_bits(big_endian(b, from, 8)?) }
+            return t.leaf(.Number, t.add(std.bytes.of_str("${v}")))?
+        }
+        3 => {
+            let v = std.f64.from_bits(big_endian(b, from, 8)?)
+            return t.leaf(.Date, t.add(std.bytes.of_str(plist_date(v))))?
+        }
+        8 => return t.leaf(.Number, t.add(std.bytes.of_str("${big_endian(b, from, low + 1)?}")))?
+        _ => {}
+    }
+    let count = low
+    if low == 15 {
+        let size = 1u64 << (big_endian(b, from, 1)? & 7)
+        if size > 8 { bad(at, "This value is too large.")? }
+        count = big_endian(b, from + 1, size)?
+        from += 1 + size
+    }
+    if count > b.len { bad(at, "The file is cut short or damaged.")? }
+    match high {
+        4 => {
+            let _ = big_endian(b, from + count, 0)?
+            t.leaf(.Data, t.add(std.bytes.of_str(std.enc.base64_str(b[from..from + count], .Standard))))?
+        }
+        5 => {
+            let _ = big_endian(b, from + count, 0)?
+            t.leaf(.String, Place { at: from, len: count })?
+        }
+        6 => t.leaf(.String, utf16_text(b, from, count, mut t)?)?
+        10 | 12 => {
+            t.begin(.List, at)?
+            for i in 0..count { plist_object(b, p, big_endian(b, from + i * p.ref_size, p.ref_size)?, depth + 1, mut t)? }
+            t.finish()
+        }
+        13 => {
+            t.begin(.Map, at)?
+            for i in 0..count {
+                let key = big_endian(b, from + i * p.ref_size, p.ref_size)?
+                t.name(plist_key(b, p, key, mut t)?)
+                plist_object(b, p, big_endian(b, from + (count + i) * p.ref_size, p.ref_size)?, depth + 1, mut t)?
+            }
+            t.finish()
+        }
+        _ => bad(at, "This kind of value isn't known.")?
+    }
+}
+
+/// Reads the text of a key without adding a node.
+priv fn plist_key(b: [u8], p: Plist, id: u64, mut t: Tree) -> Place fails { TreeStop } {
+    if id >= p.count { bad(p.table, "A key points outside of the file.")? }
+    let at = big_endian(b, p.table + id * p.offset_size, p.offset_size)?
+    let count = big_endian(b, at, 1)? & 15
+    let high = b[at] >> 4
+    let from = at + 1
+    if count == 15 {
+        let size = 1u64 << (big_endian(b, from, 1)? & 3)
+        count = big_endian(b, from + 1, size)?
+        from += 1 + size
+    }
+    if count > b.len { bad(at, "The file is cut short or damaged.")? }
+    if high == 6 { return utf16_text(b, from, count, mut t)? }
+    if high != 5 { bad(at, "This key isn't text.")? }
+    let _ = big_endian(b, from + count, 0)?
+    Place { at: from, len: count }
+}
+
+priv fn utf16_text(b: [u8], from: u64, count: u64, mut t: Tree) -> Place fails { TreeStop } {
+    let _ = big_endian(b, from + count * 2, 0)?
+    let extra = t.extra.len()
+    let i = 0u64
+    while i < count {
+        let c = big_endian(b, from + i * 2, 2)?.to_u32()
+        i += 1
+        if c >= 0xd800 && c < 0xdc00 && i < count {
+            let next = big_endian(b, from + i * 2, 2)?.to_u32()
+            if next >= 0xdc00 && next < 0xe000 { c = 0x10000 + ((c - 0xd800) << 10) + (next - 0xdc00); i += 1 }
+        }
+        let _ = t.extra.push_scalar(scalar(c))
+    }
+    t.since(extra)
+}
+
+/// Seconds since 2001, as the XML form writes them.
+priv fn plist_date(seconds: f64) -> str {
+    if !(seconds > -60_000_000_000.0 && seconds < 250_000_000_000.0) { return "${seconds}" }
+    let all = seconds.to_i64() + 978_307_200
+    let day = all / 86_400
+    let rest = all % 86_400
+    if rest < 0 { rest += 86_400; day -= 1 }
+    let d = std.time.civil_from_days(day)
+    let s = rest.to_u64()
+    "${d.year}-${two(d.month.to_u64())}-${two(d.day.to_u64())}T${two(s / 3600)}:${two(s / 60 % 60)}:${two(s % 60)}Z"
+}

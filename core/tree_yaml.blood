@@ -1,0 +1,524 @@
+/// YAML as a tree: block and flow style, strings over several lines, anchors, tags, several
+/// documents. Not read: keys that are themselves maps or lists.
+namespace viewcore
+
+priv const YAML_DEPTH: u64 = 200
+
+@derive(Copy)
+priv struct Yaml {
+    /// Where reading is, and where the line of it starts.
+    priv i: u64
+    priv line: u64
+}
+
+/// What a value follows on its line.
+@derive(Copy, Eq)
+priv enum After { Nothing, Dash, Key }
+
+/// A string, or a word that has yet to be told apart.
+@derive(Copy)
+priv struct Scalar { priv place: Place, priv quoted: bool, priv start: u64, priv end: u64, priv multiline: bool }
+
+/// The column of the place where reading is.
+priv fn Yaml.column(y: Yaml) -> i64 { (y.i - y.line).to_i64() }
+
+priv fn yaml_tree(text: [u8], from: u64, mut t: Tree) fails { TreeStop } {
+    let y = Yaml { i: from, line: from }
+    let first = true
+    while true {
+        yaml_blank(text, mut y)?
+        if y.i >= text.len { return }
+        if text[y.i] == '%' && y.column() == 0 && first { y.i = line_end(text, y.i); continue }
+        if document_mark(text, y, '.') { y.i += 3; first = true; continue }
+        if document_mark(text, y, '-') {
+            y.i += 3
+        } else if !first {
+            bad(y.i, "This line doesn't belong to the value above it. Check its indentation.")?
+        }
+        first = false
+        let depth = t.open.len()
+        t.name(Place { at: 0, len: 0 })
+        yaml_value(text, mut y, -1, .Nothing, mut t)?
+        assert t.open.len() == depth
+    }
+}
+
+/// `---` or `...` at the start of a line.
+priv fn document_mark(text: [u8], y: Yaml, c: u8) -> bool {
+    y.i == y.line && y.i + 3 <= text.len && text[y.i] == c && text[y.i + 1] == c && text[y.i + 2] == c && ends_word(text, y.i + 3)
+}
+priv fn at_mark(text: [u8], y: Yaml) -> bool { document_mark(text, y, '-') || document_mark(text, y, '.') }
+
+/// Whether a space, a line break or the end is at `i`.
+priv fn ends_word(text: [u8], i: u64) -> bool { i >= text.len || text[i] == ' ' || text[i] == '\n' || text[i] == '\r' || text[i] == '\t' }
+
+priv fn line_end(text: [u8], i: u64) -> u64 { std.bytes.find_byte(text, i, text.len, '\n') }
+
+/// Moves to the next thing that isn't a space, an empty line or a comment.
+priv fn yaml_blank(text: [u8], mut y: Yaml) fails { TreeStop } {
+    let n = text.len
+    while y.i < n {
+        let c = text[y.i]
+        if c == ' ' || c == '\r' { y.i += 1; continue }
+        if c == '\n' { y.i += 1; y.line = y.i; continue }
+        if c == '#' && (y.i == y.line || std.bytes.is_space(text[y.i - 1])) { y.i = line_end(text, y.i); continue }
+        if c == '\t' {
+            let e = y.i
+            while e < n && (text[e] == '\t' || text[e] == ' ' || text[e] == '\r') { e += 1 }
+            let indents = e < n && text[e] != '\n' && text[e] != '#' && blank_between(text, y.line, y.i)
+            if indents { bad(y.i, "YAML can't be indented with tabs.")? }
+            y.i = e
+            continue
+        }
+        return
+    }
+}
+
+priv fn blank_between(text: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if text[i] != ' ' { return false } }
+    true
+}
+
+priv fn starts_item(text: [u8], y: Yaml) -> bool { text[y.i] == '-' && ends_word(text, y.i + 1) }
+
+/// Reads the value that comes next, which has to be indented further than `indent`.
+priv fn yaml_value(text: [u8], mut y: Yaml, indent: i64, after: After, mut t: Tree) fails { TreeStop } {
+    if t.open.len() > YAML_DEPTH { bad(y.i, "There are more than 200 levels here.")? }
+    let line = y.line
+    let from = y.i
+    yaml_blank(text, mut y)?
+    let column = y.column()
+    let marks = Place { at: y.i, len: 0 }
+    let follows = after
+    while true {
+        let same = y.line == line
+        if !same { follows = .Nothing }
+        // A list may start in the same column as the key it belongs to.
+        let ends = y.i >= text.len || at_mark(text, y) && !same
+            || !same && y.column() <= indent && !(after == After.Key && y.column() == indent && starts_item(text, y))
+        if ends {
+            t.leaf(.Null, Place { at: from, len: 0 })?
+            mark(mut t, t.nodes.len() - 1, marks)
+            return
+        }
+        let c = text[y.i]
+        if c != '&' && c != '!' { break }
+        let props = y.line
+        y.i = property_end(text, y.i)
+        marks.len = y.i - marks.at
+        yaml_blank(text, mut y)?
+        // On a line of its own, an anchor says nothing about the column.
+        if y.line != props { column = y.column() }
+    }
+    let node = t.nodes.len()
+    let c = text[y.i]
+    if starts_item(text, y) {
+        if follows == After.Key { bad(y.i, "A list can't start on the same line as its key.")? }
+        yaml_list(text, mut y, column, mut t)?
+        mark(mut t, node, marks)
+        return
+    }
+    if c == '|' || c == '>' {
+        yaml_block(text, mut y, indent, mut t)?
+        mark(mut t, node, marks)
+        return
+    }
+    if c == '?' && ends_word(text, y.i + 1) {
+        yaml_map(text, mut y, column, .None, mut t)?
+        mark(mut t, node, marks)
+        return
+    }
+    if c == '[' || c == '{' {
+        yaml_flow(text, mut y, mut t)?
+        mark(mut t, node, marks)
+        let i = y.i
+        while i < text.len && text[i] == ' ' { i += 1 }
+        if i < text.len && text[i] == ':' { bad(node_start(t, node), "Keys that are lists or maps can't be shown.")? }
+        yaml_line_done(text, mut y)?
+        return
+    }
+    let s = yaml_scalar(text, mut y, indent, false, mut t)?
+    if !s.multiline && colon_at(text, s.end) is .Some(at) {
+        if follows == After.Key { bad(at, "There is a second colon on this line. A value with a colon and a space in it needs quotes.")? }
+        y.i = at + 1
+        yaml_map(text, mut y, column, .Some(s), mut t)?
+    } else {
+        if s.quoted { yaml_line_done(text, mut y)? }
+        yaml_leaf(text, s, marks, mut t)?
+    }
+    mark(mut t, node, marks)
+}
+
+priv fn node_start(t: Tree, node: u64) -> u64 { t.nodes[node].value_at.to_u64() }
+
+priv fn mark(mut t: Tree, node: u64, marks: Place) {
+    if marks.len > 0 { t.marks.push(Mark { node: node.to_u32(), at: marks.at.to_u32(), len: marks.len.to_u32() }) }
+}
+
+/// The end of the anchor or tag at `i`.
+priv fn property_end(text: [u8], i: u64) -> u64 {
+    if has_prefix(text, i, b"!<") { return std.num.min(std.bytes.find_byte(text, i, text.len, '>') + 1, text.len) }
+    let e = i
+    while !ends_word(text, e) && text[e] != ',' && text[e] != ']' && text[e] != '}' { e += 1 }
+    e
+}
+
+/// The colon after a key that ends at `end`.
+priv fn colon_at(text: [u8], end: u64) -> Option<u64> {
+    let i = end
+    while i < text.len && (text[i] == ' ' || text[i] == '\t') { i += 1 }
+    if i < text.len && text[i] == ':' && ends_word(text, i + 1) { .Some(i) } else { .None }
+}
+
+/// Nothing but a comment can follow a value in quotes or brackets.
+priv fn yaml_line_done(text: [u8], mut y: Yaml) fails { TreeStop } {
+    let line = y.line
+    let from = y.i
+    yaml_blank(text, mut y)?
+    if y.i < text.len && y.line == line {
+        bad(y.i, if y.i == from { "There is more text right after this value." } else { "There is more text on this line after its value." })?
+    }
+}
+
+priv fn yaml_list(text: [u8], mut y: Yaml, column: i64, mut t: Tree) fails { TreeStop } {
+    t.begin(.List, y.i)?
+    while y.i < text.len && y.column() == column && starts_item(text, y) && !at_mark(text, y) {
+        y.i += 1
+        yaml_value(text, mut y, column, .Dash, mut t)?
+        yaml_blank(text, mut y)?
+    }
+    t.finish()
+    if y.i < text.len && y.column() > column && !at_mark(text, y) { lost_line(y)? }
+}
+
+@cold
+priv fn lost_line(y: Yaml) fails { TreeStop } { bad(y.i, "The indentation of this line doesn't match the lines above it.")? }
+
+/// `first` is a key whose colon has been read.
+priv fn yaml_map(text: [u8], mut y: Yaml, column: i64, first: Option<Scalar>, mut t: Tree) fails { TreeStop } {
+    t.begin(.Map, if first is .Some(s) { s.start } else { y.i })?
+    if first is .Some(s) {
+        t.name(s.place)
+        yaml_value(text, mut y, column, .Key, mut t)?
+        yaml_blank(text, mut y)?
+    }
+    while y.i < text.len && y.column() == column && !at_mark(text, y) {
+        if text[y.i] == '?' && ends_word(text, y.i + 1) {
+            y.i += 1
+            yaml_blank(text, mut y)?
+            if y.i >= text.len { bad(text.len, "The file ends before this key.")? }
+            let c = text[y.i]
+            if c == '[' || c == '{' || starts_item(text, y) { bad(y.i, "Keys that are lists or maps can't be shown.")? }
+            let s = if c == '|' || c == '>' { block_text(text, mut y, column, mut t)? } else { yaml_scalar(text, mut y, column, false, mut t)? }
+            t.name(s.place)
+            yaml_blank(text, mut y)?
+            if y.i < text.len && y.column() == column && text[y.i] == ':' && ends_word(text, y.i + 1) {
+                y.i += 1
+                yaml_value(text, mut y, column, .Dash, mut t)?
+            } else { t.leaf(.Null, Place { at: y.i, len: 0 })? }
+            yaml_blank(text, mut y)?
+            continue
+        }
+        // Items in the column of the key above the list end it.
+        if starts_item(text, y) { bad(y.i, "Expected a key here, not a list item.")? }
+        let start = y.i
+        while y.i < text.len && (text[y.i] == '&' || text[y.i] == '!') {
+            y.i = property_end(text, y.i)
+            while y.i < text.len && text[y.i] == ' ' { y.i += 1 }
+        }
+        if y.i >= text.len || text[y.i] == '\n' { bad(start, "Expected a key here.")? }
+        let s = yaml_scalar(text, mut y, column, false, mut t)?
+        let .Some(at) = colon_at(text, s.end) else { bad(start, "Expected a key with a colon and a space after it.")?; return }
+        if s.multiline { bad(start, "This key goes on over several lines.")? }
+        y.i = at + 1
+        t.name(s.place)
+        yaml_value(text, mut y, column, .Key, mut t)?
+        yaml_blank(text, mut y)?
+    }
+    t.finish()
+    if y.i < text.len && y.column() > column && !at_mark(text, y) { lost_line(y)? }
+}
+
+/// Reads a string in quotes, an alias or a plain word. In flow style, brackets and commas end it.
+priv fn yaml_scalar(text: [u8], mut y: Yaml, indent: i64, flow: bool, mut t: Tree) -> Scalar fails { TreeStop } {
+    let c = text[y.i]
+    if c == '"' || c == '\'' { return yaml_quoted(text, mut y, indent, flow, mut t)? }
+    if c == '@' || c == '`' || c == '%' || c == '|' || c == '>' { bad(y.i, "Text can't start with “${shown_char(text, y.i)}” without quotes.")? }
+    if flow && (c == ',' || c == ']' || c == '}') { bad(y.i, "Expected a value before this “${shown_char(text, y.i)}”.")? }
+    let start = y.i
+    let end = plain_end(text, start, flow)
+    y.i = end
+    let one = Scalar { place: Place { at: start, len: end - start }, quoted: false, start, end, multiline: false }
+    if colon_at(text, end) is .Some(_) || c == '*' { return one }
+    // Text without quotes goes on over the lines that are indented further.
+    let extra = t.extra.len()
+    let grown = false
+    while true {
+        let i = y.i
+        while i < text.len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r') { i += 1 }
+        if i >= text.len || text[i] != '\n' { break }
+        let breaks = 0u64
+        let line = i
+        while i < text.len && std.bytes.is_space(text[i]) {
+            if text[i] == '\n' { breaks += 1; line = i + 1 }
+            i += 1
+        }
+        let next = Yaml { i, line }
+        if i >= text.len || text[i] == '#' || at_mark(text, next) || (!flow && next.column() <= indent) { break }
+        if flow && (text[i] == ',' || text[i] == ']' || text[i] == '}' || text[i] == ':' && ends_word(text, i + 1)) { break }
+        let e = plain_end(text, i, flow)
+        if colon_at(text, e) is .Some(_) && !flow {
+            // A key that isn't in the column of the others.
+            lost_line(next)?
+        }
+        if !grown { t.extra.push_bytes(text[start..end]); grown = true }
+        if breaks == 1 { t.extra.push_byte(' ') } else { for _b in 1..breaks { t.extra.push_byte('\n') } }
+        t.extra.push_bytes(text[i..e])
+        y = Yaml { i: e, line }
+    }
+    if !grown { return one }
+    Scalar { place: t.since(extra), quoted: false, start, end: y.i, multiline: true }
+}
+
+/// Where plain text on one line stops: at a comment, or at a colon and a space.
+priv fn plain_end(text: [u8], from: u64, flow: bool) -> u64 {
+    let i = from
+    while i < text.len {
+        let c = text[i]
+        if c == '\n' { break }
+        if c == ':' && (ends_word(text, i + 1) || flow && (text[i + 1] == ',' || text[i + 1] == ']' || text[i + 1] == '}')) { break }
+        if c == '#' && i > from && (text[i - 1] == ' ' || text[i - 1] == '\t') { break }
+        if flow && (c == ',' || c == '[' || c == ']' || c == '{' || c == '}') { break }
+        i += 1
+    }
+    while i > from && std.bytes.is_space(text[i - 1]) { i -= 1 }
+    i
+}
+
+priv fn yaml_quoted(text: [u8], mut y: Yaml, indent: i64, flow: bool, mut t: Tree) -> Scalar fails { TreeStop } {
+    let q = text[y.i]
+    let start = y.i
+    let i = start + 1
+    let simple = true
+    while i < text.len {
+        let c = text[i]
+        if c == q {
+            if q == '"' || i + 1 >= text.len || text[i + 1] != q { break }
+            simple = false
+            i += 2
+            continue
+        }
+        if c == '\\' && q == '"' { simple = false; i += 1; if i < text.len && text[i] == '\n' { continue } }
+        if i < text.len && text[i] == '\n' {
+            simple = false
+            y.line = i + 1
+            // A key that isn't indented most likely comes after a missing quote.
+            let e = i + 1
+            while e < text.len && (text[e] == ' ' || text[e] == '\r' || text[e] == '\t') { e += 1 }
+            if !flow && e < text.len && text[e] != '\n' && (e - y.line).to_i64() <= indent && text[e] != q && colon_at(text, plain_end(text, e, false)) is .Some(_) { bad(start, "This string has no closing quote.")? }
+        }
+        i += 1
+    }
+    if i >= text.len { bad(start, "This string has no closing quote.")? }
+    y.i = i + 1
+    let multiline = y.line > start
+    if simple { return Scalar { place: Place { at: start + 1, len: i - start - 1 }, quoted: true, start, end: i + 1, multiline } }
+    let extra = t.extra.len()
+    // Line by line: a single break is a space, more are one less.
+    let a = start + 1
+    let breaks = 0u64
+    let joined = false
+    while a <= i {
+        let e = std.bytes.find_byte(text, a, i, '\n')
+        let b = e
+        let last = e == i
+        if a > start + 1 { while a < b && std.bytes.is_space(text[a]) { a += 1 } }
+        if !last { while b > a && std.bytes.is_space(text[b - 1]) { b -= 1 } }
+        let slashes = 0u64
+        while q == '"' && b - slashes > a && text[b - slashes - 1] == '\\' { slashes += 1 }
+        let glue = !last && slashes % 2 == 1
+        if glue { b -= 1 }
+        if b > a || last || glue {
+            if breaks == 1 && !joined { t.extra.push_byte(' ') } else if breaks > 1 { for _b in 1..breaks { t.extra.push_byte('\n') } }
+            breaks = 0
+            if q == '"' { unescape(text, a, b, mut t)? } else {
+                while a < b {
+                    let one = std.bytes.find_byte(text, a, b, '\'')
+                    if one == b { t.extra.push_bytes(text[a..b]) } else { t.extra.push_bytes(text[a..one + 1]) }
+                    a = one + 2
+                }
+            }
+            joined = glue
+        }
+        breaks += 1
+        a = e + 1
+        if last { break }
+    }
+    Scalar { place: t.since(extra), quoted: true, start, end: i + 1, multiline }
+}
+
+/// Adds a scalar with the kind that YAML 1.2 gives it.
+priv fn yaml_leaf(text: [u8], s: Scalar, marks: Place, mut t: Tree) fails { TreeStop } {
+    let tagged = std.bytes.find(text, marks.at, marks.at + marks.len, b"!!str") < marks.at + marks.len
+    if s.quoted || s.multiline || tagged { return t.leaf(.String, s.place)? }
+    let v = cut(text, s.place)
+    if v.len > 1 && v[0] == '*' { return t.leaf(.Alias, s.place)? }
+    let kind = match std.text.from_utf8_lossy(v[0..std.num.min(v.len, 6)]) {
+        "" | "~" | "null" | "Null" | "NULL" => NodeKind.Null
+        "true" | "True" | "TRUE" | "false" | "False" | "FALSE" => NodeKind.Bool
+        _ => yaml_number(v)
+    }
+    t.leaf(kind, s.place)?
+}
+
+priv fn yaml_number(v: [u8]) -> NodeKind {
+    let u = if v[0] == '-' || v[0] == '+' { v[1..] } else { v }
+    if u.len == 0 { return .String }
+    if is_decimal(u) || is_radix(u) || std.bytes.eq_ignore_ascii_case(u, 0, u.len, ".inf") || std.bytes.eq_ignore_ascii_case(v, 0, v.len, ".nan") { return .Number }
+    if is_date(v) { .Date } else { .String }
+}
+
+/// Text after `|` or `>`.
+priv fn yaml_block(text: [u8], mut y: Yaml, indent: i64, mut t: Tree) fails { TreeStop } {
+    let s = block_text(text, mut y, indent, mut t)?
+    t.leaf(.String, s.place)?
+}
+
+priv fn block_text(text: [u8], mut y: Yaml, indent: i64, mut t: Tree) -> Scalar fails { TreeStop } {
+    let start = y.i
+    let folded = text[y.i] == '>'
+    let keep = false
+    let strip = false
+    let given = 0i64
+    y.i += 1
+    while !ends_word(text, y.i) {
+        match text[y.i] {
+            '+' => keep = true
+            '-' => strip = true
+            '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => given = (text[y.i] - '0').to_i64()
+            _ => bad(y.i, "Expected a line break after this “${shown_char(text, start)}”.")?
+        }
+        y.i += 1
+    }
+    let end = line_end(text, y.i)
+    let rest = trimmed(text, y.i, end)
+    if rest.len > 0 && text[rest.at] != '#' { bad(rest.at, "Expected a line break after this “${shown_char(text, start)}”.")? }
+    let column = if given > 0 { std.num.max(indent, 0) + given } else { 0i64 }
+    let known = given > 0
+    let extra = t.extra.len()
+    let breaks = 0u64
+    let any = false
+    let was_deep = false
+    let i = std.num.min(end + 1, text.len)
+    while i < text.len {
+        let a = i
+        while a < text.len && text[a] == ' ' && (!known || (a - i).to_i64() < column) { a += 1 }
+        let e = line_end(text, a)
+        let b = if e > a && text[e - 1] == '\r' { e - 1 } else { e }
+        let here = (a - i).to_i64()
+        if a == b {
+            breaks += 1
+            i = std.num.min(e + 1, text.len)
+            if e >= text.len { breaks -= 1 }
+            continue
+        }
+        if !known {
+            if here <= indent { break }
+            column = here
+            known = true
+        }
+        if here < column || at_mark(text, Yaml { i, line: i }) { break }
+        // Lines indented further keep their breaks when folded.
+        let deep = text[a] == ' ' || text[a] == '\t'
+        if !any { for _b in 0..breaks { t.extra.push_byte('\n') } }
+        else if folded && !deep && !was_deep {
+            if breaks == 1 { t.extra.push_byte(' ') } else { for _b in 1..breaks { t.extra.push_byte('\n') } }
+        } else { for _b in 0..breaks { t.extra.push_byte('\n') } }
+        t.extra.push_bytes(text[a..b])
+        any = true
+        was_deep = deep
+        breaks = if e < text.len { 1 } else { 0 }
+        i = std.num.min(e + 1, text.len)
+    }
+    if keep || any && !strip { for _b in 0..(if keep { breaks } else { std.num.min(breaks, 1) }) { t.extra.push_byte('\n') } }
+    y = Yaml { i, line: i }
+    Scalar { place: t.since(extra), quoted: true, start, end: i, multiline: true }
+}
+
+/// Moves over space, line breaks and comments in brackets.
+priv fn flow_space(text: [u8], mut y: Yaml, open: u64) fails { TreeStop } {
+    while y.i < text.len {
+        let c = text[y.i]
+        if c == '\n' { y.line = y.i + 1 }
+        if std.bytes.is_space(c) { y.i += 1; continue }
+        if c != '#' || !std.bytes.is_space(text[y.i - 1]) { return }
+        y.i = line_end(text, y.i)
+    }
+    bad(open, "This “${shown_char(text, open)}” is never closed.")?
+}
+
+/// Reads what is in `[ ]` or `{ }`.
+priv fn yaml_flow(text: [u8], mut y: Yaml, mut t: Tree) fails { TreeStop } {
+    if t.open.len() > YAML_DEPTH { bad(y.i, "There are more than 200 levels here.")? }
+    let open = y.i
+    let map = text[open] == '{'
+    let close: u8 = if map { '}' } else { ']' }
+    t.begin(if map { NodeKind.Map } else { NodeKind.List }, open)?
+    y.i += 1
+    while true {
+        flow_space(text, mut y, open)?
+        if text[y.i] == close { y.i += 1; break }
+        if text[y.i] == '?' && ends_word(text, y.i + 1) { y.i += 1; flow_space(text, mut y, open)? }
+        let marks = flow_marks(text, mut y, open)?
+        let c = text[y.i]
+        if c == '[' || c == '{' {
+            if map { bad(y.i, "Keys that are lists or maps can't be shown.")? }
+            let node = t.nodes.len()
+            yaml_flow(text, mut y, mut t)?
+            mark(mut t, node, marks)
+        } else if marks.len > 0 && (c == ',' || c == close) {
+            let node = t.nodes.len()
+            t.name(Place { at: marks.at, len: 0 })
+            t.leaf(.Null, Place { at: y.i, len: 0 })?
+            mark(mut t, node, marks)
+        } else {
+            let s = yaml_scalar(text, mut y, 0, true, mut t)?
+            flow_space(text, mut y, open)?
+            let pair = text[y.i] == ':'
+            if pair && !map { t.begin(.Map, s.start)? }
+            if pair || map { t.name(s.place) }
+            let node = t.nodes.len()
+            if pair {
+                y.i += 1
+                flow_space(text, mut y, open)?
+                let own = flow_marks(text, mut y, open)?
+                let v = text[y.i]
+                if v == ',' || v == close { t.leaf(.Null, Place { at: y.i, len: 0 })? }
+                else if v == '[' || v == '{' { yaml_flow(text, mut y, mut t)? }
+                else { let value = yaml_scalar(text, mut y, 0, true, mut t)?; yaml_leaf(text, value, own, mut t)? }
+                mark(mut t, node, own)
+                if !map { t.finish() }
+            } else {
+                if map { t.leaf(.Null, Place { at: y.i, len: 0 })? } else { yaml_leaf(text, s, marks, mut t)? }
+                mark(mut t, node, marks)
+            }
+        }
+        flow_space(text, mut y, open)?
+        if text[y.i] == ',' { y.i += 1; continue }
+        if text[y.i] != close {
+            bad(y.i, "Expected a comma or ${if map { "}" } else { "]" }} here, not “${shown_char(text, y.i)}”.")?
+        }
+    }
+    t.finish()
+}
+
+priv fn flow_marks(text: [u8], mut y: Yaml, open: u64) -> Place fails { TreeStop } {
+    let at = y.i
+    let len = 0u64
+    while text[y.i] == '&' || text[y.i] == '!' {
+        y.i = property_end(text, y.i)
+        len = y.i - at
+        flow_space(text, mut y, open)?
+    }
+    Place { at, len }
+}

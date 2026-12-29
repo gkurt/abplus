@@ -71,6 +71,7 @@ pub fn plain_name(name: &str) -> &str {
 pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     let ext = extension(name);
     let hex = info.format == "Hex" || (info.kind == Kind::Text && info.columns.is_empty() && is_binary(info));
+    let tree = data::reads_file(plain_name(name));
     let mut out = Vec::new();
     if media::plays(&ext) && hex {
         out.push(Viewer::Media);
@@ -79,13 +80,14 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
         out.push(Viewer::Web);
     }
     match info.kind {
-        Kind::Table if data::reads(&ext) && !matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Data, Viewer::Table]),
+        Kind::Table if tree && matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Table, Viewer::Data]),
+        Kind::Table if tree => out.extend([Viewer::Data, Viewer::Table]),
         Kind::Table => out.push(Viewer::Table),
         Kind::Markdown => out.push(Viewer::Reader),
         Kind::Image | Kind::ForeignImage => out.push(Viewer::Picture),
         Kind::Pdf => out.push(Viewer::Pages),
         Kind::ForeignText => out.push(Viewer::Text),
-        Kind::Text if !hex && data::reads(&ext) => out.push(Viewer::Data),
+        Kind::Text if tree && (!hex || info.format.starts_with("Property list")) && !data::is_loose(name) => out.push(Viewer::Data),
         Kind::Text => {}
     }
     let source = matches!(info.kind, Kind::Text | Kind::Markdown) && !hex;
@@ -95,6 +97,9 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
             out.push(Viewer::Code);
         }
         out.push(Viewer::Text);
+    }
+    if source && tree && data::is_loose(name) {
+        out.push(Viewer::Data);
     }
     out.push(Viewer::Hex);
     out
@@ -193,6 +198,10 @@ mod tests {
         assert_eq!(of("dot.png"), [Picture, Hex]);
         assert_eq!(of("notes.md")[0], Reader);
         assert_eq!(of("raw.bin"), [Hex]);
+        assert_eq!(of("list.json")[..2], [Data, Table]);
+        assert_eq!(of("log.jsonl")[..2], [Table, Data]);
+        assert_eq!(of("deploy.yaml")[0], Data);
+        assert_eq!(of("info.plist"), [Data, Hex]);
         assert_eq!(extension("a.CSV.gz"), "csv");
         assert_eq!(extension("Makefile"), "");
         for v in ALL {

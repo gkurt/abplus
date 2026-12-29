@@ -1,0 +1,17 @@
+title = "Sample"
+big = 1_000_000
+
+[owner]
+name = "Zoë"
+born = 1979-05-27T07:32:00Z
+
+[[servers]]
+host = "alpha.example.com"
+ports = [8000, 8001]
+
+[servers.limits]
+"max clients" = 10
+
+[[servers]]
+host = "beta.example.com"
+flags = { fast = true, ratio = 0.5 }
