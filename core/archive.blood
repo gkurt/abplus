@@ -221,6 +221,7 @@ pub fn list_tar(file: [u8]) -> Listing {
         }
     } catch { e => {
         out.note = match e {
+            .Truncated { .. } => "The archive is cut off, so files at its end are missing or not whole."
             .UnsupportedType { .. } => "The files after these can't be listed: one is of a kind that can't be read."
             _ => "The archive is damaged after these files: ${std.text.show(e)}"
         }
