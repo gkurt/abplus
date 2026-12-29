@@ -15,6 +15,8 @@ use crate::load::file_name;
 
 /// More folders than this never share a row, so a link to its own folder can't go on forever.
 const CHAIN: usize = 16;
+/// How far back one can go.
+pub const REMEMBERED: usize = 50;
 
 pub struct Entry {
     pub path: PathBuf,
@@ -84,6 +86,8 @@ pub struct Files {
     pub filter: TextEdit,
     /// The menu of enclosing folders is open.
     pub places: bool,
+    /// The roots before this one, the last one at the end.
+    pub before: Vec<PathBuf>,
     /// The favorites are folded.
     pub folded: bool,
     /// Where a dragged file would go in the favorites.
@@ -164,6 +168,7 @@ impl Files {
             found: None,
             filter: TextEdit::new(""),
             places: false,
+            before: Vec::new(),
             folded: false,
             drop_at: None,
             kinds: HashMap::new(),
@@ -172,7 +177,13 @@ impl Files {
 
     /// Starts over at `root`. The caller reads it.
     pub fn set_root(&mut self, root: PathBuf) {
-        *self = Files { folded: self.folded, kinds: std::mem::take(&mut self.kinds), ..Files::new(root) };
+        let mut before = std::mem::take(&mut self.before);
+        if self.root != root {
+            before.push(self.root.clone());
+            let old = before.len().saturating_sub(REMEMBERED);
+            before.drain(..old);
+        }
+        *self = Files { before, folded: self.folded, kinds: std::mem::take(&mut self.kinds), ..Files::new(root) };
     }
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {

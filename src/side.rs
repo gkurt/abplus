@@ -7,16 +7,16 @@ use std::rc::Rc;
 
 use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, TextInput};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner, TextInput};
 
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
 use crate::files::{self, Entry, Kind, home, id};
 use crate::load::file_name;
-use crate::view::{notice, panel_button, theme_button};
+use crate::view::{Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{Done, Dragged, State};
-use crate::{checkouts, folder_icons, icons};
+use crate::{checkouts, fileops, folder_icons, icons};
 
 pub const ROW: f32 = 28.0;
 pub const ICON: f32 = 16.0;
@@ -94,12 +94,9 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         out = out.child(place(s, w, look, k, layer)).children(crate::repo::side_row(s, w, k));
     }
     if let Some(e) = &files.error {
-        out = out.child(notice(e, k));
+        out = out.child(banner(Tone::Problem, e, k).on_close(move |s: &mut State| s.win_mut(w).files.error = None).build(k).key("error"));
     }
-    if let Some(doing) = &s.win(w).acting {
-        out = out.child(notice(doing, k));
-    }
-    out.child(if checkouts { checkouts::view(s, w, look, k) } else { tree(s, w, look, k) }).child(foot(s, w, k))
+    out.child(if checkouts { checkouts::view(s, w, look, k) } else { tree(s, w, look, k) }).children(fileops::doing(s, w, k)).child(foot(s, w, k))
 }
 
 /// What the panel lists: the files of a folder, or all Git repositories.
@@ -153,11 +150,12 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         s.win_mut(w).files.places = false;
         s.choose_folder(w, tx);
     }));
-    let mut out = row().key("place").w_full().pl(PAD + CRUMB_PAD).pr(PAD).py(2.0).center_y();
+    let back = back_button(files.before.last().map(|p| place_name(p)), k).on_press(move |s: &mut State| s.root_back(w));
+    let mut out = row().key("place").w_full().px(PAD).py(2.0).center_y().child(back.build(k).key("back"));
     let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * CRUMB_PAD + 14.0;
     let go: Go = Rc::new(move |s, dir, _| s.set_root(w, dir.to_owned()));
     let all: Go = Rc::new(move |s, _, _| s.win_mut(w).files.places = true);
-    let room = s.settings.panel_width - 2.0 * PAD - 34.0 - last;
+    let room = s.settings.panel_width - 2.0 * PAD - 2.0 * 34.0 - last;
     out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all)));
     out = out.child(menu.build(k, layer)).child(el().grow(1.0));
     if let Some(up) = files.root.parent().map(ToOwned::to_owned) {
@@ -171,6 +169,12 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     out
+}
+
+/// `to` is the name of what it leads to.
+pub fn back_button(to: Option<String>, _: &Kit) -> IconButton {
+    let help = to.as_ref().map_or("Nothing to go back to".to_owned(), |to| format!("Back to {to}"));
+    IconButton::new(&BACK).variant(IconButtonVariant::Ghost).help(help).disabled(to.is_none())
 }
 
 const CRUMB_PAD: f32 = 4.0;
@@ -292,7 +296,7 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
             move |s: &State, i| Cow::Borrowed(s.win(w).files.tree.visible_id(i).unwrap_or_default()),
             move |s: &State, i| tree_row(s, w, i, look, &kit),
         )
-        .virtual_rows_version((files.tree.visible_version(), s.repos.version));
+        .virtual_rows_version((files.tree.visible_version(), s.repos.version, s.win(w).acting.len()));
     out.child(
         col()
             .key("viewport")
@@ -314,9 +318,15 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     let mut out = TreeItemAria::from_row(&r).label(name).apply(line(id(path), r.depth, r.selected, pointed, look));
     let last = parts.last().expect("a row stands for something");
     let art = if *dir { folder_icons::of(path, r.expanded == Some(true) && !empty) } else { icons::of(name) };
-    out = out.child(look.art(art).key("icon").opacity(if last.hidden { FADED } else { 1.0 }));
+    let going = s.win(w).is_going(path);
+    out = out.child(if going {
+        Spinner::new().size(ICON).build(k).key("going")
+    } else {
+        look.art(art).key("icon").opacity(if last.hidden { FADED } else { 1.0 })
+    });
     let font = if r.matched { k.ty.text_small_medium } else { k.ty.text_small };
     let ink = if r.selected || r.matched { k.c.text_base } else { look.ink };
+    let ink = if going { ink.alpha(FADED) } else { ink };
     let mut names = row().key("names").grow(1.0).min_w(0.0).center_y();
     if parts.len() > 1 {
         let after = if *empty { 40.0 } else { 0.0 } + if repo.is_some() { 26.0 } else { 0.0 } + 14.0;
@@ -595,6 +605,12 @@ impl State {
         self.win(w).files.kinds.get(path).copied().unwrap_or(guess)
     }
 }
+
+static BACK: Icon = Icon {
+    name: "ab-back",
+    view: 16.0,
+    body: r#"<path d="M13 8H3.5M7.5 3.75L3.25 8L7.5 12.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 
 static UP: Icon = Icon {
     name: "ab-up",

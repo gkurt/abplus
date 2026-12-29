@@ -1,6 +1,6 @@
 //! Source code, with colours, line numbers, folding and search.
 
-mod fold;
+pub mod fold;
 pub mod text;
 
 use std::any::Any;
@@ -18,8 +18,9 @@ use rune_kit::syntax::{SessionConfig, SyntaxSession, SyntaxTheme};
 use rune_kit::{IconButton, Kit};
 
 use crate::State;
+use crate::edit::text::Editor;
 use crate::pane::{Pane, PaneId, next_version};
-use crate::view::{count, message, notice, thousands};
+use crate::view::{count, keep_scroll, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 use fold::{Fold, folds};
 use text::{BLOCK, Block, Colours, MAX_MATCHES, Text, cells, find};
@@ -32,11 +33,13 @@ const MAX_COLOURED: usize = 32 << 20;
 const LONG: usize = 5000;
 /// Larger files are searched on a worker.
 const SEARCH_HERE: usize = 1 << 20;
-const LINE: f32 = 18.0;
+pub const LINE: f32 = 18.0;
+/// About how wide a character is, before it is measured.
+pub const CHAR: f32 = 7.23;
 const FOLD: f32 = 18.0;
 
 /// Whether lines wrap, for the next file too.
-static WRAP: AtomicBool = AtomicBool::new(false);
+pub static WRAP: AtomicBool = AtomicBool::new(false);
 
 /// The language of a file by its name, or nothing.
 pub fn language(name: &str) -> String {
@@ -106,7 +109,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             version: 0,
             wrap: WRAP.load(Ordering::Relaxed),
             width: 0.0,
-            advance: 7.23,
+            advance: CHAR,
             needle: String::new(),
             matches: Vec::new(),
             at: 0,
@@ -121,6 +124,20 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         code.list();
         Box::new(code)
     }))
+}
+
+/// The folds of a text, for a worker.
+pub fn folds_of(text: &str, lang: &str) -> Vec<Fold> {
+    let text = Text::new(text.to_owned());
+    if text.all.len() > MAX_COLOURED {
+        return folds(&text, None, lang);
+    }
+    let mut session = SyntaxSession::with_config(Some(lang), &text.all, SessionConfig::new().with_max_line_bytes(None));
+    let mut colours = Colours::default();
+    while colours.0.len() * BLOCK < text.count() {
+        colours.0.push(Arc::new(Block::read(&mut session, &text, colours.0.len() * BLOCK)));
+    }
+    folds(&text, Some(&colours), lang)
 }
 
 /// Colours the lines after those in `done` on a worker, then finds the folds.
@@ -156,7 +173,7 @@ struct Row {
     end: u32,
 }
 
-struct Code {
+pub struct Code {
     text: Arc<Text>,
     /// The language.
     title: String,
@@ -193,6 +210,10 @@ struct Code {
 }
 
 impl Code {
+    pub fn closed(&self) -> &BTreeSet<u32> {
+        &self.closed
+    }
+
     fn gutter(&self) -> f32 {
         (thousands(self.text.count()).len().max(2) as f32 * self.advance).ceil() + 16.0 + FOLD
     }
@@ -468,8 +489,9 @@ impl Body for Code {
             list = list.w((self.gutter() + self.widest as f32 * self.advance + 60.0).max(self.width));
             col().scroll_xy()
         };
-        let mut place = place.key("lines").w_full().grow(1.0).min_h(0.0).scroll_margin_sides([40.0, 40.0, 40.0, self.gutter() + 20.0]).child(list);
-        place = place.on_layout(move |s: &mut State, r| on(s, id, |c| c.sized(r[2], c.advance)));
+        let mut place =
+            place.key(format!("lines-{id}")).w_full().grow(1.0).min_h(0.0).scroll_margin_sides([40.0, 40.0, 40.0, self.gutter() + 20.0]).child(list);
+        place = keep_scroll(place, id).on_layout(move |s: &mut State, r| on(s, id, |c| c.sized(r[2], c.advance)));
         // Laid out only for its width: a hundred characters.
         let ruler = words("0".repeat(100))
             .key("ruler")
@@ -532,6 +554,10 @@ impl Body for Code {
     }
 
     fn resume(&mut self, old: &mut dyn Any) {
+        if let Some(editor) = old.downcast_ref::<Editor>() {
+            self.closed = editor.closed().clone();
+            return self.list();
+        }
         let Some(old) = old.downcast_mut::<Code>() else { return };
         self.sized(old.width, old.advance);
         self.kept = (!old.needle.is_empty()).then_some(old.at);
@@ -615,12 +641,12 @@ static RIGHT: Icon =
     Icon { name: "ab-fold-right", view: 16.0, body: r#"<path d="M6 4L10 8L6 12" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
 static DOWN: Icon =
     Icon { name: "ab-fold-down", view: 16.0, body: r#"<path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
-static FOLD_ALL: Icon = Icon {
+pub static FOLD_ALL: Icon = Icon {
     name: "ab-fold-all",
     view: 16.0,
     body: r#"<path d="M2.5 8H13.5M5.5 2.5L8 5L10.5 2.5M5.5 13.5L8 11L10.5 13.5" stroke="currentColor" fill="none"/>"#,
 };
-static UNFOLD_ALL: Icon = Icon {
+pub static UNFOLD_ALL: Icon = Icon {
     name: "ab-unfold-all",
     view: 16.0,
     body: r#"<path d="M2.5 8H13.5M5.5 5L8 2.5L10.5 5M5.5 11L8 13.5L10.5 11" stroke="currentColor" fill="none"/>"#,

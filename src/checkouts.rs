@@ -298,7 +298,7 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
                 .child(small(c.branch.clone()).grow(1.0).min_w(0.0).truncate_middle())
                 .child(small(ago(c.used)).nowrap().shrink_by(0.0)),
         );
-    let (to, root) = (c.path.clone(), c.path.clone());
+    let (to, root, twice) = (c.path.clone(), c.path.clone(), c.path.clone());
     let files =
         IconButton::new(&FILES).variant(IconButtonVariant::Ghost).help("Show its files").on_press(move |s: &mut State| s.set_root(w, root.clone()));
     let main = c.path.clone();
@@ -337,7 +337,7 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
         .hover_group()
         .role("button")
         .label(format!("{name}, {}", c.branch))
-        .help(format!("{}/{name}  ·  {}", place(&c.path), c.branch))
+        .help(format!("{}/{name}  ·  {}. Double-click to see its files", place(&c.path), c.branch))
         .child(art.shrink_by(0.0))
         .child(words)
         .children(fold)
@@ -348,7 +348,10 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
                 s.keep_tab(w);
             }
         })
-        .on_double_press(move |s: &mut State| s.keep_tab(w));
+        .on_double_press(move |s: &mut State| {
+            s.keep_tab(w);
+            s.set_root(w, twice.clone());
+        });
     let out = if chosen { out.fill(look.chosen()) } else { out.hover(look.hover) };
     grips(out, w, &c.path, &name, Kind::Folder, From::Checkouts)
 }

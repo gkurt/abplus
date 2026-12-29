@@ -461,10 +461,10 @@ impl Body for Page {
     fn tools(&self, pane: &Pane, width: f32, k: &Kit) -> Vec<El> {
         let id = pane.id;
         self.width.set(width);
-        let mut out = Vec::new();
         if self.film {
-            return out;
+            return crate::media::others(pane, k);
         }
+        let mut out = Vec::new();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         if self.now.can_go_back {
             out.push(button(&BACK, "Back to the page before").on_press(with(id, |p| p.back())).build(k).key("web-back"));

@@ -8,7 +8,7 @@ use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
 use crate::edit::Then;
-use crate::fileops::FileMenu;
+use crate::fileops::{Doing, FileMenu};
 use crate::files::{self, Files};
 use crate::finder::Finder;
 use crate::pane::{Pane, PaneId, next_version};
@@ -84,7 +84,7 @@ pub struct Win {
     /// The person is asked whether to delete this for good.
     pub deleting: Option<PathBuf>,
     /// What is being done to files.
-    pub acting: Option<String>,
+    pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
     /// Its last tab is gone, so it closes.
@@ -113,7 +113,7 @@ impl Win {
             menu: None,
             checkouts: false,
             deleting: None,
-            acting: None,
+            acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
             closing: false,
             handle: None,
@@ -122,6 +122,11 @@ impl Win {
         };
         w.add_tab();
         w
+    }
+
+    /// It is being deleted, or on its way to the Trash.
+    pub fn is_going(&self, path: &std::path::Path) -> bool {
+        self.acting.iter().any(|a| a.gone.as_deref() == Some(path))
     }
 
     pub fn tab(&self) -> Option<&Tab> {

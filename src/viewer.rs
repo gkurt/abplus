@@ -232,7 +232,8 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Repo => repo::prepare(source).map(Some),
         Viewer::Edit => edit::text::prepare(source).map(Some),
         Viewer::Cells => edit::grid::prepare(source).map(Some),
-        Viewer::Bytes => edit::hex::prepare(source).map(Some),
+        Viewer::Hex => Ok(Some(edit::hex::look(source))),
+        Viewer::Bytes => edit::hex::edit(source).map(Some),
         _ => Ok(None),
     }
 }
@@ -308,6 +309,14 @@ pub trait Body: Any {
     fn paste(&mut self, _text: &str) -> bool {
         false
     }
+
+    /// How far down it is scrolled, for a viewer that takes its place. `None` when `Pane` knows.
+    fn scrolled(&self) -> Option<f32> {
+        None
+    }
+
+    /// The file follows one that was playing.
+    fn start(&mut self) {}
 
     /// The panel came on screen, or left it because its tab did.
     fn shown(&mut self, _on: bool) {}

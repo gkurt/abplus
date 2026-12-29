@@ -21,8 +21,9 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
 use crate::core::{Doc, Movie};
+use crate::load::file_name;
 use crate::pane::{Pane, PaneId};
-use crate::viewer::{Body, Make, Source};
+use crate::viewer::{Body, Make, Source, extension};
 use crate::web;
 
 const VIDEO: [&str; 21] = [
@@ -37,6 +38,16 @@ const SOUND: [&str; 21] = [
 /// Whether files that end in `ext` hold video or sound, playable or not.
 pub fn plays(ext: &str) -> bool {
     VIDEO.contains(&ext) || SOUND.contains(&ext)
+}
+
+/// Whether a name is that of a video, for going from one to the next.
+pub fn is_video(name: &str) -> bool {
+    VIDEO.contains(&&*extension(name))
+}
+
+/// The same for sound.
+pub fn is_sound(name: &str) -> bool {
+    SOUND.contains(&&*extension(name))
 }
 
 /// Whether a file has sound and no picture. Its name doesn't always say.
@@ -334,6 +345,10 @@ impl Body for Unplayable {
     fn view(&self, _: &State, _: &Pane, k: &Kit) -> El {
         trouble(&self.why, k)
     }
+
+    fn tools(&self, pane: &Pane, _: f32, k: &Kit) -> Vec<El> {
+        others(pane, k)
+    }
 }
 
 fn trouble(why: &str, k: &Kit) -> El {
@@ -557,6 +572,10 @@ impl Body for Playing {
         changed
     }
 
+    fn start(&mut self) {
+        self.clip.play();
+    }
+
     fn shown(&mut self, on: bool) {
         if !on {
             self.clip.pause();
@@ -564,6 +583,38 @@ impl Body for Playing {
             self.hover = None;
         }
     }
+}
+
+impl State {
+    /// Goes to another video or sound of the folder, which plays when this one did.
+    pub fn play_another(&mut self, id: PaneId, by: isize) {
+        let playing = self.body::<Playing>(id).is_some_and(|p| p.clip.is_playing());
+        let name = self.pane(id).and_then(Pane::path).map(|p| file_name(p)).unwrap_or_default();
+        if self.step_among(id, by, if is_sound(&name) { is_sound } else { is_video })
+            && let Some(p) = self.pane_mut(id)
+        {
+            p.start = playing;
+        }
+    }
+}
+
+/// The button for the video or sound before or after this one in its folder.
+pub fn another(id: PaneId, name: &str, by: isize, k: &Kit) -> El {
+    let what = if is_sound(name) { "sound" } else { "video" };
+    let (glyph, way, key) = if by < 0 { (&PREVIOUS, "Previous", "P") } else { (&NEXT, "Next", "N") };
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::Ghost)
+        .help(format!("{way} {what} in the folder"))
+        .shortcut(key)
+        .on_press(move |s: &mut State| s.play_another(id, by))
+        .build(k)
+        .key(format!("another{by}"))
+}
+
+/// Both of them, for a player without buttons of ours.
+pub fn others(pane: &Pane, k: &Kit) -> Vec<El> {
+    let name = pane.path().map(|p| file_name(p)).unwrap_or_default();
+    [-1, 1].map(|by| another(pane.id, &name, by, k)).into()
 }
 
 /// Runs `f` on the player of a panel.
@@ -648,13 +699,15 @@ impl Playing {
         let width = self.width.get();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         let playing = self.clip.is_playing();
-        let mut out = row().key("buttons").w_full().h(32.0).gap(4.0).center_y().child(
+        let mut out = row().key("buttons").w_full().h(32.0).gap(4.0).center_y();
+        out = out.child(another(id, &self.name, -1, k)).child(
             button(if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" })
                 .shortcut("Space")
                 .on_press(with(id, Playing::toggle))
                 .build(k)
                 .key("play"),
         );
+        out = out.child(another(id, &self.name, 1, k));
         if !self.clip.is_audio() && width > 420.0 {
             out = out
                 .child(button(&BACK, "Previous frame").shortcut(",").on_press(with(id, |p| p.step(-1))).build(k).key("frame-back"))
@@ -861,6 +914,16 @@ static PAUSE: Icon = Icon {
     name: "ab-pause",
     view: 16.0,
     body: r#"<rect x="4" y="3" width="3" height="10" rx=".8" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx=".8" fill="currentColor"/>"#,
+};
+static PREVIOUS: Icon = Icon {
+    name: "ab-previous-file",
+    view: 16.0,
+    body: r#"<path d="M8 4L3.5 8L8 12zM13 4L8.5 8L13 12z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>"#,
+};
+static NEXT: Icon = Icon {
+    name: "ab-next-file",
+    view: 16.0,
+    body: r#"<path d="M8 4L12.5 8L8 12zM3 4L7.5 8L3 12z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>"#,
 };
 static BACK: Icon = Icon {
     name: "ab-frame-back",

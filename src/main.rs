@@ -104,6 +104,7 @@ pub enum Done {
     /// Something was done to files.
     Acted {
         win: WinId,
+        id: u64,
         result: Result<Option<PathBuf>, String>,
     },
     /// The repositories on this Mac. Not `whole` are those that were known before.
@@ -506,6 +507,12 @@ impl State {
         }
         let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
+        if let Some(old) = pane.path().filter(|old| !again && *old != path && pane.with.is_none()).cloned() {
+            let how = pane.viewer().filter(|v| matches!(v, Viewer::Folder | Viewer::Repo));
+            pane.history.push((old, how));
+            let most = pane.history.len().saturating_sub(files::REMEMBERED);
+            pane.history.drain(..most);
+        }
         let ticket = pane.next_ticket();
         // What is on screen stays there while a file is read again.
         pane.later = None;
@@ -608,7 +615,7 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
-            Done::Acted { win, result } => self.acted(win, result),
+            Done::Acted { win, id, result } => self.acted(win, id, result),
             Done::Checkouts { list, whole } => self.checkouts_found(list, whole),
             Done::Repo { root, result } => {
                 self.repos.reading -= 1;
@@ -660,13 +667,16 @@ impl State {
         }
         let Some(pane) = self.pane_mut(id) else { return };
         let version = next_version();
-        let body = l.make.map(|m| m(waker.clone()));
+        let mut body = l.make.map(|m| m(waker.clone()));
+        if std::mem::take(&mut pane.start) {
+            body.iter_mut().for_each(|b| b.start());
+        }
         // Laying out more than this at once would be slow, so it is shown as text.
         let markdown = (l.viewer == Viewer::Reader)
             .then(|| l.doc.text().ok().filter(|t| t.len() < 1 << 20).map(|t| String::from_utf8_lossy(&t).into_owned()))
             .flatten();
         let shown = l.info.total;
-        let open = Open {
+        let mut open = Open {
             path,
             doc: l.doc,
             info: l.info,
@@ -684,6 +694,24 @@ impl State {
         pane.stale = None;
         if again && let Some(old) = pane.open.take() {
             return self.reopen(id, old, open);
+        }
+        let from = pane.open.take().filter(|o| o.path == open.path);
+        let scrolled = from.as_ref().and_then(|o| o.body.as_ref()?.scrolled()).unwrap_or(pane.scrolled);
+        pane.scrolled = 0.0;
+        let text = |v| matches!(v, Viewer::Text | Viewer::Code | Viewer::Edit);
+        if let Some(mut old) = from {
+            // The pencil changes nothing of what is in view.
+            if let Some((new, old)) = open.body.as_mut().zip(old.body.as_mut()) {
+                new.resume(old.as_mut());
+            }
+            if text(old.viewer) && text(open.viewer) {
+                pane.scrolled = scrolled;
+                pane.scroll_to = Some((version, scrolled));
+                let editor: Option<&mut dyn Any> = open.body.as_deref_mut().map(|b| b as &mut dyn Any);
+                if let Some(e) = editor.and_then(|b| b.downcast_mut::<edit::text::Editor>()) {
+                    e.start_at((scrolled / code::LINE).ceil() as usize);
+                }
+            }
         }
         pane.at_end = false;
         pane.table = view::table_state(&open);
@@ -961,6 +989,29 @@ impl State {
         changed
     }
 
+    /// Shows again what a panel had before.
+    pub fn back(&mut self, id: PaneId) {
+        let Some(p) = self.pane(id) else { return };
+        let Some((path, viewer)) = p.history.last().cloned() else { return };
+        let left = p.history.len() - 1;
+        self.load_as(id, &path, 0, viewer);
+        // A question about edits can come first, and then nothing has changed yet.
+        if let Some(p) = self.pane_mut(id).filter(|p| p.path() == Some(&path)) {
+            p.history.truncate(left);
+        }
+        if let Some(w) = self.window_with(id) {
+            self.show_in_tree(w, &path);
+        }
+    }
+
+    /// Goes back to the folder that the side panel showed before.
+    pub fn root_back(&mut self, w: WinId) {
+        let Some(root) = self.win_mut(w).files.before.pop() else { return };
+        let before = self.win(w).files.before.clone();
+        self.set_root(w, root);
+        self.win_mut(w).files.before = before;
+    }
+
     /// Moves to the file before or after this one in its folder.
     fn step(&mut self, w: WinId, by: isize) {
         self.step_among(self.focused(w), by, |_| true);
@@ -970,7 +1021,12 @@ impl State {
     pub fn step_among(&mut self, id: PaneId, by: isize, suits: fn(&str) -> bool) -> bool {
         let path = self.pane(id).filter(|p| p.with.is_none()).and_then(Pane::path).cloned();
         let Some(next) = path.filter(|p| !p.is_dir()).and_then(|p| load::neighbour(&p, by, suits)) else { return false };
+        let before = self.pane(id).map_or(0, |p| p.history.len());
         self.load_as(id, &next, 0, None);
+        // Going back leads to the folder, not through every file.
+        if let Some(p) = self.pane_mut(id) {
+            p.history.truncate(before);
+        }
         if let Some(w) = self.window_with(id) {
             self.show_in_tree(w, &next);
         }
@@ -1014,6 +1070,15 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 Key::Right | Key::Down => 1,
                 _ => 0,
             };
+            if let (Key::Text(t), false, Some(Viewer::Media)) = (&ev.key, took || ev.mods.cmd || ev.mods.ctrl, s.pane(focus).and_then(Pane::viewer)) {
+                let by = match t.to_lowercase().as_str() {
+                    "n" => 1,
+                    "p" => -1,
+                    _ => return false,
+                };
+                s.play_another(focus, by);
+                return true;
+            }
             if by != 0 && s.pane(focus).and_then(Pane::viewer) == Some(Viewer::Picture) {
                 s.step_among(focus, by, picture::shows);
                 return true;

@@ -109,6 +109,14 @@ pub struct Pane {
     pub saving: bool,
     /// The person has given up the edits.
     pub discard: bool,
+    /// How far down its text is scrolled.
+    pub scrolled: f32,
+    /// Where to scroll once it is drawn, with a number of its own.
+    pub scroll_to: Option<(u64, f32)>,
+    /// The next file starts to play.
+    pub start: bool,
+    /// What it showed before, the last one at the end. A folder can be there in one of two viewers.
+    pub history: Vec<(PathBuf, Option<Viewer>)>,
     /// How wide its title was drawn last.
     pub title_width: f32,
 }
@@ -136,6 +144,10 @@ impl Pane {
             before: None,
             saving: false,
             discard: false,
+            scrolled: 0.0,
+            scroll_to: None,
+            start: false,
+            history: Vec::new(),
             title_width: 0.0,
         }
     }

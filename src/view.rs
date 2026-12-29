@@ -7,11 +7,12 @@ use std::rc::Rc;
 use rune::tok::type_;
 use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{
-    Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit, Markdown, SegmentedControl, Select, SelectAppearance,
-    SplitPane, Table, TableColumn, TableState, TextInput, root,
+    Button, Callout, CalloutVariant, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit, Markdown, SegmentedControl,
+    Select, SelectAppearance, SplitPane, Table, TableColumn, TableState, TextInput, root,
     shell::{SIDEBAR, resolve_drop_target},
 };
 
+use crate::code::LINE;
 use crate::core::Kind;
 use crate::crumbs::{self, Go};
 use crate::pane::{Open, Pane, PaneId};
@@ -20,7 +21,6 @@ use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{Dragged, State, archive, convert, edit, fileops, finder, keys, links, openin, preferences, side, tabs};
 
-const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
 pub const BAR: f32 = 46.0;
 
@@ -150,10 +150,23 @@ fn target_at(s: &State, w: WinId, at: PointerEvent) -> Option<DockDropTarget<Pan
 fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
     let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, width, full, k, layer));
-    if let Some(e) = p.error.as_ref().or(p.stale.as_ref()) {
-        out = out.child(notice(e, k));
-    } else if let Some(o) = p.open.as_ref().filter(|o| !o.info.note.is_empty()) {
-        out = out.child(notice(&o.info.note, k));
+    let note = p.open.as_ref().map(|o| &o.info.note).filter(|n| !n.is_empty());
+    let said = p.error.as_ref().map(|e| (Tone::Problem, e)).or(p.stale.as_ref().map(|e| (Tone::Warning, e))).or(note.map(|n| (Tone::Info, n)));
+    if let Some((tone, what)) = said {
+        let close = move |s: &mut State| {
+            let Some(p) = s.pane_mut(id) else { return };
+            match tone {
+                Tone::Problem => p.error = None,
+                Tone::Warning => p.stale = None,
+                Tone::Info => _ = p.open.as_mut().map(|o| o.info.note.clear()),
+            }
+        };
+        out = out.child(banner(tone, what, k).on_close(close).build(k).key("banner"));
+    }
+    let focused = s.win(w).tab().is_some_and(|t| t.focus == id);
+    // The side panel says it otherwise.
+    if !s.settings.panel && focused {
+        out = out.children(fileops::doing(s, w, k));
     }
     let body = match &p.open {
         None if p.settings => preferences::view(s, w, k),
@@ -170,6 +183,15 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             _ => lines(p, o, k),
         },
     };
+    if let Some((ticket, y)) = p.scroll_to {
+        // Only handlers can scroll, and this one runs as soon as it is drawn.
+        out = out.child(el().key(format!("scroll-{ticket}")).size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
+            let Some(p) = s.pane_mut(id) else { return };
+            p.scroll_to = None;
+            let list = if p.viewer() == Some(Viewer::Edit) { format!("editor-{id}/scroll") } else { format!("lines-{id}") };
+            tx.scroll_to_instant(list, 0.0, y);
+        }));
+    }
     out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
 
@@ -184,6 +206,10 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     let about =
         Some(summary(p)).filter(|s| !s.is_empty()).map(|s| text(s).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate());
+    if !p.history.is_empty() {
+        let to = p.history.last().map(|h| crumbs::place_name(&h.0));
+        bar = bar.child(side::back_button(to, k).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
+    }
     bar = bar.child(
         col()
             .key("title")
@@ -449,7 +475,7 @@ fn summary(p: &Pane) -> String {
     let mut out = o.info.format.clone();
     if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {
         // Source code names its language, which says more than the format.
-        out = if o.viewer == Viewer::Code { more } else { format!("{out}  ·  {more}") };
+        out = if matches!(o.viewer, Viewer::Code | Viewer::Edit) { more } else { format!("{out}  ·  {more}") };
     }
     if let Some(from) = archive::origin(&o.path) {
         out += &format!("  ·  from {from}");
@@ -471,14 +497,37 @@ fn summary(p: &Pane) -> String {
     out
 }
 
+/// How much a banner matters.
+#[derive(Clone, Copy)]
+pub enum Tone {
+    Info,
+    Warning,
+    Problem,
+}
+
+/// Something to say above what a panel shows. The caller can add a way to close it.
+pub fn banner(tone: Tone, message: &str, _: &Kit) -> Callout {
+    let (variant, role) = match tone {
+        Tone::Info => (CalloutVariant::Info, "status"),
+        Tone::Warning => (CalloutVariant::Warning, "status"),
+        Tone::Problem => (CalloutVariant::Danger, "alert"),
+    };
+    Callout::new().variant(variant).banner().description(message).role(role)
+}
+
+/// A banner that stays.
 pub fn notice(message: &str, k: &Kit) -> El {
-    row()
-        .key("notice")
-        .w_full()
-        .px(12.0)
-        .py(8.0)
-        .fill(k.c.surface_raised)
-        .child(text(message).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"))
+    banner(Tone::Info, message, k).build(k).key("notice")
+}
+
+/// Notes how far a viewer of text is scrolled, for the editor that can take its place.
+pub fn keep_scroll(e: El, id: PaneId) -> El {
+    e.on_scroll_offset_state(move |s: &mut State, at, tx| {
+        tx.live_only();
+        if let Some(p) = s.pane_mut(id) {
+            p.scrolled = at.offset[1];
+        }
+    })
 }
 
 /// Behind selected text. Rune's own is white, which nobody sees on a light page.
@@ -610,12 +659,11 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
         return message(if o.info.total == 0 { "This file is empty." } else { "No lines match." }, k);
     }
     let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 4.0;
-    let hex = o.viewer == Viewer::Hex;
     let (mono, ink, faint, accent) = (k.ty.mono, k.c.text_base, k.c.text_faint, k.c.text_accent);
     // Someone who is at the end of a log that grows stays at the end.
     let follow = ScrollSpec { stick_bottom: p.at_end };
     col()
-        .key("lines")
+        .key(format!("lines-{id}"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -623,6 +671,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
         .scroll(follow)
         .on_scroll_offset_state(move |s: &mut State, at, _| {
             if let Some(p) = s.pane_mut(id) {
+                p.scrolled = at.offset[1];
                 p.at_end = at.offset[1] > 0.0 && at.offset[1] >= at.max[1] - 2.0;
             }
         })
@@ -640,9 +689,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
                         let r = open(s, id).and_then(|o| o.row(i));
                         let (n, line) = r.map_or((0, String::new()), |r| (r.source + 1, r.cells.into_iter().next().unwrap_or_default()));
                         let mut out = row().w_full().px(8.0).gap(12.0);
-                        if !hex {
-                            out = out.child(text(thousands(n as usize)).font(mono).color(faint).align(Align::End).w(gutter));
-                        }
+                        out = out.child(text(thousands(n as usize)).font(mono).color(faint).align(Align::End).w(gutter));
                         let words = text(line.as_str())
                             .font(mono)
                             .color(ink)
@@ -651,7 +698,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
                             .wrap_anywhere()
                             .grow(1.0)
                             .min_w(0.0);
-                        out.child(if hex { words } else { links::plain(words, &line, id, accent) })
+                        out.child(links::plain(words, &line, id, accent))
                     },
                 )
                 .virtual_rows_version(o.version),

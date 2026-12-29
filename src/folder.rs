@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use rune::{Align, El, Icon, Key, KeyEvent, PointerPress, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar};
+use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar, Spinner};
 
 use crate::core::{Bytes, Doc, Info, Mode};
 use crate::fileops::{From, grips};
@@ -132,12 +132,15 @@ impl Grid {
         tx.scroll_into_view_in(format!("folder-{}", self.pane.get()), self.items[shown[to]].name.clone());
     }
 
-    fn tile(&self, w: WinId, id: PaneId, item: usize, look: Look, k: &Kit) -> El {
+    fn tile(&self, s: &State, w: WinId, id: PaneId, item: usize, look: Look, k: &Kit) -> El {
         let it = &self.items[item];
         let path = self.path.join(&it.name);
         let faded = if it.hidden { 0.5 } else { 1.0 };
         let chosen = self.at == Some(item);
-        let face = if it.dir {
+        let going = s.win(w).is_going(&path);
+        let face = if going {
+            Spinner::new().size(28.0).build(k)
+        } else if it.dir {
             look.art_of(folder_icons::of(&path, false), ICON)
         } else {
             match self.thumbs.get(&path, it.changed, &extension(&it.name)) {
@@ -256,11 +259,11 @@ impl Body for Grid {
                 move |s: &State, i| {
                     let Some(g) = s.body::<Grid>(id) else { return el() };
                     let item = g.shown(s.settings.hidden).get(i).copied();
-                    item.map_or_else(el, |item| g.tile(w, id, item, look, &kit))
+                    item.map_or_else(el, |item| g.tile(s, w, id, item, look, &kit))
                 },
             )
             .virtual_grid_cols(columns)
-            .virtual_rows_version((self.version, self.drawn, s.settings.hidden, columns));
+            .virtual_rows_version((self.version, self.drawn, s.settings.hidden, columns, s.win(w).acting.len()));
         out.child(col().key(format!("folder-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(tiles).scroll_bar(k))
     }
 

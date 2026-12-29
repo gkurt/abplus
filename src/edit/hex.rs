@@ -1,17 +1,21 @@
-//! An editor for the bytes of any file.
+//! The bytes of any file, for looking and for editing. Both look the same.
 
 use std::any::Any;
 use std::borrow::Cow;
-use std::path::Path;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
 
-use rune::{Align, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{Align, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextStyle, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use super::file::{Kept, read_bytes};
 use super::grid::{REDO, UNDO};
 use super::{Job, Saved};
 use crate::State;
+use crate::core::Doc;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, notice, thousands};
 use crate::viewer::{Body, Make, Source};
@@ -26,6 +30,8 @@ const CHAR: f32 = 9.0;
 const GAP: f32 = 8.0;
 /// More bytes than this are not copied at once.
 const COPY: usize = 4 << 20;
+/// Larger files are searched by a worker.
+const HERE: usize = 16 << 20;
 
 /// Some bytes that took the place of others.
 struct Change {
@@ -36,10 +42,32 @@ struct Change {
     states: [u64; 2],
 }
 
+/// The bytes that show.
+enum Data {
+    /// Only for looking, so the file can have any size.
+    Read(Arc<Doc>),
+    Own(Vec<u8>),
+}
+
+impl Deref for Data {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Data::Read(doc) => doc.file(),
+            Data::Own(all) => all,
+        }
+    }
+}
+
+/// Where a search on a worker found something, and how long that is.
+type Found = Option<(usize, usize)>;
+
 pub struct Hex {
-    kept: Kept,
-    data: Vec<u8>,
-    /// The bytes on disk.
+    path: PathBuf,
+    /// Only an editor has it.
+    kept: Option<Kept>,
+    data: Data,
+    /// The bytes on disk, in an editor.
     was: Arc<[u8]>,
     /// The byte that keys are for, which can be the one after the last.
     at: usize,
@@ -62,11 +90,17 @@ pub struct Hex {
     width: f32,
     /// Bring the byte into view before the next frame.
     go: bool,
+    finding: Option<Receiver<Found>>,
+    waker: Waker,
 }
 
-pub fn prepare(source: Source) -> Result<Make, String> {
+pub fn look(source: Source) -> Make {
+    Box::new(move |waker| Box::new(Hex::new(source.path, None, Data::Read(source.doc), waker)))
+}
+
+pub fn edit(source: Source) -> Result<Make, String> {
     let (kept, data) = read_bytes(&source.path, MOST)?;
-    Ok(Box::new(move |_| Box::new(Hex::new(kept, data))))
+    Ok(Box::new(move |waker| Box::new(Hex::new(source.path, Some(kept), Data::Own(data), waker))))
 }
 
 fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Hex)) {
@@ -96,11 +130,12 @@ fn place(needle: &str) -> Option<usize> {
 }
 
 impl Hex {
-    fn new(kept: Kept, data: Vec<u8>) -> Hex {
+    fn new(path: PathBuf, kept: Option<Kept>, data: Data, waker: Waker) -> Hex {
         let state = next_version();
         Hex {
+            path,
+            was: if kept.is_some() { data.to_vec().into() } else { Arc::from([]) },
             kept,
-            was: data.as_slice().into(),
             data,
             at: 0,
             from: 0,
@@ -116,7 +151,17 @@ impl Hex {
             told: None,
             width: 0.0,
             go: false,
+            finding: None,
+            waker,
         }
+    }
+
+    /// Says how to edit when this is only for looking.
+    fn is_locked(&mut self) -> bool {
+        if self.kept.is_none() {
+            self.told = Some("Press the pencil, or Cmd-E, to edit these bytes.".into());
+        }
+        self.kept.is_none()
     }
 
     fn columns(&self) -> usize {
@@ -148,10 +193,11 @@ impl Hex {
     }
 
     fn swap(&mut self, at: usize, gone: usize, new: &[u8]) {
+        let Data::Own(data) = &mut self.data else { return };
         if gone == new.len() {
-            self.data[at..at + gone].copy_from_slice(new);
+            data[at..at + gone].copy_from_slice(new);
         } else {
-            self.data.splice(at..at + gone, new.iter().copied());
+            data.splice(at..at + gone, new.iter().copied());
         }
     }
 
@@ -182,6 +228,9 @@ impl Hex {
 
     /// Writes over what is there, or adds when that is on.
     fn write(&mut self, bytes: Vec<u8>) {
+        if self.is_locked() {
+            return;
+        }
         let (from, to) = self.picked();
         let many = self.at != self.from;
         if self.insert {
@@ -207,10 +256,13 @@ impl Hex {
     }
 
     fn digit(&mut self, d: u8) {
+        if self.is_locked() {
+            return;
+        }
         if self.half {
             // The second digit of the byte that the first one has just changed or added.
             let new = self.data[self.at] & 0xf0 | d;
-            self.data[self.at] = new;
+            self.swap(self.at, 1, &[new]);
             if let Some(c) = self.done.last_mut() {
                 c.new[0] = new;
             }
@@ -230,6 +282,9 @@ impl Hex {
     }
 
     fn remove(&mut self, back: bool) {
+        if self.is_locked() {
+            return;
+        }
         if !self.insert {
             return self.tell_size();
         }
@@ -263,11 +318,28 @@ impl Hex {
         needles.extend(digits(&self.needle));
         needles.retain(|n| !n.is_empty());
         let (start, _) = self.picked();
-        let found = needles.iter().filter_map(|n| Some((next(&self.data, n, start, back, here)?, n.len())));
-        // The nearest of the two, going around the end.
-        let far = |at: usize| if back { start.wrapping_sub(at + 1) } else { at.wrapping_sub(start + usize::from(!here)) };
-        let Some((at, n)) = found.min_by_key(|(at, _)| far(*at)) else {
-            self.told = (!needles.is_empty()).then(|| "This is not in the file.".into());
+        if needles.is_empty() {
+            return false;
+        }
+        if let Data::Read(doc) = &self.data
+            && doc.file().len() > HERE
+        {
+            let (send, receive) = channel();
+            let (doc, waker) = (doc.clone(), self.waker.clone());
+            self.finding = Some(receive);
+            thread::spawn(move || {
+                let _ = send.send(nearest(doc.file(), &needles, start, back, here));
+                waker();
+            });
+            return true;
+        }
+        let found = nearest(&self.data, &needles, start, back, here);
+        self.show(found)
+    }
+
+    fn show(&mut self, found: Found) -> bool {
+        let Some((at, n)) = found else {
+            self.told = Some("This is not in the file.".into());
             return false;
         };
         self.go_to(at + n - 1, false);
@@ -295,7 +367,7 @@ impl Hex {
         let first = line * columns;
         let (from, to) = self.picked();
         let many = self.at != self.from;
-        let same_size = self.data.len() == self.was.len();
+        let same_size = self.kept.is_some() && self.data.len() == self.was.len();
         let mut hex = row().w(hex_width(columns)).h_full().shrink_by(0.0);
         let mut chars = row().h_full().shrink_by(0.0);
         for i in first..first + columns {
@@ -404,6 +476,12 @@ fn hex_width(columns: usize) -> f32 {
     columns as f32 * CELL + (columns / 8 - 1) as f32 * GAP + 2.0 * GAP
 }
 
+/// The first of the needles after `start`, or before it, and its length.
+fn nearest(data: &[u8], needles: &[Vec<u8>], start: usize, back: bool, here: bool) -> Found {
+    let far = |at: usize| if back { start.wrapping_sub(at + 1) } else { at.wrapping_sub(start + usize::from(!here)) };
+    needles.iter().filter_map(|n| Some((next(data, n, start, back, here)?, n.len()))).min_by_key(|(at, _)| far(*at))
+}
+
 /// Where `needle` is next after `start`, or before it, going around the end. `here` lets it be at `start`.
 fn next(data: &[u8], needle: &[u8], start: usize, back: bool, here: bool) -> Option<usize> {
     let last = data.len().checked_sub(needle.len())?;
@@ -428,7 +506,7 @@ impl Body for Hex {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
         let mut out = col()
-            .key(format!("bytes-of-{}", self.kept.path.display()))
+            .key(format!("bytes-of-{}", self.path.display()))
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -455,10 +533,18 @@ impl Body for Hex {
     }
 
     fn summary(&self) -> String {
-        if self.insert { "Typing adds bytes".into() } else { "Typing changes bytes".into() }
+        match (&self.finding, &self.kept) {
+            (Some(_), _) => "Searching…".into(),
+            (_, None) => String::new(),
+            _ if self.insert => "Typing adds bytes".into(),
+            _ => "Typing changes bytes".into(),
+        }
     }
 
     fn tools(&self, pane: &Pane, _: f32, k: &Kit) -> Vec<El> {
+        if self.kept.is_none() {
+            return Vec::new();
+        }
         let id = pane.id;
         let tool = |i, help: &str, keys: &str, able: bool, f: fn(&mut Hex)| {
             let b = IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys).disabled(!able);
@@ -559,6 +645,13 @@ impl Body for Hex {
         true
     }
 
+    fn poll(&mut self) -> bool {
+        let Some(found) = self.finding.as_ref().and_then(|f| f.try_recv().ok()) else { return false };
+        self.finding = None;
+        self.show(found);
+        true
+    }
+
     fn frame(&mut self, _: f64, tx: &mut Tx) -> bool {
         if std::mem::take(&mut self.go) {
             let line = self.at / self.columns();
@@ -571,7 +664,7 @@ impl Body for Hex {
         let Some(old) = old.downcast_mut::<Hex>() else { return };
         (self.width, self.insert, self.big_end, self.chars) = (old.width, old.insert, old.big_end, old.chars);
         self.needle = std::mem::take(&mut old.needle);
-        if self.kept.same_bytes(&old.kept) {
+        if self.kept.as_ref().zip(old.kept.as_ref()).is_some_and(|(a, b)| a.same_bytes(b)) {
             // Nothing is new but the date, so what can be undone stays.
             std::mem::swap(&mut self.done, &mut old.done);
             std::mem::swap(&mut self.undone, &mut old.undone);
@@ -587,15 +680,15 @@ impl Body for Hex {
     }
 
     fn save(&mut self) -> Option<Job> {
-        let (kept, data, mark) = (self.kept.clone(), self.data.clone(), self.state);
+        let (kept, data, mark) = (self.kept.clone()?, self.data.to_vec(), self.state);
         Some(Box::new(move |over| Ok(Saved { kept: kept.save_bytes(&data, over)?, mark, text: None })))
     }
 
     fn saved(&mut self, saved: Saved) {
-        self.kept = saved.kept;
+        self.kept = Some(saved.kept);
         self.on_disk = saved.mark;
         if self.state == saved.mark {
-            self.was = self.data.as_slice().into();
+            self.was = self.data.to_vec().into();
         }
     }
 }
@@ -615,7 +708,7 @@ mod tests {
         let path = f.path().join("x.bin");
         std::fs::write(&path, bytes).unwrap();
         let (kept, data) = read_bytes(&path, MOST).unwrap();
-        let mut h = Hex::new(kept, data);
+        let mut h = Hex::new(path, Some(kept), Data::Own(data), Arc::new(|| {}));
         h.width = 1000.0;
         h
     }
@@ -625,16 +718,16 @@ mod tests {
         let mut h = hex(&[0x11, 0x22, 0x33]);
         h.go_to(1, false);
         h.digit(0xa);
-        assert_eq!(h.data, [0x11, 0xa2, 0x33]);
+        assert_eq!(*h.data, [0x11, 0xa2, 0x33]);
         h.digit(0xb);
-        assert_eq!((h.data.clone(), h.at), (vec![0x11, 0xab, 0x33], 2));
+        assert_eq!((h.data.to_vec(), h.at), (vec![0x11, 0xab, 0x33], 2));
         assert!(h.unsaved());
         // Both digits are one step.
         h.undo();
-        assert_eq!(h.data, [0x11, 0x22, 0x33]);
+        assert_eq!(*h.data, [0x11, 0x22, 0x33]);
         assert!(!h.unsaved());
         h.redo();
-        assert_eq!(h.data, [0x11, 0xab, 0x33]);
+        assert_eq!(*h.data, [0x11, 0xab, 0x33]);
     }
 
     #[test]
@@ -644,32 +737,32 @@ mod tests {
         h.go_to(3, false);
         h.write(b"d".to_vec());
         h.remove(true);
-        assert!(h.data == b"abc" && h.told.is_some());
+        assert!(*h.data == *b"abc" && h.told.is_some());
         h.go_to(1, false);
         h.write(b"xyz".to_vec());
-        assert_eq!(h.data, b"axy", "what doesn't fit is left out");
+        assert_eq!(*h.data, *b"axy", "what doesn't fit is left out");
         h.insert = true;
         h.go_to(1, false);
         h.write(b"--".to_vec());
-        assert_eq!((h.data.as_slice(), h.at), (&b"a--xy"[..], 3));
+        assert_eq!((&*h.data, h.at), (&b"a--xy"[..], 3));
         h.remove(true);
         h.remove(false);
-        assert_eq!(h.data, b"a-y");
+        assert_eq!(*h.data, *b"a-y");
         h.chars = false;
         h.go_to(3, false);
         h.digit(4);
         h.digit(1);
-        assert_eq!(h.data, b"a-yA");
+        assert_eq!(*h.data, *b"a-yA");
         // Typing over a selection replaces it.
         h.go_to(0, false);
         h.go_to(2, true);
         h.digit(4);
         h.digit(2);
-        assert_eq!(h.data, b"BA");
+        assert_eq!(*h.data, *b"BA");
         while !h.done.is_empty() {
             h.undo();
         }
-        assert_eq!(h.data, b"abc");
+        assert_eq!(*h.data, *b"abc");
         assert!(!h.unsaved());
     }
 

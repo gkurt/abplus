@@ -141,7 +141,7 @@ abp --convert types page.html                # what it can become
 ## Editing
 
 Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code or a table in CSV or TSV. Press it again to go back to
-looking. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
+looking. Nothing moves when you do: text, code and bytes look the same in both, at the same place and with the same folds. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
 
 **Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
 
@@ -269,6 +269,8 @@ WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs,
 most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
 and the toolbar says so. Of several tracks, the file's default one plays. There are no subtitles.
 
+The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. The next one plays when this one did.
+
 A large MKV takes a few seconds to open, as every frame is looked up first.
 
 ## Tabs, windows and panels
@@ -304,7 +306,7 @@ the end. Playing media are left alone.
 
 Favorites sit above the folder tree. Add one from the menu of a row, or by dragging it there.
 Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all. Files and folders
-have the same path above them.
+have the same path above them. The arrow before a path goes back to the folder or file that was there before.
 
 Click a folder to open it in the tree and to see what it holds as a grid on the right. Click it again to close it. In the grid, a click chooses
 and a double click opens: a folder in the same place, a file in a tab. The arrow keys, Return and Cmd-Up work, too. Pictures, films, PDFs and
@@ -326,10 +328,12 @@ Right-click a file or folder for what can be done with it. Hold Option for other
 | Copy Path | Copy Name |
 | Move to Trash (Cmd-Delete) | Delete Immediately (Option-Cmd-Delete), which asks first |
 
+While files are copied, moved or deleted, the bottom of the side panel says so, and what is going away is pale.
+
 Copying works with Finder both ways, and never replaces a file: the new one is called "copy". For files copied in another app, the menu says
 only how many there are until macOS lets AB+ see the clipboard.
 
-**Repositories** lists the Git repositories in your home folder, the ones used last first. Click one to see it, or the folder at the end of its row to
+**Repositories** lists the Git repositories in your home folder, the ones used last first. Click one to see it. Double-click it, or click the folder at the end of its row, to
 see its files. The number on a row is how many more worktrees it has, and a click shows them. AB+ looks for repositories when you open the
 list, in the background, and remembers them. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
 
@@ -348,7 +352,7 @@ each type had, so "Restore previous apps" can undo it. HTML is left out, because
 default browser. Types that already open in AB+ have a check.
 
 "Allow full access…" opens the page of System Settings where you can let AB+ read every file, so that macOS stops asking
-for each folder. macOS takes this back when an app with no certificate is updated. To keep it, build with one of yours:
+for each folder. Turn on AB+ in the list there, then quit AB+ and open it again. macOS takes this back when an app with no certificate is updated. To keep it, build with one of yours:
 `ABP_SIGN="Apple Development" ./bundle.sh`.
 
 Settings are kept in `~/Library/Application Support/AB+/settings.txt`.

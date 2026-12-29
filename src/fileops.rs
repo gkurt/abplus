@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use rune::{DragPayload, El, Key, KeyEvent, PointerPress, Tx, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, context_menu};
+use rune::{DragPayload, El, Key, KeyEvent, PointerPress, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, Progress, Spinner, context_menu};
 
 use crate::convert::{Folder, settle};
 use crate::files::{Kind, home, id};
@@ -66,6 +66,14 @@ impl Drop for FileMenu {
     fn drop(&mut self) {
         let _ = WATCHED.compare_exchange(self.watch, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
+}
+
+/// What a worker is doing to files.
+pub struct Doing {
+    id: u64,
+    what: String,
+    /// What it removes.
+    pub gone: Option<PathBuf>,
 }
 
 /// Something that takes a worker.
@@ -230,13 +238,22 @@ impl State {
     }
 
     pub fn act(&mut self, w: WinId, act: Act) {
-        self.win_mut(w).acting = Some(act.doing());
-        self.win_mut(w).files.error = None;
-        self.work(move || Done::Acted { win: w, result: act.run() });
+        let gone = match &act {
+            Act::Trash(p) | Act::Delete(p) => Some(p.clone()),
+            _ => None,
+        };
+        if gone.as_ref().is_some_and(|p| self.win(w).is_going(p)) {
+            return;
+        }
+        let id = next_version();
+        let win = self.win_mut(w);
+        win.acting.push(Doing { id, what: act.doing(), gone });
+        win.files.error = None;
+        self.work(move || Done::Acted { win: w, id, result: act.run() });
     }
 
-    pub fn acted(&mut self, w: WinId, result: Result<Option<PathBuf>, String>) {
-        self.win_mut(w).acting = None;
+    pub fn acted(&mut self, w: WinId, id: u64, result: Result<Option<PathBuf>, String>) {
+        self.win_mut(w).acting.retain(|a| a.id != id);
         match result {
             Err(why) => self.tell(w, format!("{why}.")),
             Ok(new) => {
@@ -304,6 +321,25 @@ pub fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, from: From) -
 
 fn quoted(path: &Path) -> String {
     format!("“{}”", file_name(path))
+}
+
+/// What is being done to files, with something that moves until it is done.
+pub fn doing(s: &State, w: WinId, k: &Kit) -> Option<El> {
+    let all = &s.win(w).acting;
+    if all.is_empty() {
+        return None;
+    }
+    let lines = all.iter().map(|a| {
+        row()
+            .key(format!("doing-{}", a.id))
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(Spinner::new().size(14.0).essential(true).color(k.c.text_accent).build(k))
+            .child(text(a.what.clone()).font(k.ty.text_xsmall).color(k.c.text_base).grow(1.0).min_w(0.0).truncate_middle().role("status"))
+    });
+    let bar = Progress::new(None).height(3.0);
+    Some(col().key("doing").w_full().px(12.0).py(8.0).gap(6.0).fill(k.c.surface_raised).children(lines).child(bar.build(k).label("Working on files")))
 }
 
 /// The menu and the question of a window.
