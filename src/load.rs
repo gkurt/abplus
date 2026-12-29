@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, git, logs, picture};
+use crate::{archive, git, logs, model, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -83,7 +83,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
-        Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Log => Mode::Hex,
+        Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
@@ -92,6 +92,10 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
             format = if format == "Binary" { viewer::extension(&name).to_uppercase() } else { format.trim_end_matches(", as binary").to_owned() };
         } else if viewer == Viewer::Web && format.ends_with("as binary") {
             format = "Web archive".into();
+        } else if viewer == Viewer::Model {
+            format = model::format(&viewer::extension(&name)).into();
+        } else if viewer == Viewer::Font {
+            format = "Font".into();
         } else if viewer == Viewer::Log && !format.starts_with("JSON") {
             format = "Log".into();
         }

@@ -8,6 +8,7 @@ mod data;
 mod drag;
 mod files;
 mod finder;
+mod font;
 mod git;
 mod icons;
 mod keys;
@@ -16,6 +17,7 @@ mod live;
 mod load;
 mod logs;
 mod media;
+mod model;
 mod office;
 mod openin;
 mod pane;
@@ -840,6 +842,9 @@ fn here(s: &State, tx: &Tx) -> WinId {
 }
 
 fn main() {
+    if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
+        std::process::exit(model::help(&env::args_os().skip(2).collect::<Vec<_>>()));
+    }
     // `abp data.csv`, or `abp --snap out.png -- data.csv` with Rune's own flags first.
     let args: Vec<_> = env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);

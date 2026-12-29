@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, archive, code, data, logs, media, office, pdf, repo, web};
+use crate::{State, archive, code, data, font, logs, media, model, office, pdf, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -31,6 +31,9 @@ pub enum Viewer {
     Document,
     Picture,
     Pages,
+    /// Shapes in three dimensions.
+    Model,
+    Font,
     /// Video and sound.
     Media,
     Text,
@@ -39,7 +42,7 @@ pub enum Viewer {
     Repo,
 }
 
-pub const ALL: [Viewer; 15] = [
+pub const ALL: [Viewer; 17] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -51,6 +54,8 @@ pub const ALL: [Viewer; 15] = [
     Viewer::Document,
     Viewer::Picture,
     Viewer::Pages,
+    Viewer::Model,
+    Viewer::Font,
     Viewer::Media,
     Viewer::Text,
     Viewer::Hex,
@@ -71,6 +76,8 @@ impl Viewer {
             Viewer::Document => "Document",
             Viewer::Picture => "Picture",
             Viewer::Pages => "Pages",
+            Viewer::Model => "3D",
+            Viewer::Font => "Font",
             Viewer::Media => "Player",
             Viewer::Text => "Plain text",
             Viewer::Hex => "Hex",
@@ -103,6 +110,12 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     let mut out = Vec::new();
     if media::plays(&ext) && hex {
         out.push(Viewer::Media);
+    }
+    if model::shows(&ext) {
+        out.push(Viewer::Model);
+    }
+    if font::shows(&ext) && hex {
+        out.push(Viewer::Font);
     }
     if web::shows(&ext) {
         out.push(Viewer::Web);
@@ -164,6 +177,8 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Data => data::prepare(source).map(Some),
         Viewer::Web => web::prepare(source).map(Some),
         Viewer::Pages => pdf::prepare(source).map(Some),
+        Viewer::Model => model::prepare(source).map(Some),
+        Viewer::Font => font::prepare(source).map(Some),
         Viewer::Media => media::prepare(source).map(Some),
         Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
         Viewer::Repo => repo::prepare(source).map(Some),
@@ -259,6 +274,11 @@ mod tests {
         assert_eq!(of("log.jsonl")[..2], [Table, Data]);
         assert_eq!(of("deploy.yaml")[0], Data);
         assert_eq!(of("info.plist"), [Data, Hex]);
+        assert_eq!(of("shapes.ttf"), [Font, Hex]);
+        assert_eq!(of("cube.stl"), [Model, Hex]);
+        assert_eq!(of("robot.glb"), [Model, Hex]);
+        assert_eq!(of("cube.3mf"), [Model, Archive, Table, Hex]);
+        assert_eq!(of("cube.obj"), [Model, Text, Hex]);
         assert_eq!(extension("a.CSV.gz"), "csv");
         assert_eq!(extension("Makefile"), "");
         for v in ALL {
