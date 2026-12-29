@@ -150,6 +150,11 @@ impl Win {
         self.tabs.iter_mut().find(|t| t.id == self.active)
     }
 
+    /// It has only an empty tab, which the strip of tabs leaves out.
+    pub fn is_bare(&self) -> bool {
+        matches!(&self.tabs[..], [only] if only.layout.is_empty())
+    }
+
     /// Adds an empty tab after the one in front, and shows it.
     pub fn add_tab(&mut self) -> TabId {
         let id = next_version();
@@ -206,7 +211,10 @@ impl State {
     }
 
     pub fn new_tab(&mut self, w: WinId) {
-        self.win_mut(w).add_tab();
+        let win = self.win_mut(w);
+        if !win.is_bare() {
+            win.add_tab();
+        }
     }
 
     /// Closes several tabs, after one question about all their edits.
@@ -221,9 +229,9 @@ impl State {
         }
     }
 
-    /// Closes a tab and its files. The last tab of a window stays.
+    /// Closes a tab and its files. After the last one the window has an empty tab.
     pub fn close_tab(&mut self, w: WinId, tab: TabId) {
-        if self.win(w).tabs.len() < 2 {
+        if self.win(w).is_bare() {
             return;
         }
         let panes: Vec<PaneId> = self.win(w).tabs.iter().filter(|t| t.id == tab).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
@@ -233,6 +241,9 @@ impl State {
         self.note_closed(w, tab);
         let Some(t) = self.win_mut(w).take_tab(tab) else { return };
         self.panes.retain(|p| !t.layout.contains(&p.id));
+        if self.win(w).tabs.is_empty() {
+            self.win_mut(w).add_tab();
+        }
         self.follow(w);
     }
 
@@ -258,7 +269,7 @@ impl State {
         let at = if from.is_some_and(|f| f < at) { at - 1 } else { at };
         let win = self.win_mut(w);
         // A window that is only an empty tab gives its place to the file.
-        if from.is_none() && matches!(&win.tabs[..], [only] if only.layout.is_empty()) {
+        if from.is_none() && win.is_bare() {
             win.tabs.clear();
         }
         let at = at.min(win.tabs.len());
@@ -737,7 +748,12 @@ mod tests {
         s.close_tab(w, t[2]);
         assert_eq!(s.win(w).active, t[0]);
         s.close_tab(w, t[0]);
-        assert_eq!((order(&s, w), s.panes.len(), s.win(w).closing), (vec![t[0]], 1, false), "the last tab stays");
+        assert_eq!((order(&s, w), s.panes.len(), s.win(w).closing), (vec![s.win(w).active], 0, false));
+        assert!(s.win(w).is_bare());
+        // There is nothing left to close, and it is a new tab already.
+        s.close_tab(w, s.win(w).active);
+        s.new_tab(w);
+        assert!(s.win(w).is_bare() && !s.win(w).closing);
     }
 
     #[test]

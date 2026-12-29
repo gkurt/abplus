@@ -316,7 +316,7 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 Settings, repositories and comparisons are also tabs. A tab has the icon of its file's type, or of its page. A tab with several panels shows
 all their names, as in "Downloads | Home", if there is enough space.
 
-Cmd-T and Cmd-W open and close tabs, and Shift-Cmd-T reopens the last closed one. Closing a tab returns to the one viewed before it. The last tab of a window can't be closed. Option-Left and
+Cmd-T and Cmd-W open and close tabs, and Shift-Cmd-T reopens the last closed one. Closing a tab returns to the one viewed before it. After the last tab, the window shows the page of a new tab. Option-Left and
 Option-Right go back and forward between the files that a panel has shown. Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
 

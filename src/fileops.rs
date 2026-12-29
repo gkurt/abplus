@@ -496,7 +496,7 @@ fn tab_items(s: &State, w: WinId, tab: TabId, pane: Option<PaneId>, mut menu: Me
     menu = menu
         .item(item("Move to New Window", Box::new(move |s, tx| _ = s.open_window(Some(tab), Place::Beside, tx))).aria_disabled(alone))
         .separator()
-        .item(item("Close Tab", Box::new(move |s, _| s.close_tab(w, tab))).shortcut(Keybind::new(keys::CLOSE_TAB).label()).aria_disabled(alone))
+        .item(item("Close Tab", Box::new(move |s, _| s.close_tab(w, tab))).shortcut(Keybind::new(keys::CLOSE_TAB).label()))
         .item(item("Close Other Tabs", Box::new(move |s, _| s.close_tabs(w, others.clone()))).aria_disabled(alone))
         .item(item("Close Tabs to the Right", Box::new(move |s, _| s.close_tabs(w, after.clone()))).aria_disabled(last));
     match pane {

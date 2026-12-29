@@ -192,7 +192,7 @@ impl State {
         let id = tab.id;
         let win = self.win_mut(w);
         // A window that has only an empty tab gives its place.
-        if matches!(&win.tabs[..], [only] if only.layout.is_empty()) {
+        if win.is_bare() {
             win.tabs.clear();
         }
         win.tabs.insert(at.min(win.tabs.len()), tab);

@@ -30,12 +30,13 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
         bar = bar.child(panel_button(w, k));
         left -= 34.0;
     }
-    let wide: Rc<[f32]> = widths(&win.tabs.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
+    let shown = if win.is_bare() { &[][..] } else { &win.tabs[..] };
+    let wide: Rc<[f32]> = widths(&shown.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
     let mut tabs = row().key("tabs").h(TAB_H).gap(GAP).center_y();
-    for (i, t) in win.tabs.iter().enumerate() {
+    for (i, t) in shown.iter().enumerate() {
         tabs = tabs.child(tab(s, w, t, wide[i], win.strip_drop == Some(i), k));
     }
-    let end = win.strip_drop == Some(win.tabs.len());
+    let end = win.strip_drop == Some(shown.len());
     let placer = || {
         let wide = wide.clone();
         move |x: f32| place(&wide, x)
@@ -203,8 +204,7 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .radius(7.0)
         .hover_group()
         .child(names(s, w, t, &name, width, ink, k));
-    // The last tab can't be closed.
-    if s.win(w).tabs.len() > 1 && (width > 86.0 || active) {
+    if width > 86.0 || active {
         let close = IconButton::new(k.glyph.close)
             .help("Close tab")
             .shortcut(keys::CLOSE_TAB)
