@@ -6,7 +6,7 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch};
 
 use crate::State;
 use crate::load::file_name;
-use crate::settings::{self, GROUPS, Theme, all_extensions};
+use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::window::WinId;
 use crate::view::{BAR, notice};
 
@@ -37,7 +37,7 @@ fn defaults(s: &State, k: &Kit) -> El {
     let (have, all) = (all_extensions().filter(|e| ours(e)).count(), all_extensions().count());
     let mut out = out
         .child(
-            text("Open files in AB+ when you double-click them. macOS may ask you to confirm. You can give the types back to the apps that have them now.")
+            text("Open files in AB+ when you double-click them. macOS may ask you to confirm. You can give the types back to the apps that have them now. The button for all types leaves out code.")
                 .font(k.ty.text_small).color(k.c.text_muted).wrap().w_full(),
         );
     let mut buttons = row().key("buttons").gap(8.0).center_y().child(
@@ -60,7 +60,7 @@ fn defaults(s: &State, k: &Kit) -> El {
         None => format!("AB+ opens {have} of {all} types."),
     };
     out = out.child(text(state).key("default-state").font(k.ty.text_small).color(k.c.text_base).wrap().w_full().role("status"));
-    for (i, (name, extensions)) in GROUPS.iter().enumerate() {
+    for (i, Group { name, extensions, .. }) in GROUPS.iter().enumerate() {
         let missing = extensions.iter().filter(|e| !ours(e)).count();
         let mut chips = row().w_full().flex_wrap().gap(6.0);
         for ext in *extensions {
@@ -81,7 +81,7 @@ fn defaults(s: &State, k: &Kit) -> El {
                         .child(
                             Button::new(if missing == 0 { "Set" } else { "Use AB+" })
                                 .disabled(s.changing || missing == 0)
-                                .on_press(move |s: &mut State| s.become_default(GROUPS[i].1.to_vec()))
+                                .on_press(move |s: &mut State| s.become_default(GROUPS[i].extensions.to_vec()))
                                 .build(k)
                                 .key(format!("default-{i}")),
                         ),

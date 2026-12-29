@@ -110,16 +110,40 @@ impl Settings {
     }
 }
 
-/// The types AB+ can take over, by what they are.
-pub const GROUPS: &[(&str, &[&str])] = &[
-    ("Tables and data", &["csv", "tsv", "psv", "xlsx", "json", "jsonl", "ndjson", "geojson", "sqlite", "sqlite3", "db", "parquet"]),
-    ("Documents", &["pdf", "md", "txt", "log", "docx", "odt", "rtf"]),
-    ("Pictures", &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"]),
-    ("Archives", &["zip", "tar", "tgz", "gz", "zst", "xz"]),
+/// Types that AB+ can take over, by what they are.
+pub struct Group {
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+    /// Part of the button for all types. Code is not, because it usually belongs to an editor.
+    pub in_all: bool,
+}
+
+/// HTML is left out: on macOS its default app is tied to the default browser.
+pub const GROUPS: &[Group] = &[
+    Group { name: "Tables and data", extensions: &["csv", "tsv", "psv", "xlsx", "sqlite", "sqlite3", "db", "parquet"], in_all: true },
+    Group {
+        name: "JSON and config",
+        extensions: &["json", "jsonl", "ndjson", "geojson", "yaml", "yml", "toml", "ini", "conf", "plist", "xml"],
+        in_all: true,
+    },
+    Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "odt", "rtf"], in_all: true },
+    Group {
+        name: "Pictures",
+        extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"],
+        in_all: true,
+    },
+    Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },
+    Group { name: "Archives", extensions: &["zip", "tar", "tgz", "gz", "zst", "xz"], in_all: true },
+    Group {
+        name: "Code",
+        extensions: &["js", "jsx", "tsx", "css", "py", "rb", "rs", "go", "c", "h", "cpp", "java", "kt", "swift", "php", "lua", "sh", "sql"],
+        in_all: false,
+    },
 ];
 
+/// The types of the button for all of them.
 pub fn all_extensions() -> impl Iterator<Item = &'static str> {
-    GROUPS.iter().flat_map(|(_, e)| e.iter().copied())
+    GROUPS.iter().filter(|g| g.in_all).flat_map(|g| g.extensions.iter().copied())
 }
 
 /// The app that opens each type, by extension. A type that nothing opens is left out.
@@ -137,7 +161,7 @@ pub fn defaults() -> Defaults {
         // SAFETY: `ab_default_app` writes a terminated string of at most `len` bytes.
         unsafe { ab_default_app(c.as_ptr(), out.as_mut_ptr(), out.len()).then(|| PathBuf::from(CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned())) }
     };
-    all_extensions().filter_map(|e| Some((e.to_owned(), one(e)?))).collect()
+    GROUPS.iter().flat_map(|g| g.extensions).filter_map(|e| Some((e.to_string(), one(e)?))).collect()
 }
 
 /// This app's bundle, or `None` when it runs without one and so can't be a default.

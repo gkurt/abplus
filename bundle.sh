@@ -75,6 +75,62 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
       <key>UTTypeTagSpecification</key>
       <dict><key>public.filename-extension</key><array><string>md</string></array></dict>
     </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.toml</string>
+      <key>UTTypeDescription</key><string>TOML</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>toml</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.ini</string>
+      <key>UTTypeDescription</key><string>Settings file</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>ini</string><string>conf</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.rust</string>
+      <key>UTTypeDescription</key><string>Rust source</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>rs</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.go</string>
+      <key>UTTypeDescription</key><string>Go source</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>go</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.kotlin</string>
+      <key>UTTypeDescription</key><string>Kotlin source</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>kt</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.lua</string>
+      <key>UTTypeDescription</key><string>Lua source</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>lua</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.sql</string>
+      <key>UTTypeDescription</key><string>SQL script</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>sql</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>local.lab.abplus.jsx</string>
+      <key>UTTypeDescription</key><string>JSX source</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>jsx</string><string>tsx</string></array></dict>
+    </dict>
   </array>
   <key>CFBundleDocumentTypes</key>
   <array>
