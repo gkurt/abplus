@@ -26,6 +26,13 @@ pub struct Loaded {
     pub make: Option<Make>,
 }
 
+impl Loaded {
+    /// What draws itself and has no other viewers.
+    pub fn made(doc: Arc<Doc>, info: Info, viewer: Viewer, make: Make) -> Loaded {
+        Loaded { doc, info, converted: None, size: 0, viewer, choices: vec![viewer], make: Some(make) }
+    }
+}
+
 /// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
 pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
     if path.is_dir() {

@@ -4,7 +4,6 @@
 use rune::{DragPayload, El, PayloadHoverPhase, Tx, col, el, row, text};
 use rune_kit::{Button, IconButton, Kit};
 
-use crate::load::file_name;
 use crate::view::panel_button;
 use crate::window::{Tab, WinId};
 use crate::{Dragged, State, keys};
@@ -83,7 +82,7 @@ fn mark(on: bool, k: &Kit) -> El {
 
 /// The names of the files in a tab, the one in use first.
 fn title(s: &State, t: &Tab) -> String {
-    let name = |id| s.pane(id).and_then(|p| p.path()).map(|p| file_name(p));
+    let name = |id| s.pane(id).and_then(|p| p.name());
     let first = name(t.focus).unwrap_or_else(|| "New tab".into());
     match t.layout.pane_count() {
         0 | 1 => first,

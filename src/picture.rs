@@ -262,7 +262,7 @@ fn natural_of(pane: &Pane) -> [f32; 2] {
 }
 
 /// The keys that Rune's own zoom has no use for: arrows move a zoomed picture, and plus and minus work alone too.
-fn zoom_key(z: &mut ImageZoom, ev: &KeyEvent, tx: &mut Tx) -> bool {
+pub fn zoom_key(z: &mut ImageZoom, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let by = match &ev.key {
         Key::Text(t) if t == "+" || t == "=" => {
             z.zoom_in(tx);

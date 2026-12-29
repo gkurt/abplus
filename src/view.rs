@@ -12,7 +12,6 @@ use rune_kit::{
 };
 
 use crate::core::Kind;
-use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
@@ -167,7 +166,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let several = tab.is_some_and(|t| t.layout.pane_count() > 1);
     let focused = tab.is_some_and(|t| t.focus == id);
     let mut bar = row().key("toolbar").w_full().h(BAR).px(12.0).gap(10.0).center_y();
-    let name = p.path().map_or("Empty".into(), |p| file_name(p));
+    let name = p.name().unwrap_or_else(|| "Empty".into());
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     bar = bar.child(
@@ -260,14 +259,16 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
                 ),
             );
         }
-        bar = bar.children(openin::button(s, id, width, k, layer));
+        if o.viewer != Viewer::Compare {
+            bar = bar.children(openin::button(s, id, width, k, layer));
+        }
     }
     if p.open.is_some() {
         let solo = tab.and_then(Tab::solo).is_some();
         let full = full && s.win(w).full;
         let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
         let mut size = row().key("size").shrink_by(0.0).gap(2.0);
-        if width >= 420.0 && p.open.as_ref().is_some_and(|o| o.viewer != Viewer::Repo) {
+        if width >= 420.0 && p.open.as_ref().is_some_and(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Compare)) {
             size = size.child(
                 button(&CONVERT, "Convert", keys::CONVERT)
                     .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -378,6 +379,9 @@ fn summary(p: &Pane) -> String {
         return "Opening…".into();
     }
     let Some(o) = &p.open else { return String::new() };
+    if o.viewer == Viewer::Compare {
+        return o.info.format.clone();
+    }
     if o.viewer == Viewer::Repo {
         return format!("{}  ·  {}", o.info.format, o.path.display());
     }
@@ -612,7 +616,7 @@ fn markdown(id: PaneId, o: &Open, k: &Kit) -> El {
 }
 
 /// Line breaks would hide the rest of a cell, so a row shows them as a mark.
-fn one_line(v: &str) -> String {
+pub fn one_line(v: &str) -> String {
     if v.contains(['\n', '\r']) { v.replace("\r\n", " ⏎ ").replace(['\n', '\r'], " ⏎ ") } else { v.to_owned() }
 }
 

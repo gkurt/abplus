@@ -995,7 +995,7 @@ static OUT: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M9.5 2.5H13.5V6.5M13.5 2.5L7.5 8.5M11.5 9.5V12A1.5 1.5 0 0 1 10 13.5H4A1.5 1.5 0 0 1 2.5 12V6A1.5 1.5 0 0 1 4 4.5H6.5" stroke="currentColor" fill="none"/>"#,
 };
-static SPLIT: Icon = Icon {
+pub static SPLIT: Icon = Icon {
     name: "ab-split",
     view: 16.0,
     body: r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" fill="none"/><path d="M8 3V13" stroke="currentColor" fill="none"/>"#,

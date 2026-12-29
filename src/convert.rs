@@ -6,12 +6,12 @@
 
 pub mod dialog;
 mod film;
-mod native;
+pub mod native;
 mod pack;
 mod page;
-mod paper;
+pub mod paper;
 mod table;
-mod tree;
+pub mod tree;
 mod webp;
 
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int};
@@ -28,6 +28,7 @@ use crate::viewer::{self, Viewer, extension, plain_name};
 use crate::{logs, media, model};
 use table::Table;
 
+pub use pack::crc;
 pub use paper::{PRINTER, print};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -226,7 +227,7 @@ impl Drop for Folder {
 
 /// What a file is, for what it can become.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Class {
+pub enum Class {
     Table,
     Data,
     /// Data that is a list of the same kind of thing.
@@ -250,14 +251,14 @@ enum Class {
     Archive,
 }
 
-struct Source {
-    path: PathBuf,
+pub struct Source {
+    pub path: PathBuf,
     /// Without the ending of a compressed file.
-    name: String,
+    pub name: String,
     ending: String,
-    class: Class,
-    info: Info,
-    doc: Arc<Doc>,
+    pub class: Class,
+    pub info: Info,
+    pub doc: Arc<Doc>,
     /// What is converted, when it is only a part of the file.
     preview: Option<Vec<u8>>,
     /// Where a compressed file was unpacked to.
@@ -265,7 +266,7 @@ struct Source {
 }
 
 impl Source {
-    fn open(path: &Path) -> Result<Source, String> {
+    pub fn open(path: &Path) -> Result<Source, String> {
         if path.is_dir() {
             return Err("A folder can't be converted".into());
         }
@@ -290,12 +291,12 @@ impl Source {
         Ok(s)
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         self.preview.as_deref().unwrap_or(self.doc.file())
     }
 
     /// The text of the file in UTF-8.
-    fn text(&self) -> Result<String, String> {
+    pub fn text(&self) -> Result<String, String> {
         Ok(crate::book::markup::text(&self.doc.text()?))
     }
 
@@ -384,7 +385,7 @@ impl Source {
 }
 
 /// The rows, for data that is a list of maps, or a map with only such a list in it.
-fn records(v: &tree::Value) -> Option<&tree::Value> {
+pub fn records(v: &tree::Value) -> Option<&tree::Value> {
     use tree::Value::{List, Map};
     match v {
         List(l) if !l.is_empty() && l.iter().all(|v| matches!(v, Map(_))) => Some(v),
@@ -426,7 +427,7 @@ pub struct Made {
 }
 
 /// Where a conversion writes.
-struct Place<'a> {
+pub struct Place<'a> {
     folder: &'a Path,
     /// The new file's name without its ending.
     base: String,
@@ -1256,7 +1257,7 @@ mod tests {
     fn addresses_name_files() {
         let path = sample("notes.md");
         let url = format!("abplus:convert?file={}&file=relative&file=/no/such/file", path.display().to_string().replace('/', "%2F"));
-        assert_eq!(dialog::files_in(&url), [path]);
-        assert!(dialog::files_in("https://example.com/convert?file=/etc/hosts").is_empty());
+        assert_eq!(crate::files_in(&url, "convert"), [path]);
+        assert!(crate::files_in("https://example.com/convert?file=/etc/hosts", "convert").is_empty());
     }
 }

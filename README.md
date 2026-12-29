@@ -138,6 +138,25 @@ abp --convert pdf --join scan-*.png          # one PDF
 abp --convert types page.html                # what it can become
 ```
 
+## Comparing
+
+Press Shift-Cmd-D and pick a second file to see what differs from the open one. With two files beside each other in one tab, it compares
+those. Files in the side panel have "Compare with…" in their menu, two files in Finder have "Compare in AB+" once
+[its menu](#quick-look) is on, and in a terminal it is `abp --compare old.csv new.csv`.
+
+| Files | How they are compared |
+|---|---|
+| Tables | By rows and cells. Rows are matched by the first column that names each of them, by another one, or by position. The types can differ: a CSV file with a workbook, for example |
+| Data and config files | By their values, so the order of names and the type of file don't matter: JSON with YAML, for example |
+| Pictures | Side by side with one zoom, faded into each other, or with what differs in red |
+| Documents, PDFs, books, slides, web pages | By their words |
+| Archives | By their files and what is in them |
+| Code and text | Line by line, with the words that differ |
+| Everything else | By their bytes |
+
+Most files can also be compared as text or bytes; pick that under the names. The arrows, or N and Shift-N, go to the next and previous
+difference. The comparison follows both files when they change on disk. Nothing is ever changed in them.
+
 ## Logs
 
 Each entry has its line number, time, level and message. Lines that belong to it, such as a stack trace, open with a click,
@@ -188,7 +207,7 @@ listed.
 
 ## Quick Look
 
-Right-click files or folders in Finder and pick "Open in AB+" or "Convert with AB+…". A file in a Git repository also has "Show Repository in AB+". macOS
+Right-click files or folders in Finder and pick "Open in AB+" or "Convert with AB+…". Two files have "Compare in AB+". A file in a Git repository also has "Show Repository in AB+". macOS
 leaves this off at first: press "Turn on…" under "Menu bar and Finder" in Settings, and turn on AB+ in the list that opens.
 
 Press Space on a file in Finder to see it as AB+ shows it, in light or dark. The preview comes with the app: open AB+ once

@@ -44,9 +44,11 @@ pub enum Viewer {
     Hex,
     /// A Git repository. The only one for a folder.
     Repo,
+    /// Two files, with what differs.
+    Compare,
 }
 
-pub const ALL: [Viewer; 19] = [
+pub const ALL: [Viewer; 20] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -66,6 +68,7 @@ pub const ALL: [Viewer; 19] = [
     Viewer::Text,
     Viewer::Hex,
     Viewer::Repo,
+    Viewer::Compare,
 ];
 
 impl Viewer {
@@ -90,6 +93,7 @@ impl Viewer {
             Viewer::Text => "Plain text",
             Viewer::Hex => "Hex",
             Viewer::Repo => "Repository",
+            Viewer::Compare => "Comparison",
         }
     }
 

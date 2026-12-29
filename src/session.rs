@@ -38,7 +38,7 @@ pub struct SavedWindow {
 /// A panel, or two parts beside each other.
 #[derive(Debug, PartialEq)]
 enum Saved {
-    File { viewer: Option<Viewer>, sheet: usize, path: PathBuf },
+    File { viewer: Option<Viewer>, sheet: usize, path: PathBuf, with: Option<PathBuf> },
     Split { axis: DockAxis, ratio: f32, parts: Box<[Saved; 2]> },
 }
 
@@ -83,9 +83,14 @@ impl Saved {
     fn parse<'a>(lines: &mut impl Iterator<Item = &'a str>, deep: usize) -> Option<Saved> {
         let line = lines.next().filter(|_| deep < DEEP)?;
         if let Some(rest) = line.strip_prefix("file ") {
-            let mut parts = rest.splitn(3, '\t');
+            let mut parts = rest.splitn(4, '\t');
             let viewer = Viewer::parse(parts.next()?);
-            return Some(Saved::File { viewer, sheet: parts.next()?.parse().ok()?, path: parts.next()?.into() });
+            return Some(Saved::File {
+                viewer,
+                sheet: parts.next()?.parse().ok()?,
+                path: parts.next()?.into(),
+                with: parts.next().map(PathBuf::from),
+            });
         }
         let (axis, ratio) = line.strip_prefix("split ")?.split_once(' ')?;
         let axis = if axis == "down" { DockAxis::Vertical } else { DockAxis::Horizontal };
@@ -97,10 +102,11 @@ impl Saved {
     /// Makes empty panels that read their files once they are on screen.
     fn open(self, panes: &mut Vec<Pane>) -> DockNode<PaneId> {
         match self {
-            Saved::File { viewer, sheet, path } => {
+            Saved::File { viewer, sheet, path, with } => {
                 let id = next_version();
                 let mut pane = Pane::new(id);
                 pane.loading = Some(path);
+                pane.with = with;
                 pane.later = Some(Later { viewer, sheet });
                 panes.push(pane);
                 DockNode::Leaf(id)
@@ -124,7 +130,8 @@ impl State {
                     (_, Some(l)) => (l.viewer, l.sheet),
                     _ => (None, 0),
                 };
-                *out += &format!("file {}\t{sheet}\t{path}\n", viewer.map_or("", Viewer::name));
+                let with = p.with.as_ref().map(|w| format!("\t{}", w.display())).unwrap_or_default();
+                *out += &format!("file {}\t{sheet}\t{path}{with}\n", viewer.map_or("", Viewer::name));
             }
             DockNode::Split { axis, ratio, first, second } => {
                 *out += &format!("split {} {ratio}\n", if *axis == DockAxis::Vertical { "down" } else { "right" });
@@ -140,12 +147,8 @@ impl State {
             // Tabs with nothing in them stay out, and so do names that would break the format and files that go when the app
             // quits because they are from an archive.
             let whole = |t: &&Tab| {
-                let ok = |id: &&PaneId| {
-                    self.pane(**id)
-                        .and_then(Pane::path)
-                        .and_then(|p| p.to_str())
-                        .is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t']) && archive::origin(p.as_ref()).is_none())
-                };
+                let fits = |p: &PathBuf| p.to_str().is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t'])) && archive::origin(p).is_none();
+                let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
                 !t.layout.is_empty() && t.layout.panes().iter().all(ok)
             };
             let tabs: Vec<&Tab> = w.tabs.iter().filter(whole).collect();
@@ -263,7 +266,7 @@ mod tests {
     #[test]
     fn a_session_comes_back() {
         let text = "window 10 20 1100 720 1\ntab\nfile Table\t2\t/a b.xlsx\ntab\nsplit right 0.25\nfile Code\t0\t/x.rs\nsplit down 0.5\n\
-                    file \t0\t/y\nfile Hex\t0\t/z\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
+                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
         let session = Session::parse(text);
         assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 2, 1));
         let mut s = State::new();

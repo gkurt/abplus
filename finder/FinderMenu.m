@@ -43,6 +43,7 @@ static NSURL *repository(NSURL *url) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     [self add:background ? @"Open Folder in AB+" : @"Open in AB+" action:background ? @selector(openFolder:) : @selector(openFiles:) to:menu];
     if (!background && [self files].count) [self add:@"Convert with AB+…" action:@selector(convert:) to:menu];
+    if (!background && targets.count == 2 && [self files].count == 2) [self add:@"Compare in AB+" action:@selector(compare:) to:menu];
     NSURL *root = targets.count == 1 ? repository(targets[0]) : nil;
     // Opening the repository's own folder shows it already.
     if (root && ![root.path isEqual:targets[0].URLByStandardizingPath.path]) {
@@ -63,11 +64,16 @@ static NSURL *repository(NSURL *url) {
     return [self.targets filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSURL *url, NSDictionary *with) { return !url.hasDirectoryPath; }]];
 }
 
-- (void)convert:(id)sender {
+- (void)convert:(id)sender { [self ask:@"convert"]; }
+
+- (void)compare:(id)sender { [self ask:@"compare"]; }
+
+/// Hands the files over with what to do with them.
+- (void)ask:(NSString *)what {
     NSMutableArray *all = [NSMutableArray new];
     NSCharacterSet *plain = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/"];
     for (NSURL *file in self.files) [all addObject:[@"file=" stringByAppendingString:[file.path stringByAddingPercentEncodingWithAllowedCharacters:plain]]];
-    NSURL *url = [NSURL URLWithString:[@"abplus:convert?" stringByAppendingString:[all componentsJoinedByString:@"&"]]];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"abplus:%@?%@", what, [all componentsJoinedByString:@"&"]]];
     if (url) [self open:@[url]];
 }
 

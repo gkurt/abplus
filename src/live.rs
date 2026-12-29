@@ -11,7 +11,7 @@ use std::sync::{Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::pane::{Pane, PaneId};
+use crate::pane::PaneId;
 use crate::viewer::Viewer;
 use crate::window::WinId;
 use crate::{APP, State, git};
@@ -104,7 +104,7 @@ impl State {
         git::look_soon(&path);
         match who {
             Who::Folder(w) if self.win(w).files.open_folders().contains(&path) => self.list(w, path),
-            Who::Pane(id) if self.pane(id).and_then(Pane::path) == Some(&path) => self.reload(id),
+            Who::Pane(id) if self.pane(id).is_some_and(|p| p.path() == Some(&path) || p.with.as_ref() == Some(&path)) => self.reload(id),
             _ => forget(who, &path),
         }
     }
@@ -113,7 +113,7 @@ impl State {
     pub fn reload(&mut self, id: PaneId) {
         let Some(p) = self.pane_mut(id) else { return };
         let Some(o) = &mut p.open else { return };
-        if !o.path.exists() {
+        if !o.path.exists() || p.with.as_ref().is_some_and(|w| !w.exists()) {
             p.stale = Some("This file is gone. AB+ still shows what was in it.".into());
             return;
         }

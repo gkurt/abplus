@@ -234,7 +234,7 @@ fn written(s: &Source) -> Result<String, String> {
 }
 
 /// The document in blocks, with what it leaves out.
-fn document(s: &Source) -> Result<(Document, String), String> {
+pub fn document(s: &Source) -> Result<(Document, String), String> {
     let name = stem(&s.name);
     let mut note = String::new();
     let mut out = match s.class {

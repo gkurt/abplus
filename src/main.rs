@@ -4,6 +4,7 @@ mod access;
 mod archive;
 mod book;
 mod code;
+mod compare;
 mod convert;
 mod core;
 mod data;
@@ -395,10 +396,22 @@ impl State {
         pane.loading = (!again).then(|| path.to_owned());
         pane.error = None;
         pane.arranging = false;
+        if viewer != Some(Viewer::Compare) {
+            pane.with = None;
+        }
+        let with = pane.with.clone();
         let path = path.to_owned();
         self.work(move || {
             let (start, stamp) = (Instant::now(), live::stamp(&path));
-            let result = load::load(&path, sheet, viewer, &saved);
+            let result = match &with {
+                Some(with) => {
+                    let stamp = live::stamp(with);
+                    let result = compare::load(&path, with);
+                    live::watch_file(id, with, stamp, start.elapsed());
+                    result
+                }
+                None => load::load(&path, sheet, viewer, &saved),
+            };
             live::watch_file(id, &path, stamp, start.elapsed());
             Done::Loaded { pane: id, ticket, path, again, result }
         });
@@ -513,7 +526,7 @@ impl State {
                 return;
             }
         };
-        if !again && l.viewer != Viewer::Repo {
+        if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Compare) {
             self.note_recent(&path);
         }
         let Some(pane) = self.pane_mut(id) else { return };
@@ -872,6 +885,20 @@ fn here_or_new(s: &mut State, tx: &mut Tx) -> WinId {
     if s.windows.is_empty() { s.some_window(tx) } else { here(s, tx) }
 }
 
+/// The files in an address of ours, which is how Finder's menu and the command ask. Anything can open such an address, so it
+/// may only show something.
+fn files_in(url: &str, what: &str) -> Vec<PathBuf> {
+    let Some(list) = url.strip_prefix("abplus:").and_then(|u| u.trim_start_matches('/').strip_prefix(what)?.strip_prefix('?')) else {
+        return Vec::new();
+    };
+    list.split('&')
+        .filter_map(|p| p.strip_prefix("file="))
+        .take(1000)
+        .map(|p| PathBuf::from(links::decoded(p)))
+        .filter(|p| p.is_absolute() && p.is_file())
+        .collect()
+}
+
 fn main() {
     let rest = || env::args_os().skip(2).collect::<Vec<_>>();
     if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
@@ -879,6 +906,9 @@ fn main() {
     }
     if env::args_os().nth(1).is_some_and(|a| a == convert::PRINTER) {
         std::process::exit(convert::print(&rest()));
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == compare::COMMAND) {
+        std::process::exit(compare::command(&rest()));
     }
     if env::args_os().nth(1).is_some_and(|a| a == convert::COMMAND) {
         std::process::exit(convert::command(&rest()));
@@ -929,7 +959,10 @@ fn main() {
     app.on_open_files(|s, files, tx| s.open_files(files, tx))
         .on_open_url(|s, url, tx| {
             let w = s.some_window(tx);
-            s.ask_convert(w, convert::dialog::files_in(url));
+            match &files_in(url, "compare")[..] {
+                [a, b] => s.compare(w, a, b),
+                _ => s.ask_convert(w, files_in(url, "convert")),
+            }
         })
         // Someone clicks the icon in the Dock, and every window may be closed.
         .on_reopen(|s, _, tx| {
@@ -972,6 +1005,10 @@ fn main() {
         .menu_item(menu("File", "Convert…", keys::CONVERT, |s, tx| {
             let w = here_or_new(s, tx);
             s.convert_open(w, tx);
+        }))
+        .menu_item(menu("File", "Compare…", keys::COMPARE, |s, tx| {
+            let w = here_or_new(s, tx);
+            s.compare_open(w, tx);
         }))
         .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
         .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))

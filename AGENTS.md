@@ -43,6 +43,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/convert.rs`: what a file can become, the command line, and where new files go. `src/convert/`: `dialog.rs` is its window,
   `table.rs` writes tables, `tree.rs` data, `page.rs` documents (as blocks read from HTML), `paper.rs` picks what a document goes through,
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
+- `src/compare.rs`: two files beside each other. `src/compare/diff.rs` finds what differs, on a worker.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
@@ -72,7 +73,9 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   move. `settle` never writes over a file. A new type goes in `FORMATS`, `Source::formats` and `make`.
 - PDFs of pages are printed by `abp --print-page`, because WebKit prints only from a main thread. Tests can't start it, so
   `convert.sh` covers it. macOS's writer of USDZ needs scratch files outside its folder, which `run` in `model.rs` allows by name.
-- The address `abplus:convert?file=…`, which Finder's menu uses, can come from anywhere, so it only opens the window.
+- The addresses `abplus:convert?file=…` and `abplus:compare?file=…&file=…`, which Finder's menu uses, can come from anywhere, so they
+  only open a window.
+- A comparison is a `Pane` with a second path in `with`. Both files are read by `convert::Source`, which already knows what a file is.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a
   lie, so loops end with the bytes, not with the count. `Placed` in `workbook.blood` holds cells by their place and limits the table.

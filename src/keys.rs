@@ -6,6 +6,7 @@ pub const CLOSE_TAB: &str = "cmd+w";
 pub const CLOSE_PANEL: &str = "cmd+shift+w";
 pub const OPEN: &str = "cmd+o";
 pub const CONVERT: &str = "cmd+shift+s";
+pub const COMPARE: &str = "cmd+shift+d";
 pub const OPEN_LAST: &str = "cmd+shift+e";
 pub const TERMINAL: &str = "cmd+ctrl+t";
 pub const SIDE: &str = "cmd+b";

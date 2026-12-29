@@ -85,6 +85,8 @@ pub struct Pane {
     pub stale: Option<String>,
     /// The file being read.
     pub loading: Option<PathBuf>,
+    /// The second of two files that are compared.
+    pub with: Option<PathBuf>,
     /// `loading` has not been started.
     pub later: Option<Later>,
     pub arranging: bool,
@@ -109,6 +111,7 @@ impl Pane {
             error: None,
             stale: None,
             loading: None,
+            with: None,
             later: None,
             arranging: false,
             ticket: 0,
@@ -130,6 +133,15 @@ impl Pane {
     /// The file shown, or the one on its way.
     pub fn path(&self) -> Option<&PathBuf> {
         self.loading.as_ref().or(self.open.as_ref().map(|o| &o.path))
+    }
+
+    /// The name of what is shown.
+    pub fn name(&self) -> Option<String> {
+        let first = crate::load::file_name(self.path()?);
+        Some(match &self.with {
+            Some(b) => format!("{first} ↔ {}", crate::load::file_name(b)),
+            None => first,
+        })
     }
 
     /// Waits for a worker.

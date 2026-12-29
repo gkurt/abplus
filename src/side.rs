@@ -398,6 +398,14 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
     };
     menu = menu.item(item(if starred { "Remove from Favorites" } else { "Add to Favorites" }, |s, _, p, _| s.star(p))).separator();
     if m.kind == Kind::File {
+        if let Some(open) = s.comparable(w).filter(|o| **o != m.path) {
+            menu = menu.item(item(&format!("Compare with “{}”", file_name(open)), |s, w, p, _| {
+                if let Some(open) = s.comparable(w).cloned() {
+                    s.compare(w, &open, p);
+                }
+            }));
+        }
+        menu = menu.item(item("Compare with…", |s, w, p, tx| s.choose_compare(w, Some(p.to_owned()), tx)));
         menu = menu.item(item("Convert…", |s, w, p, _| s.ask_convert(w, vec![p.to_owned()]))).separator();
     }
     if m.kind != Kind::Missing {

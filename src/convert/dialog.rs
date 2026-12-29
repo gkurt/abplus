@@ -470,15 +470,3 @@ fn results(w: WinId, made: &[(PathBuf, Result<Made, String>)], k: &Kit) -> (El, 
     foot.push(done);
     (list, foot)
 }
-
-/// The files in an address of ours, which is how Finder's menu asks. Anything can open such an address, so it only ever
-/// brings up the window.
-pub fn files_in(url: &str) -> Vec<PathBuf> {
-    let Some((_, list)) = url.strip_prefix("abplus:").and_then(|u| u.split_once("convert?")) else { return Vec::new() };
-    list.split('&')
-        .filter_map(|p| p.strip_prefix("file="))
-        .take(1000)
-        .map(|p| PathBuf::from(crate::links::decoded(p)))
-        .filter(|p| p.is_absolute() && p.is_file())
-        .collect()
-}
