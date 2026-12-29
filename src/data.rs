@@ -1,19 +1,24 @@
 //! JSON, YAML and other data and config files as a tree of keys and values that folds.
 //! The Blood core reads the file (`core/tree.blood`), this keeps what is open and draws it.
 
+mod syntax;
+
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use rune::{Color, El, Icon, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, icon, row, text};
+use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Link, Mods, ScrollSpec, Tx, Waker, col, el, icon, row, text};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Button, IconButton, Kit};
+
+use syntax::{Limit, Line, Role, Style};
 
 use crate::State;
 use crate::core::{Doc, Node, NodeKind, Tree};
@@ -22,7 +27,10 @@ use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 
-const ROW: f32 = 22.0;
+/// In a list of rows, the end of a node rather than its start.
+const CLOSE: u32 = 1 << 31;
+
+const ROW: f32 = 20.0;
 const INDENT: f32 = 16.0;
 /// Deeper rows aren't indented further.
 const MAX_INDENT: usize = 24;
@@ -127,6 +135,7 @@ struct Data {
     tree: Tree,
     /// The node whose children are the first rows: the only document, or the list of them.
     top: usize,
+    style: Style,
 }
 
 impl Data {
@@ -137,7 +146,8 @@ impl Data {
         };
         let tree = Tree::read(own.as_deref().unwrap_or(doc.file()), name)?;
         let top = if tree.nodes.first().is_some_and(|n| n.count() == 1) { 1 } else { 0 };
-        Ok(Data { doc, own, tree, top })
+        let style = Style::of(&tree.format);
+        Ok(Data { doc, own, tree, top, style })
     }
 
     fn text(&self) -> &[u8] {
@@ -163,6 +173,26 @@ impl Data {
             Some(n) => (self.top, n.end as usize),
             None => (0, 0),
         }
+    }
+
+    /// The first row, which can be the bracket or tag around the whole file.
+    fn first(&self) -> usize {
+        if self.shows_top() { self.top } else { self.range().0 }
+    }
+
+    fn shows_top(&self) -> bool {
+        self.style.wraps() && self.top > 0 && self.nodes()[self.top].holds()
+    }
+
+    /// Where a row is among the others: the end of a node comes after all that it holds.
+    fn order(&self, row: u32) -> u64 {
+        let node = u64::from(row & !CLOSE);
+        if row & CLOSE == 0 { node * 2 } else { u64::from(self.nodes()[node as usize].end) * 2 - 1 }
+    }
+
+    /// Levels under the outermost row.
+    fn depth(&self, node: usize) -> usize {
+        self.nodes()[node].depth().saturating_sub(self.nodes()[self.first()].depth())
     }
 
     /// What tells a node from those beside it: its key, or its place in a list.
@@ -196,6 +226,9 @@ impl Data {
     /// Where `node` is, such as `servers[2].host`.
     fn path(&self, node: usize) -> String {
         let mut out = String::new();
+        if node == self.top {
+            return out;
+        }
         for i in self.above(node).into_iter().chain([node]) {
             let n = &self.nodes()[i];
             if n.in_list() {
@@ -302,20 +335,36 @@ const KEEP: u8 = 2;
 const HOLDS: u8 = 4;
 
 /// Lists the rows from `from` to `to`. `free` is where a part ends that lists all it has.
-fn list(nodes: &[Node], flags: &[u8], searching: bool, from: usize, to: usize, mut free: usize, out: &mut Vec<u32>) {
+fn list(d: &Data, flags: &[u8], searching: bool, from: usize, to: usize, mut free: usize, out: &mut Vec<u32>) {
+    let nodes = d.nodes();
+    let mut open: Vec<usize> = Vec::new();
+    let close = |open: &mut Vec<usize>, at: usize, out: &mut Vec<u32>| {
+        while let Some(o) = open.pop_if(|o| nodes[*o].end as usize <= at) {
+            out.push(o as u32 | CLOSE);
+        }
+    };
     let mut i = from;
     while i < to && out.len() < MAX_ROWS {
+        close(&mut open, i, out);
         let (n, f) = (&nodes[i], flags[i]);
         let end = n.end as usize;
+        // An attribute is in the tag of its element.
+        if d.style == Style::Xml && n.attribute() {
+            i = end;
+            continue;
+        }
         let choosy = searching && i >= free;
         if choosy && f & KEEP == 0 {
             i = end;
             continue;
         }
         out.push(i as u32);
-        if f & OPEN == 0 {
+        if f & OPEN == 0 || !d.folds(i) {
             i = end;
             continue;
+        }
+        if d.closes(i) {
+            open.push(i);
         }
         // A match that is itself a map shows everything in it.
         if choosy && f & HOLDS == 0 {
@@ -323,6 +372,8 @@ fn list(nodes: &[Node], flags: &[u8], searching: bool, from: usize, to: usize, m
         }
         i += 1;
     }
+    close(&mut open, to, out);
+    out.truncate(MAX_ROWS);
 }
 
 /// The first two levels are open, less of large ones.
@@ -330,6 +381,9 @@ fn first_flags(d: &Data) -> Vec<u8> {
     let nodes = d.nodes();
     let mut flags = vec![0; nodes.len()];
     let mut top = d.top;
+    if let Some(f) = flags.get_mut(top) {
+        *f = OPEN;
+    }
     // Levels with one part in them, such as the root of an XML file, don't count.
     while nodes.get(top).is_some_and(|n| n.count() == 1) && nodes[top + 1].holds() {
         top += 1;
@@ -409,9 +463,13 @@ fn search(d: &Data, needle: &Needle, ticket: u64, latest: &AtomicU64) -> Option<
         }
         let n = &nodes[i];
         if needle.find(d.key(n)).is_some() || needle.find(d.value(n)).is_some() {
-            hits.push(i as u32);
-            flags[i] |= KEEP;
-            for &o in open.iter().rev() {
+            // An attribute is found in the row of its element.
+            let row = if d.style == Style::Xml && n.attribute() { open.last().copied().unwrap_or(d.top) } else { i };
+            if hits.last() != Some(&(row as u32)) {
+                hits.push(row as u32);
+            }
+            flags[row] |= KEEP;
+            for &o in open.iter().rev().filter(|&&o| o != row) {
                 if flags[o] & HOLDS != 0 {
                     break;
                 }
@@ -423,7 +481,10 @@ fn search(d: &Data, needle: &Needle, ticket: u64, latest: &AtomicU64) -> Option<
         }
     }
     let mut rows = Vec::new();
-    list(nodes, &flags, true, from, to, from, &mut rows);
+    if !hits.is_empty() {
+        flags[d.top] |= OPEN | KEEP | HOLDS;
+        list(d, &flags, true, d.first(), to, d.first(), &mut rows);
+    }
     Some(Found { ticket, flags, rows, hits })
 }
 
@@ -479,7 +540,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     let flags = first_flags(&data);
     let mut rows = Vec::new();
     let (from, to) = data.range();
-    list(data.nodes(), &flags, false, from, to, from, &mut rows);
+    list(&data, &flags, false, data.first(), to, data.first(), &mut rows);
     let folds = data.nodes()[from..to].iter().any(|n| n.count() > 0);
     Ok(Box::new(move |waker| Box::new(TreeView::new(path, data, mistake, flags, rows, folds, waker))))
 }
@@ -489,8 +550,8 @@ struct TreeView {
     data: Arc<Data>,
     mistake: Option<Mistake>,
     flags: Vec<u8>,
-    /// The nodes listed, in order.
-    rows: Vec<u32>,
+    /// The nodes listed, in order, and where they end.
+    rows: Rc<Vec<u32>>,
     folds: bool,
     /// Differs for every list of rows.
     version: u64,
@@ -521,7 +582,7 @@ impl TreeView {
             data: Arc::new(data),
             mistake,
             flags,
-            rows,
+            rows: Rc::new(rows),
             folds,
             version,
             key: format!("data-rows-{version}"),
@@ -546,7 +607,7 @@ impl TreeView {
         }
         let (now, was) = (self.data.clone(), old.data.clone());
         let flags = old.before.as_ref().unwrap_or(&old.flags);
-        let mut picked = None;
+        let mut picked = old.picked.filter(|p| *p == was.top).map(|_| now.top);
         let mut todo = vec![(was.range(), now.range())];
         while let Some(((from, to), (start, end))) = todo.pop() {
             let mut before = HashMap::new();
@@ -604,19 +665,22 @@ impl TreeView {
 
     /// Lists all rows again.
     fn relist(&mut self) {
-        let (from, to) = self.data.range();
-        self.rows.clear();
-        list(self.data.nodes(), &self.flags, self.searching(), from, to, from, &mut self.rows);
+        let (from, to) = (self.data.first(), self.data.range().1);
+        let mut rows = Vec::new();
+        // The outermost row would stay without a match.
+        if !self.searching() || !self.hits.is_empty() {
+            list(&self.data, &self.flags, self.searching(), from, to, from, &mut rows);
+        }
+        self.rows = Rc::new(rows);
         self.version = next_version();
     }
 
     /// Opens or closes a row, with all it holds if `all`.
     fn fold(&mut self, node: usize, open: bool, all: bool) {
-        let n = self.data.nodes()[node];
-        if n.count() == 0 {
+        if !self.data.folds(node) {
             return;
         }
-        let end = n.end as usize;
+        let end = self.data.nodes()[node].end as usize;
         for i in node..if all { end } else { node + 1 } {
             if self.data.nodes()[i].count() > 0 {
                 self.flags[i] = if open { self.flags[i] | OPEN } else { self.flags[i] & !OPEN };
@@ -625,17 +689,30 @@ impl TreeView {
         if self.rows.len() >= MAX_ROWS {
             return self.relist();
         }
-        let Ok(at) = self.rows.binary_search(&(node as u32)) else { return };
-        let after = at + self.rows[at..].partition_point(|&r| (r as usize) < end);
+        let Some(at) = self.row_of(node) else { return };
+        let mut after = at + 1 + self.rows[at + 1..].partition_point(|&r| self.data.order(r) < end as u64 * 2 - 1);
+        // Parts that this one is in can end here too, and theirs come last.
+        while self.rows.get(after).is_some_and(|&r| r & CLOSE != 0 && (r & !CLOSE) as usize >= node) {
+            after += 1;
+        }
         let mut inside = Vec::new();
         if open {
             // Below a match, or in one, everything is listed.
             let free = if self.flags[node] & HOLDS == 0 { end } else { node };
-            list(self.data.nodes(), &self.flags, self.searching(), node + 1, end, free, &mut inside);
+            list(&self.data, &self.flags, self.searching(), node + 1, end, free, &mut inside);
+            if self.data.closes(node) {
+                inside.push(node as u32 | CLOSE);
+            }
         }
-        self.rows.splice(at + 1..after, inside);
-        self.rows.truncate(MAX_ROWS);
+        let rows = Rc::make_mut(&mut self.rows);
+        rows.splice(at + 1..after, inside);
+        rows.truncate(MAX_ROWS);
         self.version = next_version();
+    }
+
+    /// The row where a node starts.
+    fn row_of(&self, node: usize) -> Option<usize> {
+        self.rows.binary_search_by_key(&(node as u64 * 2), |&r| self.data.order(r)).ok()
     }
 
     fn fold_all(&mut self, open: bool) {
@@ -644,6 +721,7 @@ impl TreeView {
                 *f = if open { *f | OPEN } else { *f & !OPEN };
             }
         }
+        self.flags[self.data.top] |= OPEN;
         // The row picked may be gone, but one that it is in is there.
         if let Some(p) = self.picked.filter(|_| !open)
             && let Some(&outer) = self.data.above(p).first()
@@ -659,9 +737,13 @@ impl TreeView {
         self.fold(node, !self.is_open(node), all);
     }
 
-    /// Moves to row `at` and scrolls to it.
-    fn go(&mut self, at: usize, tx: &mut Tx) {
-        if let Some(&node) = self.rows.get(at.min(self.rows.len().saturating_sub(1))) {
+    /// Moves to row `at`, or past it when only the end of a part is there, and scrolls to it.
+    fn go(&mut self, at: usize, back: bool, tx: &mut Tx) {
+        let at = at.min(self.rows.len().saturating_sub(1));
+        let starts = |i: &usize| self.rows[*i] & CLOSE == 0;
+        let (before, after) = ((0..=at).rev().find(starts), (at..self.rows.len()).find(starts));
+        let row = if back { before.or(after) } else { after.or(before) };
+        if let Some(node) = row.and_then(|i| self.rows.get(i).copied()) {
             self.pick(node as usize);
             tx.scroll_into_view_in(self.key.clone(), node.to_string());
         }
@@ -681,8 +763,8 @@ impl TreeView {
                 self.fold(i, true, false);
             }
         }
-        if let Ok(row) = self.rows.binary_search(&(node as u32)) {
-            self.go(row, tx);
+        if let Some(row) = self.row_of(node) {
+            self.go(row, false, tx);
         }
     }
 
@@ -726,19 +808,21 @@ impl Body for TreeView {
                     .w_full()
                     .py(6.0)
                     .px(6.0)
+                    .selection_group(true)
                     .virtual_rows_key_with(
                         self.rows.len(),
                         ROW,
                         move |s: &State, i, emit| {
                             let node = s.body::<TreeView>(id).and_then(|v| v.rows.get(i));
-                            emit(&node.map_or(String::new(), u32::to_string));
+                            emit(&node.map_or(String::new(), |r| if r & CLOSE == 0 { r.to_string() } else { format!("end-{}", r & !CLOSE) }));
                         },
                         move |s: &State, i| {
                             let v = s.body::<TreeView>(id);
-                            v.and_then(|v| Some(v.row(id, *v.rows.get(i)? as usize, &ink))).unwrap_or_else(el)
+                            v.and_then(|v| Some(v.row(id, i, *v.rows.get(i)?, &ink))).unwrap_or_else(el)
                         },
                     )
-                    .virtual_rows_version(self.version),
+                    .virtual_rows_version(self.version)
+                    .virtual_document_copy(self.version, self.copier()),
             ),
         );
         match self.picked {
@@ -813,29 +897,29 @@ impl Body for TreeView {
         if self.mistake.is_some() {
             return false;
         }
-        let at = self.picked.and_then(|p| self.rows.binary_search(&(p as u32)).ok());
+        let at = self.picked.and_then(|p| self.row_of(p));
         let page = 20;
         match &ev.key {
             Key::Command('g') => self.go_to_match(ev.mods.shift, tx),
             Key::Enter if self.searching() => self.go_to_match(ev.mods.shift, tx),
             Key::Command('c') if self.picked.is_some() => self.copy("value", tx),
             Key::Escape if self.picked.is_some() => self.picked = None,
-            Key::Down => self.go(at.map_or(0, |i| i + 1), tx),
-            Key::Up => self.go(at.map_or(0, |i| i.saturating_sub(1)), tx),
-            Key::PageDown => self.go(at.unwrap_or(0) + page, tx),
-            Key::PageUp => self.go(at.unwrap_or(0).saturating_sub(page), tx),
-            Key::Home => self.go(0, tx),
-            Key::End => self.go(usize::MAX, tx),
+            Key::Down => self.go(at.map_or(0, |i| i + 1), false, tx),
+            Key::Up => self.go(at.map_or(0, |i| i.saturating_sub(1)), true, tx),
+            Key::PageDown => self.go(at.unwrap_or(0) + page, false, tx),
+            Key::PageUp => self.go(at.unwrap_or(0).saturating_sub(page), true, tx),
+            Key::Home => self.go(0, false, tx),
+            Key::End => self.go(usize::MAX, true, tx),
             Key::Left | Key::Right | Key::Enter => {
                 let (Some(p), Some(at)) = (self.picked, at) else { return false };
-                let (holds, open) = (self.data.nodes()[p].count() > 0, self.is_open(p));
+                let (holds, open) = (self.data.folds(p), self.is_open(p));
                 match ev.key {
-                    Key::Right if holds && open => self.go(at + 1, tx),
+                    Key::Right if holds && open => self.go(at + 1, false, tx),
                     Key::Right => self.fold(p, true, ev.mods.alt),
                     Key::Left if holds && open => self.fold(p, false, ev.mods.alt),
                     Key::Left => {
-                        if let Some(row) = self.data.above(p).last().and_then(|&o| self.rows.binary_search(&(o as u32)).ok()) {
-                            self.go(row, tx);
+                        if let Some(row) = self.data.above(p).last().and_then(|&o| self.row_of(o)) {
+                            self.go(row, true, tx);
                         }
                     }
                     _ => self.fold(p, !open, ev.mods.alt),
@@ -854,7 +938,7 @@ impl Body for TreeView {
             }
             let flags = std::mem::replace(&mut self.flags, f.flags);
             self.before.get_or_insert(flags);
-            (self.rows, self.hits) = (f.rows, f.hits);
+            (self.rows, self.hits) = (Rc::new(f.rows), f.hits);
             self.version = next_version();
             self.waiting = false;
             changed = true;
@@ -882,6 +966,7 @@ fn holds(n: &Node) -> String {
 #[derive(Clone, Copy)]
 struct Ink {
     key: Color,
+    tag: Color,
     muted: Color,
     faint: Color,
     guide: Color,
@@ -903,7 +988,8 @@ impl Ink {
     fn new(k: &Kit) -> Ink {
         let t = SyntaxTheme::from_kit(k);
         Ink {
-            key: k.c.text_base,
+            key: t.color(Syntax::Property),
+            tag: t.color(Syntax::Keyword),
             muted: k.c.text_muted,
             faint: k.c.text_faint,
             guide: k.c.border_muted,
@@ -922,37 +1008,26 @@ impl Ink {
         }
     }
 
-    fn of(&self, kind: NodeKind) -> Color {
+    fn of(&self, role: Role) -> Color {
+        let kind = match role {
+            Role::Mark => return self.muted,
+            Role::Key => return self.key,
+            Role::Tag => return self.tag,
+            Role::Alias => return self.alias,
+            Role::Link => return self.link,
+            Role::Value(kind) => kind,
+        };
         match kind {
             NodeKind::Text => self.string,
             NodeKind::Number => self.number,
             NodeKind::Bool => self.word,
             NodeKind::Date => self.date,
             NodeKind::Alias => self.alias,
-            NodeKind::Null | NodeKind::Data => self.muted,
-            NodeKind::Map | NodeKind::List => self.key,
+            NodeKind::Null => self.word,
+            NodeKind::Data => self.muted,
+            NodeKind::Map | NodeKind::List => self.muted,
         }
     }
-}
-
-/// The start of a text, or the part around a match further on.
-fn excerpt(bytes: &[u8], needle: &Needle, most: usize) -> String {
-    let from = needle.find(bytes).map_or(0, |(at, _)| if at > most / 3 { at - 30 } else { 0 });
-    // A character has up to four bytes, and one may be cut in two.
-    let part = &bytes[from..bytes.len().min(from + most * 4)];
-    let skip = part.iter().take(3).take_while(|&&b| from > 0 && b & 0xc0 == 0x80).count();
-    let text = String::from_utf8_lossy(&part[skip..]);
-    let mut out = String::from(if from > 0 { "…" } else { "" });
-    let mut chars = text.chars();
-    out.extend(chars.by_ref().take(most).map(|c| match c {
-        '\n' => '⏎',
-        c if c.is_control() => ' ',
-        c => c,
-    }));
-    if chars.next().is_some() || from + part.len() < bytes.len() {
-        out.push('…');
-    }
-    out
 }
 
 /// `#1a2b3c` and the other lengths of it.
@@ -977,26 +1052,23 @@ fn data_size(v: &[u8]) -> usize {
     v.iter().filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')).count() * 3 / 4
 }
 
+/// Whether row `i` is a part with its rows under it.
+fn is_open(d: &Data, rows: &[u32], i: usize) -> bool {
+    let Some(&next) = rows.get(i + 1).filter(|_| rows[i] & CLOSE == 0) else { return false };
+    next == rows[i] | CLOSE || (next & CLOSE == 0 && next < d.nodes()[rows[i] as usize].end)
+}
+
 impl TreeView {
-    fn row(&self, id: PaneId, node: usize, ink: &Ink) -> El {
-        let n = &self.data.nodes()[node];
-        let base = self.data.range().0;
-        let depth = (n.depth() - self.data.nodes()[base].depth()).min(MAX_INDENT);
+    fn row(&self, id: PaneId, i: usize, r: u32, ink: &Ink) -> El {
+        let d = &self.data;
+        let (node, end) = ((r & !CLOSE) as usize, r & CLOSE != 0);
+        let depth = d.depth(node).min(MAX_INDENT);
         let picked = self.picked == Some(node);
-        let folds = n.count() > 0;
-        let open = self.is_open(node);
-        let mut out = row()
-            .w_full()
-            .h(ROW)
-            .pl(4.0 + depth as f32 * INDENT)
-            .pr(8.0)
-            .gap(8.0)
-            .center_y()
-            .radius(4.0)
-            .role("treeitem")
-            .level(depth as u32 + 1)
-            .focusable(false);
-        out = if picked { out.fill(ink.picked) } else { out.hover_fill(ink.hover) };
+        let folds = d.folds(node) && !end;
+        let open = is_open(d, &self.rows, i);
+        let mut out = row().w_full().h(ROW).pl(4.0 + depth as f32 * INDENT).pr(8.0).gap(4.0).center_y().radius(4.0).focusable(false);
+        out = if end { out } else { out.role("treeitem").level(depth as u32 + 1) };
+        out = if picked && !end { out.fill(ink.picked) } else { out.hover_fill(ink.hover) };
         for level in 0..depth {
             let x = 4.0 + level as f32 * INDENT + 7.0;
             out = out.child(el().key(format!("guide-{level}")).pin(Some(x), Some(0.0), None, Some(0.0)).w(1.0).fill(ink.guide).a11y_hidden());
@@ -1007,60 +1079,14 @@ impl TreeView {
             let turn = if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 };
             chevron = chevron.child(icon(&rune_kit::glyphs::CHEVRON_DOWN, 14.0).key("glyph").color(ink.muted).icon_rotation(turn));
         }
-        out = out.child(chevron);
-
-        let key = if n.depth() == 1 && self.data.tree.format == "YAML" {
-            format!("document {}", n.key_at + 1)
-        } else if n.in_list() {
-            n.key_at.to_string()
-        } else {
-            excerpt(self.data.key(n), &self.needle, 60)
-        };
-        let key = if n.attribute() {
-            format!("@{key}")
-        } else if key.is_empty() {
-            "\"\"".into()
-        } else {
-            key
-        };
-        // A file that is a single value has no key.
-        if node != self.data.top {
-            let colour = if n.in_list() { ink.faint } else { ink.key };
-            out = out.child(self.marked(key, picked, !n.in_list(), ink).key("key").font(ink.mono).color(colour));
+        let line = d.line(r, open, Limit { most: ON_ROW, needle: &self.needle });
+        out = out.child(chevron).child(self.code(line, picked, ink));
+        let n = &d.nodes()[node];
+        if !end && let Some(c) = colour(d.value(n)).filter(|_| !n.holds()) {
+            out = out.child(swatch(c, ink.edge));
         }
-        if let Some(mark) = self.data.tree.mark(self.data.text(), node) {
-            out = out.child(text(excerpt(mark, &Needle::new(""), 60)).key("mark").font(ink.small).color(ink.alias));
-        }
-        let bytes = self.data.value(n);
-        let kind = n.kind();
-        if n.holds() {
-            let what = match (n.count(), kind) {
-                (0, NodeKind::Map) => "{}".into(),
-                (0, _) => "[]".into(),
-                _ => holds(n),
-            };
-            if !open {
-                out = out.child(text(what).key("count").font(ink.small).color(ink.muted));
-                let hint = self.hint(node);
-                if !hint.is_empty() {
-                    out = out.child(text(hint).key("hint").font(ink.mono).color(ink.faint).truncate().grow(1.0).min_w(0.0));
-                }
-            }
-        } else {
-            if let Some(c) = colour(bytes) {
-                out = out.child(swatch(c, ink.edge));
-            }
-            let shown = match kind {
-                NodeKind::Null if bytes.is_empty() => "null".into(),
-                NodeKind::Data => count(data_size(bytes), "byte"),
-                NodeKind::Text if bytes.is_empty() => "\"\"".into(),
-                _ => excerpt(bytes, &self.needle, ON_ROW),
-            };
-            let value = self.marked(shown, picked, true, ink).key("value").font(ink.mono).truncate().min_w(0.0);
-            out = out.child(match link(bytes) {
-                Some(url) => value.color(ink.link).href(url),
-                None => value.color(ink.of(kind)),
-            });
+        if folds && !open {
+            out = out.child(text(holds(n)).key("count").font(ink.small).color(ink.faint).pl(6.0).unselectable().nowrap().shrink_by(0.0));
         }
         let press = move |all: bool| {
             move |s: &mut State| {
@@ -1072,29 +1098,52 @@ impl TreeView {
         out.on_press(press(false)).on_press_with(Mods { alt: true, ..Mods::default() }, press(true))
     }
 
-    /// Text with the match in it marked.
-    fn marked(&self, shown: String, current: bool, look: bool, ink: &Ink) -> El {
-        let found = if look && self.searching() { self.needle.find(shown.as_bytes()) } else { None };
-        let found = found.filter(|&(a, b)| shown.is_char_boundary(a) && shown.is_char_boundary(b));
-        let out = text(shown);
+    /// The text of a row, with its colours, its links and the match in it.
+    fn code(&self, line: Line, current: bool, ink: &Ink) -> El {
+        let spans: Rc<[ColorSpan]> = line.parts.iter().map(|(r, role)| ColorSpan::new(r.start as u32, r.end as u32, ink.of(*role))).collect();
+        let found = if self.searching() { self.needle.find(line.text.as_bytes()) } else { None };
+        let found = found.filter(|&(a, b)| line.text.is_char_boundary(a) && line.text.is_char_boundary(b));
+        let mut out = text(line.text).key("code").font(ink.mono).color(ink.muted).color_spans_shared(spans).selectable(true).truncate().min_w(0.0);
+        for (range, url) in line.links {
+            out = out.link(Link::new(range, url));
+        }
+        out = out.on_link(|_: &mut State, url, tx| {
+            let _ = tx.open_url(url);
+        });
         match found {
             Some((a, b)) => out.text_highlight(Kit::neutral(ink.dark).find_highlight(a..b, current)),
             None => out,
         }
     }
 
-    /// The first few values in a folded map, to tell the items of a list apart.
-    fn hint(&self, node: usize) -> String {
-        if self.data.nodes()[node].kind() != NodeKind::Map {
-            return String::new();
+    /// What copying from one place on screen to another gives: the lines as they show, with their values in full.
+    fn copier(&self) -> impl Fn(&rune::VirtualDocumentCopyRange) -> Option<String> + 'static {
+        let (data, rows, needle) = (self.data.clone(), self.rows.clone(), Needle::new(&self.needle.low));
+        move |range| {
+            let (from, to) = (range.start(), range.end());
+            let most = |most: usize| Limit { most, needle: &needle };
+            let line = |i: usize, limit: Limit| data.line(rows[i], is_open(&data, &rows, i), limit).text;
+            let indent = |i: usize| "  ".repeat(data.depth((rows[i] & !CLOSE) as usize));
+            let (a, b) = (from.row_index(), to.row_index());
+            if b >= rows.len() {
+                return None;
+            }
+            let (first, last) = (line(a, most(ON_ROW)), line(b, most(ON_ROW)));
+            if a == b {
+                return first.get(from.byte_offset()..to.byte_offset().min(first.len())).map(str::to_owned);
+            }
+            let whole = from.byte_offset() == 0;
+            let mut out = if whole { indent(a) + &line(a, most(usize::MAX)) } else { first.get(from.byte_offset()..)?.to_owned() };
+            for i in a + 1..b {
+                out += "\n";
+                out += &indent(i);
+                out += &line(i, most(usize::MAX));
+            }
+            out += "\n";
+            out += &indent(b);
+            out += &if to.byte_offset() >= last.len() { line(b, most(usize::MAX)) } else { last.get(..to.byte_offset())?.to_owned() };
+            Some(out)
         }
-        let nodes = self.data.nodes();
-        let parts = self.data.children(node).take(8).filter(|&i| !nodes[i].holds() && nodes[i].kind() != NodeKind::Null).take(3);
-        let none = Needle::new("");
-        parts
-            .map(|i| format!("{}: {}", excerpt(self.data.key(&nodes[i]), &none, 24), excerpt(self.data.value(&nodes[i]), &none, 40)))
-            .collect::<Vec<_>>()
-            .join("  ")
     }
 
     /// The picked row in full.
@@ -1126,6 +1175,9 @@ impl TreeView {
             body = body.child(swatch(c, ink.edge).mt(4.0));
         }
         let shown = match n.kind() {
+            NodeKind::Map | NodeKind::List if self.data.attributes(node) > 0 => {
+                self.data.line(node as u32, true, Limit { most: usize::MAX, needle: &self.needle }).text
+            }
             NodeKind::Map | NodeKind::List => holds(n),
             NodeKind::Null if bytes.is_empty() => "null".into(),
             NodeKind::Text if bytes.is_empty() => "Empty text".into(),
@@ -1134,10 +1186,10 @@ impl TreeView {
                 String::from_utf8_lossy(part).trim_end_matches(char::REPLACEMENT_CHARACTER).to_owned()
             }
         };
-        let colour = if n.holds() || bytes.is_empty() { k.c.text_muted } else { ink.of(n.kind()) };
+        let colour = if n.holds() || bytes.is_empty() { k.c.text_muted } else { ink.of(Role::Value(n.kind())) };
         let value = text(shown).key("full").font(k.ty.mono).wrap_anywhere().grow(1.0).min_w(0.0);
         body = body.child(match link(bytes) {
-            Some(url) => value.color(ink.link).href(url),
+            Some(url) => value.color(ink.link).selectable(true).href(url),
             None => value.color(colour).selectable(true),
         });
         let mut list = col().w_full().gap(6.0).child(body);
@@ -1248,8 +1300,65 @@ mod tests {
         v
     }
 
+    /// The rows without the brackets around the file and the ends of parts.
+    fn parts(v: &TreeView) -> Vec<u32> {
+        v.rows.iter().copied().filter(|r| r & CLOSE == 0 && *r as usize != v.data.top).collect()
+    }
+
+    /// All rows as they are copied.
+    fn code(v: &TreeView) -> String {
+        let needle = Needle::new("");
+        let line = |i: usize| {
+            let node = (v.rows[i] & !CLOSE) as usize;
+            let limit = Limit { most: usize::MAX, needle: &needle };
+            "  ".repeat(v.data.depth(node)) + &v.data.line(v.rows[i], is_open(&v.data, &v.rows, i), limit).text
+        };
+        (0..v.rows.len()).map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn an_open_tree_reads_like_its_file() {
+        let same = |name: &str, text: &str| {
+            let mut v = view(text, name);
+            v.fold_all(true);
+            assert_eq!(code(&v), text, "{name}");
+        };
+        same("a.json", "{\n  \"a\": [\n    1,\n    \"x\\n\\\"y\\\"\",\n    {}\n  ],\n  \"b\": {\n    \"c\": null,\n    \"d\": true\n  }\n}");
+        same("a.yaml", "a: 1\nb:\n  - x\n  - \"true\"\n  - \"two: parts\"\nc: &one\n  d: ~\ne: *one");
+        same("a.toml", "title = \"T\"\n[a]\n  n = 1\n  \"b c\" = [\n    1,\n    2\n  ]\n  [a.d]\n    e = 2020-01-01");
+        same("a.ini", "[s]\n  a = b c");
+        same("a.xml", "<r id=\"1\">\n  <a>x &amp; y</a>\n  <b/>\n  <c d=\"e\"/>\n</r>");
+        let plist = "<plist><dict><key>a</key><integer>5</integer><key>b</key><array><true/><string>x</string></array></dict></plist>";
+        let mut v = view(plist, "a.plist");
+        v.fold_all(true);
+        assert_eq!(
+            code(&v),
+            "<dict>\n  <key>a</key> <integer>5</integer>\n  <key>b</key> <array>\n    <true/>\n    <string>x</string>\n  </array>\n</dict>"
+        );
+        v.fold_all(false);
+        assert_eq!(code(&v), "<dict>\n  <key>a</key> <integer>5</integer>\n  <key>b</key> <array>…</array>\n</dict>");
+    }
+
+    #[test]
+    fn a_closed_part_shows_what_is_in_it() {
+        let mut v = view(r#"{"a": {"n": 1, "s": "x", "m": {}}, "b": [1, 2]}"#, "a.json");
+        v.fold_all(false);
+        assert_eq!(code(&v), "{\n  \"a\": { \"n\": 1, \"s\": \"x\", … },\n  \"b\": [1, 2]\n}");
+        v.fold(v.data.top, false, false);
+        assert_eq!(v.rows.len(), 1);
+        v.fold(v.data.top, true, false);
+        assert_eq!(v.rows.len(), 4);
+    }
+
+    #[test]
+    fn an_attribute_is_found_in_its_element() {
+        let mut v = view("<r><a id=\"7\"><b/></a><a id=\"8\"/></r>", "a.xml");
+        find(&mut v, "8");
+        assert_eq!((code(&v).as_str(), v.hits.len()), ("<r>\n  <a id=\"8\"/>\n</r>", 1));
+    }
+
     fn paths(v: &TreeView) -> String {
-        v.rows.iter().map(|&r| v.data.path(r as usize)).collect::<Vec<_>>().join(" ")
+        parts(v).iter().map(|&r| v.data.path(r as usize)).collect::<Vec<_>>().join(" ")
     }
 
     fn find(v: &mut TreeView, needle: &str) {
@@ -1281,19 +1390,19 @@ mod tests {
     fn parts_open_and_close_in_place() {
         let mut v = view(SERVERS, "a.json");
         assert_eq!(paths(&v), "servers servers[0] servers[1] n");
-        v.fold(v.rows[1] as usize, true, true);
+        v.fold(parts(&v)[1] as usize, true, true);
         assert_eq!(paths(&v), "servers servers[0] servers[0].host servers[0].tags servers[0].tags[0] servers[1] n");
-        v.fold(v.rows[0] as usize, false, false);
+        v.fold(parts(&v)[0] as usize, false, false);
         assert_eq!(paths(&v), "servers n");
-        v.fold(v.rows[0] as usize, true, false);
-        assert_eq!(v.rows.len(), 7);
+        v.fold(parts(&v)[0] as usize, true, false);
+        assert_eq!(parts(&v).len(), 7);
         v.fold_all(true);
-        assert_eq!(v.rows.len(), 9);
+        assert_eq!(parts(&v).len(), 9);
         assert!(paths(&v).ends_with(r#"servers[1]["dev-ip"] n"#));
         let spliced = v.rows.clone();
         v.relist();
         assert_eq!(v.rows, spliced);
-        v.pick(v.rows[4] as usize);
+        v.pick(parts(&v)[4] as usize);
         v.fold_all(false);
         assert_eq!((paths(&v), &*v.place), ("servers n".into(), "servers"));
     }
@@ -1306,8 +1415,8 @@ mod tests {
         // A match that holds others is closed, and opens with all it has.
         find(&mut v, "SERVERS");
         assert_eq!(paths(&v), "servers");
-        v.fold(v.rows[0] as usize, true, true);
-        assert_eq!(v.rows.len(), 8);
+        v.fold(parts(&v)[0] as usize, true, true);
+        assert_eq!(parts(&v).len(), 8);
         find(&mut v, "nothing");
         assert!(v.rows.is_empty());
         v.search("");
@@ -1319,10 +1428,10 @@ mod tests {
         assert_eq!(Needle::new("ÇAY").find("bir çay".as_bytes()), Some((4, 8)));
         assert_eq!(Needle::new("ab").find(b"xAAB"), Some((2, 4)));
         assert_eq!(Needle::new("long").find(b"lon"), None);
-        let far = format!("{}needle{}", "é".repeat(500), "é".repeat(500));
-        let cut = excerpt(far.as_bytes(), &Needle::new("needle"), 100);
-        assert!(cut.starts_with('…') && cut.contains("needle") && cut.ends_with('…'), "{cut}");
-        assert_eq!(excerpt(b"a\nb", &Needle::new(""), 9), "a⏎b");
+        let mut v = view(&format!("[\"{0}needle{0}\"]", "é".repeat(500)), "a.json");
+        find(&mut v, "needle");
+        let line = v.data.line(v.rows[1], false, Limit { most: 100, needle: &v.needle }).text;
+        assert!(line.starts_with('…') && line.contains("needle") && line.ends_with('…'), "{line}");
     }
 
     #[test]
