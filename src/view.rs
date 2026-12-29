@@ -1,22 +1,23 @@
 //! What the window looks like.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::cell::RefCell;
 
 use rune::tok::type_;
-use rune::{Align, Cx, DragPayload, El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, Cx, El, PointerEvent, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, Cell, Dock, DockDropTarget, DockLayout, DockZoneConfig, IconButton, Kit, Markdown, SegmentedControl, SplitPane, Table,
-    TableColumn, TableState, TextInput, Tree, TreeItem,
+    Button, Cell, Dock, DockDropTarget, DockZoneConfig, IconButton, Kit, Markdown, SegmentedControl, Select, SelectAppearance, SplitPane, Table,
+    TableColumn, TableState, TextInput, root,
     shell::{SIDEBAR, resolve_drop_target},
 };
 
 use crate::core::Kind;
-use crate::files::Entry;
 use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
-use crate::{Dragged, State, preferences};
+use crate::viewer::Viewer;
+use crate::window::WinId;
+use crate::{Dragged, State, openin, preferences, side};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
@@ -28,16 +29,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Theme::Light => false,
         Theme::Dark => true,
     });
+    let w = s.window_of(cx.window_key());
     let (width, height) = cx.window_size();
     let inset = cx.titlebar_inset();
-    let panel = if s.settings.panel { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
-    let main = if s.settings_open {
-        preferences::view(s, if s.settings.panel { 0.0 } else { inset }, &k)
+    let mut layer = Vec::new();
+    let side = if s.settings.panel { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
+    let main = if s.win(w).settings_open {
+        preferences::view(s, w, if s.settings.panel { 0.0 } else { inset }, &k)
     } else {
-        panels(s, [panel, 0.0, width - panel, height], inset, &k)
+        panels(s, w, [side, 0.0, width - side, height], inset, &k, &mut layer)
     };
     let body = if s.settings.panel {
-        SplitPane::horizontal(panel / width, side_panel(s, inset, &k), main)
+        SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
             .key("split")
             .min_sizes(160.0, 300.0)
             .label("Side panel width")
@@ -49,57 +52,61 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         main
     };
-    col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full())
+    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer)
 }
 
 /// The open files side by side. `area` is where they go in the window.
-fn panels(s: &State, area: [f32; 4], inset: f32, k: &Kit) -> El {
-    let rects = s.layout.leaf_rects(area);
-    let find = |p: DropPoint| resolve_drop_target(&p.0, p.1, p.2, DockZoneConfig::default());
-    let dock = Dock::new(&s.layout, |id| {
+fn panels(s: &State, w: WinId, area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+    let Some(tab) = s.win(w).tab() else { return welcome(s, w, k) };
+    let floating = RefCell::new(layer);
+    let rects = tab.layout.leaf_rects(area);
+    let dock = Dock::new(&tab.layout, |id| {
         let rect = rects.iter().find(|(i, _)| *i == id).map_or(area, |r| r.1);
         match s.pane(*id) {
-            Some(p) => panel(s, p, rect, area, inset, k),
+            Some(p) => panel(s, w, p, rect, area, inset, k, &mut floating.borrow_mut()),
             None => el(),
         }
     })
     .key("panels")
     .pane_key(|id| format!("panel-{id}"))
-    .empty(welcome(s, k))
+    .empty(welcome(s, w, k))
     .min_pane_size(180.0)
-    .hovered(s.hover.as_ref())
-    .on_ratio_change(|s: &mut State, path, ratio| {
-        s.layout.set_ratio(path.branches(), ratio);
+    .hovered(s.win(w).hover.as_ref())
+    .on_ratio_change(move |s: &mut State, path, ratio| {
+        if let Some(t) = s.win_mut(w).tab_mut() {
+            t.layout.set_ratio(path.branches(), ratio);
+        }
     })
-    .on_hover(|s: &mut State, target, _| s.hover = target)
-    .on_drop(|s: &mut State, file: &Dragged, target, _| s.drop_at(&file.0, target))
+    .on_hover(move |s: &mut State, target, _| s.win_mut(w).hover = target)
+    .on_drop(move |s: &mut State, what: &Dragged, target, _| s.drop_at(w, what, target))
     .build(k);
     // Files dragged in from another app follow the same zones.
     el().key("drop").w_full().h_full().child(dock)
-        .on_drop_move(move |s: &mut State, at, _| {
-            let target = find(DropPoint(s.layout.clone(), [0.0, 0.0, at.w, at.h], [at.x, at.y]));
-            s.hover = target;
-        })
-        .on_drop_hover(|s: &mut State, over, _| {
+        .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).hover = target_at(s, w, at))
+        .on_drop_hover(move |s: &mut State, over, _| {
             if !over {
-                s.hover = None;
+                s.win_mut(w).hover = None;
             }
         })
         .on_drop_files(move |s: &mut State, files, tx| {
-            let target = tx.drop_point().and_then(|at| find(DropPoint(s.layout.clone(), [0.0, 0.0, at.w, at.h], [at.x, at.y])));
-            if let Some(f) = files.first() {
-                s.drop_at(f, target.unwrap_or(DockDropTarget::Empty));
+            let target = tx.drop_point().and_then(|at| target_at(s, w, at)).unwrap_or(DockDropTarget::Empty);
+            for (i, f) in files.iter().enumerate() {
+                if i == 0 { s.drop_file(w, f, target.clone()) } else { s.load_in_tab(w, f) }
             }
         })
 }
 
-struct DropPoint(DockLayout<PaneId>, [f32; 4], [f32; 2]);
+/// The panel and edge under a point on the panels.
+fn target_at(s: &State, w: WinId, at: PointerEvent) -> Option<DockDropTarget<PaneId>> {
+    resolve_drop_target(&s.win(w).tab()?.layout, [0.0, 0.0, at.w, at.h], [at.x, at.y], DockZoneConfig::default())
+}
 
-fn panel(s: &State, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit) -> El {
+#[allow(clippy::too_many_arguments)]
+fn panel(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
     let top = rect[1] < 1.0;
     let corner = top && rect[0] < 1.0;
-    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, p, rect, area, if corner { inset } else { 0.0 }, k));
+    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, rect, area, if corner { inset } else { 0.0 }, k, layer));
     if let Some(e) = &p.error {
         out = out.child(notice(e, k));
     } else if let Some(o) = p.open.as_ref().filter(|o| !o.info.note.is_empty()) {
@@ -108,23 +115,27 @@ fn panel(s: &State, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Ki
     let body = match &p.open {
         None if p.loading.is_some() => message("Opening…", k),
         None => message("Pick a file in the side panel, or drop one here.", k),
-        Some(o) => match o.info.kind {
-            Kind::Table if o.info.columns.is_empty() => message("This file is empty.", k),
-            Kind::Table => table(s, p, o, k),
-            Kind::Image => picture(o, k),
-            Kind::Pdf => pages(id, o, k),
-            Kind::Markdown if o.markdown.is_some() && p.filter.text.is_empty() => markdown(o, k),
+        Some(o) => match (&o.body, o.viewer) {
+            (Some(b), _) => b.view(s, p, k),
+            (_, Viewer::Table) if o.info.columns.is_empty() => message("This file is empty.", k),
+            (_, Viewer::Table) => table(s, p, o, k),
+            (_, Viewer::Picture) => picture(o, k),
+            (_, Viewer::Pages) => pages(id, o, k),
+            (_, Viewer::Reader) if o.markdown.is_some() && p.filter.text.is_empty() => markdown(o, k),
             _ => lines(id, o, k),
         },
     };
-    out.child(body).on_press_within(move |s: &mut State, tx: &mut Tx| s.use_pane(id, tx))
+    out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
 
 /// `inset` is the room that the window's own buttons take at the start.
-fn toolbar(s: &State, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit) -> El {
+#[allow(clippy::too_many_arguments)]
+fn toolbar(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let (id, width) = (p.id, rect[2]);
     let top = rect[1] < 1.0;
-    let several = s.panes.len() > 1;
+    let tab = s.win(w).tab();
+    let several = tab.is_some_and(|t| t.layout.pane_count() > 1);
+    let focused = tab.is_some_and(|t| t.focus == id);
     let mut bar = row().key("toolbar").w_full().h(BAR).pr(12.0).pl(inset + 12.0).gap(10.0).center_y();
     if top {
         bar = bar.window_drag();
@@ -134,7 +145,7 @@ fn toolbar(s: &State, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &
     }
     let name = p.path().map_or("Empty".into(), |p| file_name(p));
     // The panel in use is the one with the strong name.
-    let ink = if several && s.focus != id { k.c.text_muted } else { k.c.text_base };
+    let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     // The window draws over its own title bar, so the file's name goes here.
     bar = bar.child(
         col().key("title").grow(1.0).min_w(90.0).gap(1.0)
@@ -148,35 +159,65 @@ fn toolbar(s: &State, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &
                     SegmentedControl::new(&o.info.sheets, Some(o.info.sheet)).label("Sheets").fit().scrolls(true)
                         .on_pick(move |s: &mut State, i, _| {
                             if let Some(path) = s.pane(id).and_then(|p| p.open.as_ref()).map(|o| o.path.clone()) {
-                                s.load_sheet(id, &path, i);
+                                s.load_as(id, &path, i, Some(Viewer::Table));
                             }
                         })
                         .build(k),
                 ),
             );
         }
-        if has_lines(o) && width > 340.0 {
+        let hint = match &o.body {
+            Some(b) => b.search_hint(),
+            None if !has_lines(o) => None,
+            None => Some(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" }),
+        };
+        if let Some(hint) = hint.filter(|_| width > 340.0) {
             bar = bar.child(
                 TextInput::new(&p.filter)
-                    .placeholder(if o.info.kind == Kind::Table { "Filter rows" } else { "Filter lines" })
+                    .placeholder(hint)
                     .width(Some(if width < 760.0 { 110.0 } else { 220.0 }))
                     .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
                     .build(k)
                     .key(format!("filter-{id}")),
             );
         }
-        if (o.info.format.starts_with("CSV") || o.info.format == "TSV") && width > 460.0 {
+        if o.viewer == Viewer::Table && (o.info.format.starts_with("CSV") || o.info.format == "TSV") && width > 460.0 {
             bar = bar.child(
                 Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"),
             );
         }
     }
+    if let Some(o) = &p.open {
+        for tool in o.body.iter().flat_map(|b| b.tools(p, width, k)) {
+            bar = bar.child(tool);
+        }
+        if o.choices.len() > 1 && width > 300.0 {
+            let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
+            bar = bar.child(
+                Select::new(format!("viewer-{id}"), &names)
+                    .current(Some(o.viewer.name()))
+                    .label("Viewer")
+                    .appearance(SelectAppearance::Inline)
+                    .open(p.picking)
+                    .on_toggle(move |s: &mut State| s.picking(id, None))
+                    .on_close(move |s: &mut State| s.picking(id, Some(false)))
+                    .on_choose(move |s: &mut State, name, _| {
+                        s.picking(id, Some(false));
+                        if let Some(v) = Viewer::parse(name) {
+                            s.pick_viewer(id, v);
+                        }
+                    })
+                    .build(k, layer),
+            );
+        }
+        bar = bar.children(openin::button(s, id, k, layer));
+    }
     if top && rect[0] + rect[2] > area[0] + area[2] - 1.0 {
-        bar = bar.child(Button::new("Open").on_press(|s: &mut State, tx: &mut Tx| s.choose(tx)).build(k).key("open"));
+        bar = bar.child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
     }
     if several {
         bar = bar.child(
-            IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State, tx: &mut Tx| s.close_pane(id, tx)).build(k).key(format!("close-{id}")),
+            IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State| s.close_pane(id)).build(k).key(format!("close-{id}")),
         );
     }
     bar
@@ -186,66 +227,13 @@ pub fn panel_button(k: &Kit) -> El {
     IconButton::new(&SIDEBAR).help("Show or hide files").on_press(|s: &mut State| s.toggle_panel()).build(k).key("panel-toggle")
 }
 
-/// The folder tree. Clicking a file opens it, and dragging one onto the panels splits them.
-fn side_panel(s: &State, inset: f32, k: &Kit) -> El {
-    let head = row().key("side-head").w_full().h(BAR).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
-    let mut place = row().key("place").w_full().px(8.0).pb(6.0).gap(4.0).center_y().child(
-        text(file_name(&s.files.root)).key("root-name").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate_middle(),
-    );
-    if let Some(up) = s.files.root.parent().map(ToOwned::to_owned) {
-        place = place.child(IconButton::new(k.glyph.chevron_up).help("Enclosing folder").on_press(move |s: &mut State| s.set_root(up.clone())).build(k).key("up"));
-    }
-    place = place.child(Button::new("Folder…").on_press(|s: &mut State, tx: &mut Tx| s.choose_folder(tx)).build(k).key("folder"));
-    let tree = Tree::new(|s: &State| &s.files.tree, |s: &mut State| &mut s.files.tree, |e: &Entry| e.name.as_str())
-        .name("Files")
-        .row(|e, r| {
-            let icon = match (e.dir, r.expanded) {
-                (false, _) => &FILE,
-                (true, Some(true)) => &rune_kit::glyphs::FOLDER_OPEN,
-                _ => &rune_kit::glyphs::FOLDER,
-            };
-            TreeItem::new(e.name.clone()).icon(icon)
-        })
-        .row_el(|_, e, _, el| if e.dir { el } else { el.drag_preview_label(e.name.clone()) })
-        .open_on_click(true)
-        .on_open(|s: &mut State, id, _| s.load(Path::new(id)))
-        .on_toggle(|s: &mut State, id, open, _| {
-            if open {
-                s.list(id.into());
-            }
-        })
-        .on_drag_payload(|s: &State, id| {
-            let e = s.files.tree.get(id).filter(|e| !e.dir)?;
-            Some(DragPayload::new(Dragged(e.path.clone())))
-        })
-        .scroll_bar(true)
-        .build(s, k)
-        .grow(1.0)
-        .min_h(0.0);
-    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(place);
-    if let Some(e) = &s.files.error {
-        out = out.child(notice(e, k));
-    }
-    out.child(col().key("tree").w_full().grow(1.0).min_h(0.0).px(4.0).child(tree)).child(
-        row().key("side-foot").w_full().padding(8.0).child(
-            Button::new("Settings").pressed(s.settings_open).on_press(|s: &mut State| s.toggle_settings()).build(k).key("settings"),
-        ),
-    )
-}
-
-static FILE: Icon = Icon {
-    name: "ab-file",
-    view: 16.0,
-    body: r#"<path d="M4 2.5H9.5L12.5 5.5V13.5H4V2.5Z" stroke="currentColor" fill="none"/><path d="M9.5 2.5V5.5H12.5" stroke="currentColor" fill="none"/>"#,
-};
-
 fn open(s: &State, id: PaneId) -> Option<&Open> {
     s.pane(id)?.open.as_ref()
 }
 
 /// Pictures and PDFs have no rows to count or filter.
 fn has_lines(o: &Open) -> bool {
-    !matches!(o.info.kind, Kind::Image | Kind::Pdf)
+    o.body.is_none() && !matches!(o.viewer, Viewer::Picture | Viewer::Pages)
 }
 
 fn summary(p: &Pane) -> String {
@@ -256,6 +244,9 @@ fn summary(p: &Pane) -> String {
     let size = bytes(o.size);
     let unit = if o.info.kind == Kind::Table { "row" } else { "line" };
     let mut out = o.info.format.clone();
+    if let Some(more) = o.body.as_ref().map(|b| b.summary()).filter(|m| !m.is_empty()) {
+        out += &format!("  ·  {more}");
+    }
     if has_lines(o) {
         let total = count(o.info.total, unit);
         out += &if o.shown == o.info.total { format!("  ·  {total}") } else { format!("  ·  {} of {total}", thousands(o.shown)) };
@@ -282,18 +273,18 @@ pub fn notice(message: &str, k: &Kit) -> El {
     )
 }
 
-fn message(what: &str, k: &Kit) -> El {
+pub fn message(what: &str, k: &Kit) -> El {
     col().w_full().grow(1.0).center().child(text(what).font(k.ty.body).color(k.c.text_muted))
 }
 
-fn welcome(s: &State, k: &Kit) -> El {
-    let title = if s.hover.is_some() { "Drop to open" } else { "Drop a file here" };
+fn welcome(s: &State, w: WinId, k: &Kit) -> El {
+    let title = if s.win(w).hover.is_some() { "Drop to open" } else { "Drop a file here" };
     // With the side panel hidden, this is where to bring it back.
     let bar = row().key("toolbar").w_full().h(BAR).window_drag();
     let mut c = col().key("welcome").w_full().grow(1.0).center().gap(12.0)
         .child(text(title).font(type_::TITLE).color(k.c.text_base))
         .child(text("CSV, text, images and any other file").font(k.ty.body).color(k.c.text_muted))
-        .child(Button::new("Open a file").on_press(|s: &mut State, tx: &mut Tx| s.choose(tx)).build(k).key("open"));
+        .child(Button::new("Open a file").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
     if !s.settings.panel {
         c = c.child(Button::new("Show files").on_press(|s: &mut State| s.toggle_panel()).build(k).key("panel-toggle"));
     }
@@ -386,7 +377,7 @@ fn lines(id: PaneId, o: &Open, k: &Kit) -> El {
         return message(if o.info.total == 0 { "This file is empty." } else { "No lines match." }, k);
     }
     let gutter = thousands(o.info.total).len().max(2) as f32 * 7.4 + 20.0;
-    let hex = o.info.format == "Binary";
+    let hex = o.viewer == Viewer::Hex;
     let (mono, ink, faint) = (k.ty.mono, k.c.text_base, k.c.text_faint);
     col().key("lines").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
         col().key("rows").w_full().py(8.0).selection_group(true)
@@ -456,7 +447,7 @@ fn one_line(v: &str) -> String {
     if v.contains(['\n', '\r']) { v.replace("\r\n", " ⏎ ").replace(['\n', '\r'], " ⏎ ") } else { v.to_owned() }
 }
 
-fn count(n: usize, what: &str) -> String {
+pub fn count(n: usize, what: &str) -> String {
     format!("{} {what}{}", thousands(n), if n == 1 { "" } else { "s" })
 }
 

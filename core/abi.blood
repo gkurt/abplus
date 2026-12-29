@@ -6,9 +6,22 @@ namespace viewcore
 /// Cells are cut to this many bytes in a listing. `ev_cell` returns the whole cell.
 priv const PREVIEW: u64 = 600
 
+/// `mode` is 0 to work out the format, 1 for plain lines and 2 for a dump.
 @export("ev_open")
-pub fn ev_open(file: [u8], name: [u8], sheet: u64) -> u64 {
-    std.hot.box_new_shared<Doc>(open(file, std.text.from_utf8_lossy(name), sheet))
+pub fn ev_open(file: [u8], name: [u8], sheet: u64, mode: u32) -> u64 {
+    let n = std.text.from_utf8_lossy(name)
+    std.hot.box_new_shared<Doc>(match mode { 1 => open_as_text(file, n), 2 => open_as_hex(file), _ => open(file, n, sheet) })
+}
+
+/// The bytes the document reads when they are not the file's: unpacked, say. Empty when they are.
+@export("ev_own")
+pub fn ev_own(doc: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+        let b = std.bytes.Bytes.new()
+        if d.own is .Some(own) { b.push_bytes(own.view_of()) }
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
 }
 
 @export("ev_close")

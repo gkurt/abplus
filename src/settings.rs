@@ -8,6 +8,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 use crate::files::home;
+use crate::viewer::Viewer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
@@ -24,13 +25,17 @@ pub struct Settings {
     pub panel: bool,
     pub panel_width: f32,
     pub root: Option<PathBuf>,
+    /// The viewer picked last for each extension.
+    pub viewers: BTreeMap<String, Viewer>,
+    /// Files and folders kept at the top of the side panel, in order.
+    pub favorites: Vec<PathBuf>,
     /// The app that opened each extension before AB+ took it over.
     pub before: BTreeMap<String, PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Theme::System, hidden: false, panel: true, panel_width: 240.0, root: None, before: BTreeMap::new() }
+        Settings { theme: Theme::System, hidden: false, panel: true, panel_width: 240.0, root: None, viewers: BTreeMap::new(), favorites: Vec::new(), before: BTreeMap::new() }
     }
 }
 
@@ -61,6 +66,12 @@ impl Settings {
         if let Some(r) = &self.root {
             out += &format!("root={}\n", r.display());
         }
+        for (ext, viewer) in &self.viewers {
+            out += &format!("viewer.{ext}={}\n", viewer.name());
+        }
+        for f in &self.favorites {
+            out += &format!("favorite={}\n", f.display());
+        }
         for (ext, app) in &self.before {
             out += &format!("before.{ext}={}\n", app.display());
         }
@@ -81,10 +92,13 @@ impl Settings {
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(160.0, 600.0),
+                "favorite" => s.favorites.push(value.into()),
                 "root" => s.root = Some(value.into()),
                 _ => {
                     if let Some(ext) = key.strip_prefix("before.") {
                         s.before.insert(ext.into(), value.into());
+                    } else if let (Some(ext), Some(v)) = (key.strip_prefix("viewer."), Viewer::parse(value)) {
+                        s.viewers.insert(ext.into(), v);
                     }
                 }
             }
@@ -197,6 +211,9 @@ mod tests {
     fn settings_survive_a_round_trip() {
         let mut s = Settings { theme: Theme::Dark, hidden: true, panel: false, panel_width: 300.0, root: Some("/tmp/a=b".into()), ..Default::default() };
         s.before.insert("csv".into(), "/Applications/Some App.app".into());
+        s.viewers.insert("json".into(), Viewer::Code);
+        s.viewers.insert(String::new(), Viewer::Text);
+        s.favorites = vec!["/tmp/b".into(), "/tmp/a".into()];
         assert_eq!(Settings::parse(&s.print()), s);
         assert_eq!(Settings::parse("junk\npanel_width=nope\n"), Settings::default());
     }

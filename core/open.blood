@@ -23,6 +23,19 @@ pub fn open(file: [u8], name: str, sheet: u64) -> Doc {
     open_text(file, name)
 }
 
+/// The lines of `file`, unpacked first if it is compressed, whatever format they are in.
+pub fn open_as_text(file: [u8], name: str) -> Doc {
+    if unpacked(file) is .Some((bytes, how)) {
+        let inner = open_as_text(bytes, without_extension(name))
+        if inner.own is .None { inner.own = .Some(move bytes) }
+        inner.format = "${inner.format} in ${how}"
+        return inner
+    }
+    plain(.Text, text_format(extension(name)), .Lines { starts: line_starts(file) })
+}
+
+pub fn open_as_hex(file: [u8]) -> Doc { plain(.Text, "Hex", .Hex) }
+
 priv fn open_text(file: [u8], name: str) -> Doc {
     let ext = extension(name)
     match ext {

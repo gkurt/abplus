@@ -1,5 +1,6 @@
 //! Reading a file off the window's thread.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +9,8 @@ use std::{env, fs, process};
 
 use rune::{Image, ImageCache, PdfPreview, SvgRasterOptions};
 
-use crate::core::{Bytes, Doc, Info, Kind};
+use crate::core::{Bytes, Doc, Info, Kind, Mode};
+use crate::viewer::{self, Make, Source, Viewer};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -18,17 +20,40 @@ pub struct Loaded {
     pub pdf: Option<PdfPreview>,
     /// The file's size on disk. The document can hold a converted copy.
     pub size: usize,
+    pub viewer: Viewer,
+    pub choices: Vec<Viewer>,
+    pub make: Option<Make>,
 }
 
-pub fn load(path: &Path, sheet: usize) -> Result<Loaded, String> {
+/// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
+pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
     if path.is_dir() {
         return Err("it is a folder".into());
     }
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
-    let doc = Doc::open(bytes, &file_name(path), sheet)?;
+    let name = file_name(path);
+    let doc = Doc::open(bytes, &name, sheet, Mode::Auto)?;
     let info = doc.info()?;
-    let mut out = Loaded { doc, info, converted: None, pdf: None, size };
+    let choices = viewer::choices(&info, &name);
+    let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
+    let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
+    let mut out = Loaded { doc, info, converted: None, pdf: None, size, viewer, choices, make: None };
+    let mode = match viewer {
+        Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
+        Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Media => Mode::Text,
+        Viewer::Hex => Mode::Hex,
+        _ => Mode::Auto,
+    };
+    if mode != Mode::Auto {
+        let format = std::mem::take(&mut out.info.format);
+        out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, mode)?;
+        // The format stays what the file is, not how it is shown.
+        out.info = Info { format, ..out.doc.info()? };
+        let source = Source { path: path.to_owned(), name: viewer::plain_name(&name).to_owned(), doc: out.doc.clone() };
+        out.make = viewer::prepare(viewer, source)?;
+        return Ok(out);
+    }
     match out.info.kind {
         Kind::ForeignImage => {
             out.converted = Some(sips(path)?);
@@ -36,7 +61,7 @@ pub fn load(path: &Path, sheet: usize) -> Result<Loaded, String> {
         }
         Kind::ForeignText => {
             let plain = run("/usr/bin/textutil", ["-convert".as_ref(), "txt".as_ref(), "-stdout".as_ref(), path.as_os_str()])?;
-            out.doc = Doc::open(Bytes::Owned(plain), "converted.txt", 0)?;
+            out.doc = Doc::open(Bytes::Owned(plain), "converted.txt", 0, Mode::Auto)?;
             let format = out.info.format;
             out.info = Info { format, note: "Only the text is shown, without its layout.".into(), ..out.doc.info()? };
         }

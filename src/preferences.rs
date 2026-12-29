@@ -7,17 +7,18 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch};
 use crate::State;
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Theme, all_extensions};
+use crate::window::WinId;
 use crate::view::{BAR, notice, panel_button};
 
-pub fn view(s: &State, inset: f32, k: &Kit) -> El {
+pub fn view(s: &State, w: WinId, inset: f32, k: &Kit) -> El {
     let mut bar = row().key("toolbar").w_full().h(BAR).pl(inset + 12.0).pr(12.0).gap(10.0).center_y().window_drag();
     if !s.settings.panel {
         bar = bar.child(panel_button(k));
     }
     bar = bar
         .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
-        .child(Button::new("Done").on_press(|s: &mut State| s.toggle_settings()).build(k).key("done"));
-    let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(defaults(s, k)).child(looks(s, k));
+        .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
+    let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(defaults(s, k)).child(looks(s, w, k));
     col().key("settings-page").w_full().h_full().fill(k.c.page).child(bar).child(
         col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page)),
     )
@@ -95,7 +96,7 @@ fn defaults(s: &State, k: &Kit) -> El {
     out
 }
 
-fn looks(s: &State, k: &Kit) -> El {
+fn looks(s: &State, w: WinId, k: &Kit) -> El {
     const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
     let picked = THEMES.iter().position(|t| *t == s.settings.theme);
     col().key("looks").w_full().gap(12.0)
@@ -112,10 +113,10 @@ fn looks(s: &State, k: &Kit) -> El {
         )
         .child(
             Switch::new(s.settings.hidden).key("hidden").label("Show hidden files")
-                .on_toggle(|s: &mut State| {
+                .on_toggle(move |s: &mut State| {
                     s.settings.hidden = !s.settings.hidden;
                     s.save_settings();
-                    s.refresh();
+                    s.refresh(w);
                 })
                 .build(k),
         )

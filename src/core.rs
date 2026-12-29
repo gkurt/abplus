@@ -1,5 +1,6 @@
 //! The Blood core: works out what a file is and serves its rows. See `core/abi.blood`.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
 use std::ops::Deref;
 use std::path::Path;
@@ -7,7 +8,8 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::{fs, io};
 
 unsafe extern "C" {
-    fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64) -> u64;
+    fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64, mode: u32) -> u64;
+    fn ev_own(doc: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_close(doc: u64);
     fn ev_info(doc: u64, file: *const u8, file_len: usize, out: *mut u8, out_len: usize) -> u64;
     fn ev_rows(doc: u64, file: *const u8, file_len: usize, first: u64, count: u64, out: *mut u8, out_len: usize) -> u64;
@@ -105,6 +107,16 @@ pub enum Sort {
     Down(usize),
 }
 
+/// How to read a file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    /// By its format.
+    #[default]
+    Auto,
+    Text,
+    Hex,
+}
+
 /// An open document. The lock keeps the window from reading rows while a worker sorts them.
 pub struct Doc {
     file: Bytes,
@@ -112,14 +124,21 @@ pub struct Doc {
 }
 
 impl Doc {
-    pub fn open(file: Bytes, name: &str, sheet: usize) -> Result<Arc<Doc>, String> {
-        let handle = unsafe { ev_open(file.as_ptr(), file.len(), name.as_ptr(), name.len(), sheet as u64) };
+    pub fn open(file: Bytes, name: &str, sheet: usize, mode: Mode) -> Result<Arc<Doc>, String> {
+        let handle = unsafe { ev_open(file.as_ptr(), file.len(), name.as_ptr(), name.len(), sheet as u64, mode as u32) };
         trapped()?;
         Ok(Arc::new(Doc { file, handle: Mutex::new(handle) }))
     }
 
     pub fn file(&self) -> &[u8] {
         &self.file
+    }
+
+    /// The unpacked bytes of a compressed file, or the file's own.
+    pub fn text(&self) -> Result<Cow<'_, [u8]>, String> {
+        let doc = self.lock();
+        let own = fill(|out, len| unsafe { ev_own(*doc, out, len) })?;
+        Ok(if own.is_empty() { Cow::Borrowed(&self.file) } else { Cow::Owned(own) })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, u64> {
@@ -258,7 +277,7 @@ mod tests {
     use super::*;
 
     fn open(text: &str) -> Arc<Doc> {
-        Doc::open(Bytes::Owned(text.into()), "t.csv", 0).unwrap()
+        Doc::open(Bytes::Owned(text.into()), "t.csv", 0, Mode::Auto).unwrap()
     }
 
     #[test]
@@ -291,7 +310,7 @@ mod tests {
 
     fn sample(name: &str, sheet: usize) -> (Arc<Doc>, Info) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name);
-        let doc = Doc::open(Bytes::read(&path).unwrap(), name, sheet).unwrap();
+        let doc = Doc::open(Bytes::read(&path).unwrap(), name, sheet, Mode::Auto).unwrap();
         let info = doc.info().unwrap();
         assert_eq!(info.note, "", "{name}");
         (doc, info)
@@ -354,6 +373,16 @@ mod tests {
     }
 
     #[test]
+    fn any_file_opens_as_text_or_hex() {
+        let packed = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/people.csv.gz")).unwrap();
+        let d = Doc::open(Bytes::Owned(packed.clone()), "people.csv.gz", 0, Mode::Text).unwrap();
+        assert_eq!((d.info().unwrap().total, d.rows(1, 1).unwrap()[0].cells[0].as_str()), (3, "Ada,36"));
+        assert!(d.text().unwrap().starts_with(b"name,age"));
+        let d = Doc::open(Bytes::Owned(packed), "people.csv.gz", 0, Mode::Hex).unwrap();
+        assert!(d.rows(0, 1).unwrap()[0].cells[0].contains("1f 8b"));
+    }
+
+    #[test]
     fn every_kind_is_recognised() {
         use Kind::*;
         for (name, kind) in [
@@ -374,7 +403,7 @@ mod tests {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             for part in [1, 3, 5, 7, 9] {
                 let cut = whole[..whole.len() * part / 10].to_vec();
-                if let Ok(d) = Doc::open(Bytes::Owned(cut), &name, 0) {
+                if let Ok(d) = Doc::open(Bytes::Owned(cut), &name, 0, Mode::Auto) {
                     let info = d.info().unwrap();
                     d.rows(0, 20).unwrap();
                     d.arrange("a", Sort::Up(0)).unwrap_or_else(|e| panic!("{name} {info:?}: {e}"));

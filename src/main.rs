@@ -1,13 +1,23 @@
 //! Opens any file and shows what is in it. The Blood core reads the file, this draws it with Rune.
 
+mod code;
 mod core;
+mod data;
 mod files;
 mod load;
+mod media;
+mod openin;
 mod pane;
 mod preferences;
 mod settings;
+mod side;
+mod tabs;
 mod view;
+mod viewer;
+mod web;
+mod window;
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -18,26 +28,30 @@ use std::thread;
 use std::time::Duration;
 
 use rune::{App, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
-use rune_kit::{DockDropTarget, DockEdge, DockLayout, SortDir};
+use rune_kit::{DockDropTarget, DockEdge, SortDir};
 
-use crate::core::{Kind, Sort};
-use crate::files::Files;
+use crate::core::Sort;
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Pdf, next_version};
 use crate::settings::{Defaults, Settings};
+use crate::viewer::{Body, Viewer};
+use crate::window::{TabId, Win, WinId};
 
 /// What a worker has finished.
 pub enum Done {
     Loaded { pane: PaneId, ticket: u64, path: PathBuf, result: Result<Loaded, String> },
     Arranged { pane: PaneId, ticket: u64, shown: Result<usize, String> },
     Page { pane: PaneId, version: u64, index: usize, page: Option<PageImage> },
-    Listed { dir: PathBuf, hidden: bool, result: Result<Vec<(String, bool)>, String> },
+    Listed { win: WinId, dir: PathBuf, hidden: bool, result: Result<Vec<(String, bool)>, String> },
     Defaults(Defaults),
     DefaultsSet { failed: Vec<(String, String)>, now: Defaults },
 }
 
-/// A file dragged out of the side panel.
-pub struct Dragged(pub PathBuf);
+/// What can be dragged onto the panels and the tabs.
+pub enum Dragged {
+    File(PathBuf),
+    Tab(TabId),
+}
 
 pub struct State {
     waker: Waker,
@@ -45,16 +59,14 @@ pub struct State {
     receive: Receiver<Done>,
     images: ImageCache,
     pub panes: Vec<Pane>,
-    pub layout: DockLayout<PaneId>,
-    /// The panel that a file picked in the side panel opens in.
-    pub focus: PaneId,
-    /// Where a dragged file would go.
-    pub hover: Option<DockDropTarget<PaneId>>,
-    pub files: Files,
+    pub windows: Vec<Win>,
+    /// Stands in for a window that has just closed.
+    gone: Win,
+    /// The window used last.
+    pub front: WinId,
     /// Folders being read.
     listing: usize,
     pub settings: Settings,
-    pub settings_open: bool,
     pub defaults: Option<Defaults>,
     /// A change of default apps is under way.
     pub changing: bool,
@@ -69,20 +81,18 @@ impl State {
         let (send, receive) = channel();
         let waker: Waker = Arc::new(|| {});
         let settings = Settings::load();
-        let root = settings.root.clone().filter(|r| r.is_dir()).unwrap_or_else(files::home);
+        let main = Win::new(window::MAIN, &settings);
         State {
+            front: main.id,
             images: ImageCache::new(waker.clone()),
             waker,
             send,
             receive,
             panes: Vec::new(),
-            layout: DockLayout::empty(),
-            focus: 0,
-            hover: None,
-            files: Files::new(root),
+            windows: vec![main],
+            gone: Win::new("", &settings),
             listing: 0,
             settings,
-            settings_open: false,
             defaults: None,
             changing: false,
             change_result: None,
@@ -106,71 +116,134 @@ impl State {
         self.panes.iter_mut().find(|p| p.id == id)
     }
 
+    pub fn win(&self, w: WinId) -> &Win {
+        self.windows.iter().find(|x| x.id == w).unwrap_or(&self.gone)
+    }
+
+    pub fn win_mut(&mut self, w: WinId) -> &mut Win {
+        self.windows.iter_mut().find(|x| x.id == w).unwrap_or(&mut self.gone)
+    }
+
+    /// The window that a menu command or a key is for.
+    pub fn window_of(&self, key: Option<&str>) -> WinId {
+        let key = key.unwrap_or(window::MAIN);
+        self.windows.iter().find(|w| w.key == key).or(self.windows.first()).map_or(0, |w| w.id)
+    }
+
+    /// The panel in use in a window.
+    pub fn focused(&self, w: WinId) -> PaneId {
+        self.win(w).tab().map_or(0, |t| t.focus)
+    }
+
+    /// The viewer of a panel, when it is a `T`.
+    pub fn body<T: Body>(&self, id: PaneId) -> Option<&T> {
+        let body: &dyn Any = self.pane(id)?.open.as_ref()?.body.as_deref()?;
+        body.downcast_ref()
+    }
+
+    pub fn body_mut<T: Body>(&mut self, id: PaneId) -> Option<&mut T> {
+        let body: &mut dyn Any = self.pane_mut(id)?.open.as_mut()?.body.as_deref_mut()?;
+        body.downcast_mut()
+    }
+
     /// Opens a file in the panel in use, or a folder in the side panel.
-    pub fn load(&mut self, path: &Path) {
+    pub fn load(&mut self, w: WinId, path: &Path) {
         // Relative names come from the command line, and the tree needs whole ones.
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         if path.is_dir() {
             self.settings.panel = true;
-            return self.set_root(path);
+            return self.set_root(w, path);
         }
-        self.settings_open = false;
-        if self.pane(self.focus).is_none() {
+        self.win_mut(w).settings_open = false;
+        if self.pane(self.focused(w)).is_none() {
             let id = self.add_pane();
-            self.layout.set_root(id);
+            self.win_mut(w).show_pane(id);
         }
-        self.show_in_tree(&path);
-        self.load_sheet(self.focus, &path, 0);
+        self.show_in_tree(w, &path);
+        self.load_as(self.focused(w), &path, 0, None);
+    }
+
+    /// Opens a file in a new tab, unless the tab in front is still empty.
+    pub fn load_in_tab(&mut self, w: WinId, path: &Path) {
+        if self.pane(self.focused(w)).is_some() && !path.is_dir() {
+            self.win_mut(w).add_tab();
+        }
+        self.load(w, path);
     }
 
     fn add_pane(&mut self) -> PaneId {
         let id = next_version();
         self.panes.push(Pane::new(id));
-        self.focus = id;
         id
     }
 
-    /// Opens a file where it was dropped: beside a panel, or in it.
-    pub fn drop_at(&mut self, path: &Path, target: DockDropTarget<PaneId>) {
-        self.hover = None;
-        if path.is_dir() {
-            return self.load(path);
+    /// Takes in what was dropped on the panels of a window.
+    pub fn drop_at(&mut self, w: WinId, what: &Dragged, target: DockDropTarget<PaneId>) {
+        self.win_mut(w).hover = None;
+        match what {
+            Dragged::File(path) => self.drop_file(w, path, target),
+            Dragged::Tab(tab) => self.drop_tab(w, *tab, target),
         }
-        match target {
-            DockDropTarget::Leaf { pane, edge: DockEdge::Center } => self.focus = pane,
-            DockDropTarget::Empty => {}
-            split => {
-                let id = self.add_pane();
-                self.layout.apply_drop(id, &split, 0.5);
-            }
-        }
-        self.load(path);
     }
 
-    pub fn close_pane(&mut self, id: PaneId, tx: &mut Tx) {
-        self.layout.remove(&id);
+    /// Opens a file where it was dropped: beside a panel, or in it.
+    pub fn drop_file(&mut self, w: WinId, path: &Path, target: DockDropTarget<PaneId>) {
+        self.win_mut(w).hover = None;
+        if path.is_dir() {
+            return self.load(w, path);
+        }
+        match target {
+            DockDropTarget::Empty => {}
+            DockDropTarget::Leaf { pane, edge: DockEdge::Center } => {
+                if let Some(t) = self.win_mut(w).tab_mut() {
+                    t.focus = pane;
+                }
+            }
+            split => {
+                let id = self.add_pane();
+                if let Some(t) = self.win_mut(w).tab_mut() {
+                    t.layout.apply_drop(id, &split, 0.5);
+                    t.focus = id;
+                }
+            }
+        }
+        self.load(w, path);
+    }
+
+    pub fn close_pane(&mut self, id: PaneId) {
         self.panes.retain(|p| p.id != id);
-        if self.focus == id {
-            let next = self.layout.panes().first().map_or(0, |p| **p);
-            self.use_pane(next, tx);
+        for win in &mut self.windows {
+            win.remove_pane(id);
         }
     }
 
     /// Makes `id` the panel in use.
-    pub fn use_pane(&mut self, id: PaneId, tx: &mut Tx) {
-        if self.focus == id && self.pane(id).is_some() {
+    pub fn use_pane(&mut self, w: WinId, id: PaneId) {
+        let Some(t) = self.win_mut(w).tab_mut() else { return };
+        if t.focus == id {
             return;
         }
-        self.focus = id;
-        let path = self.pane(id).and_then(Pane::path).cloned();
-        tx.set_title(path.as_deref().map_or("AB+".into(), load::file_name));
-        tx.set_represented_file(path.clone());
-        if let Some(p) = path {
-            self.show_in_tree(&p);
+        t.focus = id;
+        self.follow(w);
+    }
+
+    /// Shows the file in use in the side panel.
+    pub fn follow(&mut self, w: WinId) {
+        if let Some(p) = self.pane(self.focused(w)).and_then(Pane::path).cloned() {
+            self.show_in_tree(w, &p);
         }
     }
 
-    pub fn load_sheet(&mut self, id: PaneId, path: &Path, sheet: usize) {
+    /// Shows a panel's file in another viewer, which becomes the one for its type.
+    pub fn pick_viewer(&mut self, id: PaneId, viewer: Viewer) {
+        let Some(path) = self.pane(id).and_then(Pane::path).cloned() else { return };
+        self.settings.viewers.insert(viewer::extension(&load::file_name(&path)), viewer);
+        self.save_settings();
+        self.load_as(id, &path, 0, Some(viewer));
+    }
+
+    pub fn load_as(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>) {
+        let saved = self.settings.viewers.clone();
         let Some(pane) = self.pane_mut(id) else { return };
         let ticket = pane.next_ticket();
         pane.loading = Some(path.to_owned());
@@ -178,7 +251,7 @@ impl State {
         pane.arranging = false;
         let path = path.to_owned();
         self.work(move || {
-            let result = load::load(&path, sheet);
+            let result = load::load(&path, sheet, viewer, &saved);
             Done::Loaded { pane: id, ticket, path, result }
         });
     }
@@ -190,6 +263,11 @@ impl State {
         let (doc, needle, sort) = (open.doc.clone(), pane.filter.text.to_owned(), pane.sort);
         pane.applied = needle.clone();
         pane.arranging = true;
+        if let Some(body) = pane.open.as_mut().and_then(|o| o.body.as_mut()) {
+            body.search(&needle);
+            pane.arranging = false;
+            return;
+        }
         let ticket = pane.next_ticket();
         self.work(move || Done::Arranged { pane: id, ticket, shown: doc.arrange(&needle, sort) });
     }
@@ -218,9 +296,9 @@ impl State {
         }
     }
 
-    fn finish(&mut self, done: Done, tx: &mut Tx) {
+    fn finish(&mut self, done: Done) {
         match done {
-            Done::Loaded { pane, ticket, path, result } => self.loaded(pane, ticket, path, result, tx),
+            Done::Loaded { pane, ticket, path, result } => self.loaded(pane, ticket, path, result),
             Done::Arranged { pane, ticket, shown } => {
                 let Some(pane) = self.pane_mut(pane).filter(|p| p.ticket == ticket) else { return };
                 pane.arranging = false;
@@ -240,10 +318,10 @@ impl State {
                     pdf.arrived(index, page.map(|p| Pixels::from_rgba(p.width, p.height, p.rgba)));
                 }
             }
-            Done::Listed { dir, hidden, result } => {
+            Done::Listed { win, dir, hidden, result } => {
                 self.listing -= 1;
-                if hidden == self.settings.hidden && let Some(next) = self.files.arrived(dir, result) {
-                    self.list(next);
+                if hidden == self.settings.hidden && let Some(next) = self.win_mut(win).files.arrived(dir, result) {
+                    self.list(win, next);
                 }
             }
             Done::Defaults(now) => self.defaults = Some(now),
@@ -258,10 +336,9 @@ impl State {
         }
     }
 
-    fn loaded(&mut self, id: PaneId, ticket: u64, path: PathBuf, result: Result<Loaded, String>, tx: &mut Tx) {
+    fn loaded(&mut self, id: PaneId, ticket: u64, path: PathBuf, result: Result<Loaded, String>) {
         let (send, waker) = (self.send.clone(), self.waker.clone());
         let image = result.as_ref().ok().and_then(|l| l.image(&self.images));
-        let focused = self.focus == id;
         let Some(pane) = self.pane_mut(id).filter(|p| p.ticket == ticket) else { return };
         pane.loading = None;
         let l = match result {
@@ -271,17 +348,14 @@ impl State {
                 return;
             }
         };
-        if focused {
-            tx.set_title(load::file_name(&path));
-            tx.set_represented_file(Some(path.clone()));
-        }
         let version = next_version();
+        let body = l.make.map(|m| m(waker.clone()));
         // Laying out more than this at once would be slow, so it is shown as text.
-        let markdown = (l.info.kind == Kind::Markdown && l.doc.file().len() < 1 << 20)
+        let markdown = (l.viewer == Viewer::Reader && l.doc.file().len() < 1 << 20)
             .then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
         let shown = l.info.total;
         let pdf = l.pdf.map(|p| Pdf::new(p, version, send, waker, id));
-        let open = Open { path, doc: l.doc, info: l.info, shown, image, pdf, size: l.size, markdown, blocks: RefCell::default(), version };
+        let open = Open { path, doc: l.doc, info: l.info, shown, image, pdf, size: l.size, markdown, viewer: l.viewer, choices: l.choices, body, blocks: RefCell::default(), version };
         pane.table = view::table_state(&open);
         pane.open = Some(open);
         pane.filter = TextEdit::new("");
@@ -290,57 +364,62 @@ impl State {
         pane.picked = None;
     }
 
-    pub fn choose(&mut self, tx: &mut Tx) {
-        tx.open_file(FileDialogOptions { title: "Open".into(), ..Default::default() }, |s: &mut State, result, _| s.chosen(result.map_err(|e| e.to_string())));
+    pub fn choose(&mut self, w: WinId, tx: &mut Tx) {
+        tx.open_file(FileDialogOptions { title: "Open".into(), ..Default::default() }, move |s: &mut State, result, _| {
+            s.chosen(w, result.map_err(|e| e.to_string()));
+        });
     }
 
-    pub fn choose_folder(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Open Folder".into(), directory: Some(self.files.root.clone()), ..Default::default() };
-        tx.open_folder(options, |s: &mut State, result, _| s.chosen(result.map_err(|e| e.to_string())));
+    pub fn choose_folder(&mut self, w: WinId, tx: &mut Tx) {
+        let root = self.win(w).files.root.clone();
+        let options = FileDialogOptions { title: "Open Folder".into(), directory: Some(root), ..Default::default() };
+        tx.open_folder(options, move |s: &mut State, result, _| s.chosen(w, result.map_err(|e| e.to_string())));
     }
 
-    fn chosen(&mut self, result: Result<Option<PathBuf>, String>) {
+    fn chosen(&mut self, w: WinId, result: Result<Option<PathBuf>, String>) {
         match result {
-            Ok(Some(path)) => self.load(&path),
+            Ok(Some(path)) => self.load_in_tab(w, &path),
             Ok(None) => {}
-            Err(e) => self.files.error = Some(e),
+            Err(e) => self.win_mut(w).files.error = Some(e),
         }
     }
 
     // The side panel.
 
-    pub fn list(&mut self, dir: PathBuf) {
+    pub fn list(&mut self, win: WinId, dir: PathBuf) {
         self.listing += 1;
         let hidden = self.settings.hidden;
         self.work(move || {
             let result = files::list(&dir, hidden);
-            Done::Listed { dir, hidden, result }
+            Done::Listed { win, dir, hidden, result }
         });
     }
 
-    pub fn set_root(&mut self, root: PathBuf) {
-        self.files.set_root(root.clone());
+    pub fn set_root(&mut self, w: WinId, root: PathBuf) {
+        self.win_mut(w).files.set_root(root.clone());
         self.settings.root = Some(root.clone());
         self.save_settings();
-        self.list(root);
+        self.list(w, root);
     }
 
-    /// Reads every open folder again.
-    pub fn refresh(&mut self) {
-        for dir in self.files.open_folders() {
-            self.list(dir);
+    /// Reads every open folder of a window again.
+    pub fn refresh(&mut self, w: WinId) {
+        for dir in self.win(w).files.open_folders() {
+            self.list(w, dir);
         }
     }
 
-    fn show_in_tree(&mut self, file: &Path) {
+    fn show_in_tree(&mut self, w: WinId, file: &Path) {
         let Some(folder) = file.parent() else { return };
+        let chosen = self.settings.root.is_some();
+        let files = &mut self.win_mut(w).files;
         // Until a folder has been picked, the panel shows the one that the file is in.
-        let away = self.settings.root.is_none() && !self.files.is_listed(folder);
-        if away || !file.starts_with(&self.files.root) {
-            self.files.set_root(folder.to_owned());
+        let away = !chosen && !files.is_listed(folder);
+        if away || !file.starts_with(&files.root) {
+            files.set_root(folder.to_owned());
         }
-        if let Some(dir) = self.files.reveal(file) {
-            self.list(dir);
+        if let Some(dir) = files.reveal(file) {
+            self.list(w, dir);
         }
     }
 
@@ -349,12 +428,21 @@ impl State {
         self.save_settings();
     }
 
+    /// Opens or closes a panel's viewer picker. `None` flips it.
+    pub fn picking(&mut self, id: PaneId, on: Option<bool>) {
+        if let Some(p) = self.pane_mut(id) {
+            p.picking = on.unwrap_or(!p.picking);
+        }
+    }
+
     // Settings.
 
-    pub fn toggle_settings(&mut self) {
-        self.settings_open = !self.settings_open;
+    pub fn toggle_settings(&mut self, w: WinId) {
+        let win = self.win_mut(w);
+        win.settings_open = !win.settings_open;
+        let open = win.settings_open;
         self.change_result = None;
-        if self.settings_open {
+        if open {
             self.work(|| Done::Defaults(settings::defaults()));
         }
     }
@@ -403,7 +491,7 @@ impl State {
 
     fn next_done(&self) -> Option<Done> {
         // Headless frames don't take real time, so there the window waits for its workers.
-        let settings = self.settings_open && self.defaults.is_none();
+        let settings = self.windows.iter().any(|w| w.settings_open) && self.defaults.is_none();
         if cfg!(feature = "tooling") && (self.listing > 0 || self.changing || settings || self.panes.iter().any(Pane::busy)) {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
         }
@@ -414,13 +502,20 @@ impl State {
     fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         while let Some(done) = self.next_done() {
-            self.finish(done, tx);
+            self.finish(done);
             changed = true;
         }
-        if let Some(id) = self.files.found.take() {
-            self.files.tree.reveal(&id, tx);
+        for pane in &mut self.panes {
+            if let Some(body) = pane.open.as_mut().and_then(|o| o.body.as_mut()) {
+                changed |= body.poll();
+            }
+        }
+        let w = self.window_of(tx.window_key());
+        if let Some(id) = self.win_mut(w).files.found.take() {
+            self.win_mut(w).files.tree.reveal(&id, tx);
             changed = true;
         }
+        self.name_window(w, tx);
         let typed: Vec<PaneId> = self.panes.iter().filter(|p| p.wants_arranging()).map(|p| p.id).collect();
         for id in typed {
             self.arrange(id);
@@ -430,18 +525,19 @@ impl State {
     }
 
     /// Moves to the file before or after this one in its folder.
-    fn step(&mut self, by: isize) {
-        let path = self.pane(self.focus).and_then(|p| p.open.as_ref()).map(|o| o.path.clone());
+    fn step(&mut self, w: WinId, by: isize) {
+        let path = self.pane(self.focused(w)).and_then(|p| p.open.as_ref()).map(|o| o.path.clone());
         if let Some(next) = path.and_then(|p| load::neighbour(&p, by)) {
-            self.load(&next);
+            self.load(w, &next);
         }
     }
 }
 
-fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let focus = s.focus;
-    if ev.key == Key::Escape && s.settings_open {
-        s.toggle_settings();
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let w = s.window_of(tx.window_key());
+    let focus = s.focused(w);
+    if ev.key == Key::Escape && s.win(w).settings_open {
+        s.toggle_settings(w);
         return true;
     }
     let Some(p) = s.pane_mut(focus) else { return false };
@@ -452,14 +548,32 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             p.table.reset_selection();
         }
         Key::Command('f') => tx.focus(format!("filter-{focus}"), true),
-        _ => return false,
+        _ => return p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx)),
     }
     true
+}
+
+pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    s.poll(tx)
+}
+
+/// Files can have changed while another app was in front.
+pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
+    if focused {
+        let w = s.window_of(tx.window_key());
+        s.front = w;
+        s.refresh(w);
+    }
 }
 
 fn menu(menu: &str, title: &str, keys: &str, action: fn(&mut State, &mut Tx)) -> MenuItem<State> {
     let item = MenuItem::new(title, action).key_equivalent(keys.parse().expect("a valid shortcut"));
     if menu.is_empty() { item } else { item.menu(menu) }
+}
+
+/// The window that a menu command is for.
+fn here(s: &State, tx: &Tx) -> WinId {
+    s.window_of(tx.window_key())
 }
 
 fn main() {
@@ -468,37 +582,51 @@ fn main() {
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
     *FIRST.lock().unwrap() = args.get(at).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from);
     let spec = AppSpec {
-        min_size: Some((560.0, 360.0)),
+        min_size: Some(window::MIN_SIZE),
         setup: Some(|s: &mut State, waker: Waker| {
             s.images = ImageCache::new(waker.clone());
             s.waker = waker;
+            let w = s.windows[0].id;
             match FIRST.lock().unwrap().take() {
-                Some(p) => s.load(&p),
-                None => s.refresh(),
+                Some(p) => s.load(w, &p),
+                None => s.refresh(w),
             }
         }),
-        poll: Some(|s: &mut State, _, tx: &mut Tx| s.poll(tx)),
+        poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("AB+", (1100.0, 720.0), State::new, view::view)
+        ..AppSpec::new("AB+", window::SIZE, State::new, view::view)
     };
     App::new(spec)
         .on_open_files(|s, files, _| {
-            if let Some(f) = files.first() {
-                s.load(f);
+            for f in files {
+                s.load_in_tab(s.front, f);
             }
         })
-        // Files can have changed while another app was in front.
-        .on_focus(|s, focused, _| {
-            if focused {
-                s.refresh();
-            }
-        })
-        .menu_item(menu("", "Settings…", "cmd+,", |s, _| s.toggle_settings()))
-        .menu_item(menu("File", "Open…", "cmd+o", |s, tx| s.choose(tx)))
-        .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| s.choose_folder(tx)))
-        .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, _| s.step(1)))
-        .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, _| s.step(-1)))
-        .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| s.close_pane(s.focus, tx)))
+        .on_focus(on_focus)
+        .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {
+            let w = here(s, tx);
+            s.toggle_settings(w);
+        }))
+        .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
+            let w = here(s, tx);
+            s.choose(w, tx);
+        }))
+        .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
+            let w = here(s, tx);
+            s.choose_folder(w, tx);
+        }))
+        .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
+            let w = here(s, tx);
+            s.step(w, 1);
+        }))
+        .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
+            let w = here(s, tx);
+            s.step(w, -1);
+        }))
+        .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| {
+            let w = here(s, tx);
+            s.close_pane(s.focused(w));
+        }))
         .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, _| s.toggle_panel()))
         .run();
 }

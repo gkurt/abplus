@@ -12,6 +12,7 @@ use rune::{Image, PdfPreview, Pixels, TextEdit, Waker};
 use rune_kit::{SortDir, TableState};
 
 use crate::Done;
+use crate::viewer::{Body, Viewer};
 use crate::core::{Doc, Info, Row, Sort};
 
 pub type PaneId = u64;
@@ -88,6 +89,10 @@ pub struct Open {
     pub size: usize,
     /// The source of a Markdown file.
     pub markdown: Option<String>,
+    pub viewer: Viewer,
+    pub choices: Vec<Viewer>,
+    /// The viewer, when it is one that draws itself.
+    pub body: Option<Box<dyn Body>>,
     pub blocks: RefCell<HashMap<usize, Vec<Row>>>,
     /// Differs for every list of rows shown, so the table knows when to read them again.
     pub version: u64,
@@ -138,6 +143,8 @@ pub struct Pane {
     pub sort: Sort,
     pub table: TableState,
     pub picked: Option<usize>,
+    /// The viewer picker is open.
+    pub picking: bool,
 }
 
 impl Pane {
@@ -154,6 +161,7 @@ impl Pane {
             sort: Sort::None,
             table: TableState::new(),
             picked: None,
+            picking: false,
         }
     }
 
@@ -169,7 +177,8 @@ impl Pane {
 
     /// Waits for a worker.
     pub fn busy(&self) -> bool {
-        self.loading.is_some() || self.arranging || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)
+        let body = self.open.as_ref().and_then(|o| o.body.as_ref());
+        self.loading.is_some() || self.arranging || body.is_some_and(|b| b.busy()) || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)
     }
 
     pub fn wants_arranging(&self) -> bool {

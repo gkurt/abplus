@@ -1,0 +1,202 @@
+//! The ways to show a file, and which of them suit it.
+
+use std::any::Any;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rune::{El, KeyEvent, Tx, Waker};
+use rune_kit::Kit;
+
+use crate::core::{Doc, Info, Kind};
+use crate::pane::Pane;
+use crate::{State, code, data, media, web};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Viewer {
+    Table,
+    /// Keys and values that fold: JSON, YAML and the like.
+    Data,
+    /// Source code with colours and folding.
+    Code,
+    /// Formatted Markdown.
+    Reader,
+    Web,
+    Picture,
+    Pages,
+    /// Video and sound.
+    Media,
+    Text,
+    Hex,
+}
+
+pub const ALL: [Viewer; 10] = [
+    Viewer::Table, Viewer::Data, Viewer::Code, Viewer::Reader, Viewer::Web, Viewer::Picture, Viewer::Pages, Viewer::Media, Viewer::Text,
+    Viewer::Hex,
+];
+
+impl Viewer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Viewer::Table => "Table",
+            Viewer::Data => "Tree",
+            Viewer::Code => "Code",
+            Viewer::Reader => "Formatted",
+            Viewer::Web => "Web page",
+            Viewer::Picture => "Picture",
+            Viewer::Pages => "Pages",
+            Viewer::Media => "Player",
+            Viewer::Text => "Plain text",
+            Viewer::Hex => "Hex",
+        }
+    }
+
+    /// For the settings file.
+    pub fn parse(name: &str) -> Option<Viewer> {
+        ALL.into_iter().find(|v| v.name() == name)
+    }
+}
+
+/// The part of `name` after its last dot, in lower case. Looks through compression: `a.csv.gz` is `csv`.
+pub fn extension(name: &str) -> String {
+    let inner = plain_name(name);
+    inner.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase())
+}
+
+/// `name` without the ending of a compressed file.
+pub fn plain_name(name: &str) -> &str {
+    [".gz", ".zst", ".xz"].iter().find_map(|e| name.strip_suffix(e)).filter(|n| n.contains('.')).unwrap_or(name)
+}
+
+/// The viewers for a file, best first.
+pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
+    let ext = extension(name);
+    let hex = info.format == "Hex" || (info.kind == Kind::Text && info.columns.is_empty() && is_binary(info));
+    let mut out = Vec::new();
+    if media::plays(&ext) && hex {
+        out.push(Viewer::Media);
+    }
+    if web::shows(&ext) {
+        out.push(Viewer::Web);
+    }
+    match info.kind {
+        Kind::Table if data::reads(&ext) && !matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Data, Viewer::Table]),
+        Kind::Table => out.push(Viewer::Table),
+        Kind::Markdown => out.push(Viewer::Reader),
+        Kind::Image | Kind::ForeignImage => out.push(Viewer::Picture),
+        Kind::Pdf => out.push(Viewer::Pages),
+        Kind::ForeignText => out.push(Viewer::Text),
+        Kind::Text if !hex && data::reads(&ext) => out.push(Viewer::Data),
+        Kind::Text => {}
+    }
+    let source = matches!(info.kind, Kind::Text | Kind::Markdown) && !hex;
+    let table_text = info.kind == Kind::Table && is_text_table(info);
+    if source || table_text || ext == "svg" {
+        if code::reads(name) {
+            out.push(Viewer::Code);
+        }
+        out.push(Viewer::Text);
+    }
+    out.push(Viewer::Hex);
+    out
+}
+
+fn is_binary(info: &Info) -> bool {
+    info.format.ends_with("inary") || info.format.ends_with("as binary")
+}
+
+fn is_text_table(info: &Info) -> bool {
+    ["CSV", "TSV", "JSON"].iter().any(|f| info.format.starts_with(f))
+}
+
+/// What a viewer reads.
+pub struct Source {
+    pub path: PathBuf,
+    /// The file's name, without the ending of a compressed file.
+    pub name: String,
+    /// `doc.text()` is the file as it is, unpacked if it was compressed.
+    pub doc: Arc<Doc>,
+}
+
+/// Finishes a viewer on the window's thread, from what a worker has read.
+pub type Make = Box<dyn FnOnce(Waker) -> Box<dyn Body> + Send>;
+
+/// Runs on a worker, so slow work belongs here.
+pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
+    match viewer {
+        Viewer::Code => code::prepare(source).map(Some),
+        Viewer::Data => data::prepare(source).map(Some),
+        Viewer::Web => web::prepare(source).map(Some),
+        Viewer::Media => media::prepare(source).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// A viewer that draws itself. `State::body` and `State::body_mut` reach it from handlers.
+pub trait Body: Any {
+    /// Everything under the panel's toolbar.
+    fn view(&self, s: &State, pane: &Pane, k: &Kit) -> El;
+
+    /// What the toolbar says after the format, such as `120 lines`.
+    fn summary(&self) -> String {
+        String::new()
+    }
+
+    /// Buttons for the toolbar, before the viewer picker. `width` is the panel's.
+    fn tools(&self, _pane: &Pane, _width: f32, _k: &Kit) -> Vec<El> {
+        Vec::new()
+    }
+
+    /// The filter field's placeholder, or `None` for a viewer that can't search.
+    fn search_hint(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The text in the filter field changed.
+    fn search(&mut self, _needle: &str) {}
+
+    /// A key that nothing else took, while this panel is in use.
+    fn on_key(&mut self, _ev: &KeyEvent, _tx: &mut Tx) -> bool {
+        false
+    }
+
+    /// Takes in what workers have finished. Returns whether anything changed.
+    fn poll(&mut self) -> bool {
+        false
+    }
+
+    /// Waits for a worker, which headless runs then wait for too.
+    fn busy(&self) -> bool {
+        false
+    }
+
+    /// The panel came on screen, or left it because its tab did.
+    fn shown(&mut self, _on: bool) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{Bytes, Mode};
+    use std::path::Path;
+
+    fn of(name: &str) -> Vec<Viewer> {
+        let bytes = Bytes::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name)).unwrap();
+        choices(&Doc::open(bytes, name, 0, Mode::Auto).unwrap().info().unwrap(), name)
+    }
+
+    #[test]
+    fn each_file_gets_the_viewers_that_suit_it() {
+        use Viewer::*;
+        assert_eq!(of("people.csv.gz")[0], Table);
+        assert!(of("people.csv").contains(&Text));
+        assert_eq!(of("shop.sqlite"), [Table, Hex]);
+        assert_eq!(of("dot.png"), [Picture, Hex]);
+        assert_eq!(of("notes.md")[0], Reader);
+        assert_eq!(of("raw.bin"), [Hex]);
+        assert_eq!(extension("a.CSV.gz"), "csv");
+        assert_eq!(extension("Makefile"), "");
+        for v in ALL {
+            assert_eq!(Viewer::parse(v.name()), Some(v));
+        }
+    }
+}
