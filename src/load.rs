@@ -41,12 +41,18 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let mut out = Loaded { doc, info, converted: None, pdf: None, size, viewer, choices, make: None };
     let mode = match viewer {
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
-        Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Media => Mode::Text,
-        Viewer::Hex => Mode::Hex,
+        Viewer::Code | Viewer::Data | Viewer::Web => Mode::Text,
+        // A player reads the file itself, so its bytes need no list of lines.
+        Viewer::Hex | Viewer::Media => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {
-        let format = std::mem::take(&mut out.info.format);
+        let mut format = std::mem::take(&mut out.info.format);
+        if viewer == Viewer::Media {
+            format = if format == "Binary" { viewer::extension(&name).to_uppercase() } else { format.trim_end_matches(", as binary").to_owned() };
+        } else if viewer == Viewer::Web && format.ends_with("as binary") {
+            format = "Web archive".into();
+        }
         out.doc = Doc::open(Bytes::read(path).map_err(|e| e.to_string())?, &name, 0, mode)?;
         // The format stays what the file is, not how it is shown.
         out.info = Info { format, ..out.doc.info()? };

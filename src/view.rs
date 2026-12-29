@@ -463,7 +463,7 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
-fn bytes(n: usize) -> String {
+pub fn bytes(n: usize) -> String {
     match n {
         0..1_000 => count(n, "byte"),
         1_000..1_000_000 => format!("{:.1} KB", n as f64 / 1e3),
