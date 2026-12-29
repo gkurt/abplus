@@ -4,3 +4,7 @@
 
 # Test files keep their bytes.
 samples/** -text
+
+# Built from src/draw/source.
+src/draw/page/** linguist-generated -diff
+src/draw/page/LICENSES.txt diff -text

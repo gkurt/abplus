@@ -116,9 +116,16 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
         Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Book | Viewer::Notebook | Viewer::Slides | Viewer::Document => Mode::Text,
         // macOS reads these itself, so their bytes need no list of lines.
-        Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Hex | Viewer::Media | Viewer::Pages | Viewer::Model | Viewer::Font | Viewer::Log => {
-            Mode::Hex
-        }
+        Viewer::Edit
+        | Viewer::Cells
+        | Viewer::Bytes
+        | Viewer::Draw
+        | Viewer::Hex
+        | Viewer::Media
+        | Viewer::Pages
+        | Viewer::Model
+        | Viewer::Font
+        | Viewer::Log => Mode::Hex,
         _ => Mode::Auto,
     };
     if mode != Mode::Auto {

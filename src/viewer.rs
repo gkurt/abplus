@@ -55,9 +55,11 @@ pub enum Viewer {
     Cells,
     /// The bytes of any file, which can be changed.
     Bytes,
+    /// A picture that can be drawn on, cropped and turned.
+    Draw,
 }
 
-pub const ALL: [Viewer; 24] = [
+pub const ALL: [Viewer; 25] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -82,6 +84,7 @@ pub const ALL: [Viewer; 24] = [
     Viewer::Edit,
     Viewer::Cells,
     Viewer::Bytes,
+    Viewer::Draw,
 ];
 
 impl Viewer {
@@ -111,6 +114,7 @@ impl Viewer {
             Viewer::Edit => "Edit text",
             Viewer::Cells => "Edit cells",
             Viewer::Bytes => "Edit bytes",
+            Viewer::Draw => "Edit picture",
         }
     }
 
@@ -234,6 +238,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Cells => edit::grid::prepare(source).map(Some),
         Viewer::Hex => Ok(Some(edit::hex::look(source))),
         Viewer::Bytes => edit::hex::edit(source).map(Some),
+        Viewer::Draw => edit::picture::prepare(source).map(Some),
         _ => Ok(None),
     }
 }

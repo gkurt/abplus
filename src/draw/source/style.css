@@ -1,0 +1,72 @@
+@import 'tailwindcss' source(none);
+@source './';
+@source '@drawzee/registry';
+
+@custom-variant dark (&:is(.dark *));
+
+@font-face {
+  font-family: 'Patrick Hand';
+  src: url('/hand.woff2') format('woff2');
+}
+
+/* The app sets these to the colours of its own theme. */
+:root {
+  --radius: 0.5rem;
+  --stage: #f4f4f5;
+  --background: #ffffff;
+  --foreground: #18181b;
+  --muted: #f0f0f1;
+  --muted-foreground: #6b6b73;
+  --accent: #ececee;
+  --primary: #2f7bf6;
+  --border: #dddde0;
+  --popover: #ffffff;
+  --accent-foreground: var(--foreground);
+  --primary-foreground: #ffffff;
+  --popover-foreground: var(--foreground);
+  --input: var(--border);
+  --ring: var(--primary);
+  --destructive: #dc2626;
+  --check-a: #ffffff;
+  --check-b: #e4e4e7;
+}
+
+.dark {
+  --check-a: #3a3a3d;
+  --check-b: #2c2c2f;
+}
+
+@theme inline {
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 2px);
+  --color-stage: var(--stage);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-destructive: var(--destructive);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply bg-stage text-foreground overflow-hidden antialiased select-none;
+    font-family: system-ui, sans-serif;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+}

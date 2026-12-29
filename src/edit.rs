@@ -1,9 +1,11 @@
 //! Editing and saving. `file.rs` reads and writes, `text.rs` edits text and `grid.rs` the cells of delimited text, which `sheet.rs`
-//! holds. This file has what they share: saving, and asking before edits are lost.
+//! holds. `picture.rs` edits pictures and `pixels.rs` writes them. This file has what they share: saving, and asking before edits are lost.
 
 pub mod file;
 pub mod grid;
 pub mod hex;
+pub mod picture;
+mod pixels;
 mod sheet;
 pub mod text;
 
@@ -16,7 +18,7 @@ use crate::core::{Info, Kind};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId};
 use crate::view::count;
-use crate::viewer::{Viewer, plain_name};
+use crate::viewer::{self, Viewer, plain_name};
 use crate::window::{TabId, WinId};
 use crate::{Done, State, archive, live};
 use file::{Kept, Trouble};
@@ -68,14 +70,15 @@ pub fn editors(path: &Path, info: &Info, choices: &[Viewer]) -> Vec<Viewer> {
     let bytes = hex::takes(path).then_some(Viewer::Bytes);
     // The same goes for the text in a compressed file.
     if info.kind == Kind::ForeignText || !choices.contains(&Viewer::Text) || plain_name(&name) != name {
-        return bytes.into_iter().collect();
+        let picture = matches!(info.kind, Kind::Image | Kind::ForeignImage) && !viewer::is_preview(info) && picture::takes(path);
+        return picture.then_some(Viewer::Draw).into_iter().chain(bytes).collect();
     }
     let cells = grid::delimiter(info).is_some().then_some(Viewer::Cells);
     cells.into_iter().chain([Viewer::Edit]).chain(bytes).collect()
 }
 
 pub fn is_editor(viewer: Viewer) -> bool {
-    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes)
+    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw)
 }
 
 impl Pane {
@@ -423,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn only_text_can_be_edited() {
+    fn each_file_gets_the_editors_that_suit_it() {
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         let editors = |name: &str| {
             let l = crate::load::load(&samples.join(name), 0, None, &Default::default()).unwrap();
@@ -433,8 +436,11 @@ mod tests {
         for name in ["notes.md", "tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
             assert_eq!(editors(name), [Viewer::Edit, Viewer::Bytes], "{name}");
         }
-        for name in ["people.csv.gz", "book.xlsx", "letter.docx", "dot.png", "raw.bin", "files.zip", "page.pdf", "shop.sqlite"] {
+        for name in ["people.csv.gz", "book.xlsx", "letter.docx", "raw.bin", "files.zip", "page.pdf", "shop.sqlite"] {
             assert_eq!(editors(name), [Viewer::Bytes], "{name}");
+        }
+        for name in ["dot.png", "dot.heic", "dot.tiff"] {
+            assert_eq!(editors(name), [Viewer::Draw, Viewer::Bytes], "{name}");
         }
     }
 
