@@ -1,0 +1,141 @@
+/// Works out what a file is.
+namespace viewcore
+
+/// Opens `file`. `name` breaks ties when the bytes alone don't settle the format. `sheet` picks a
+/// table of a database or a sheet of a workbook.
+pub fn open(file: [u8], name: str, sheet: u64) -> Doc {
+    if picture(file, name) is .Some(d) { return d }
+    if has_prefix(file, 0, b"%PDF-") { return plain(.Pdf, "PDF", .Nothing) }
+    if unpacked(file) is .Some((bytes, how)) {
+        // `data.csv.gz` opens as `data.csv`.
+        let inner = open(bytes, without_extension(name), sheet)
+        if inner.own is .None { inner.own = .Some(move bytes) }
+        inner.format = "${inner.format} in ${how}"
+        return inner
+    }
+    if container(file, name, sheet) is .Some(d) { return d }
+    if !is_text(file) {
+        let ext = extension(name)
+        if ext == "doc" { return plain(.ForeignText, "Word 97", .Nothing) }
+        let d = plain(.Text, binary_name(file), .Hex)
+        return d
+    }
+    open_text(file, name)
+}
+
+priv fn open_text(file: [u8], name: str) -> Doc {
+    let ext = extension(name)
+    match ext {
+        "tsv" | "tab" => return open_delimited(file, '\t')
+        "csv" => return open_delimited(file, sniff_delimiter(file) ?? ',')
+        "psv" => return open_delimited(file, '|')
+        "json" | "ndjson" | "jsonl" | "geojson" | "ipynb" | "webmanifest" | "har" => return open_json(file, ext)
+        "rtf" => return plain(.ForeignText, "RTF", .Nothing)
+        "md" | "markdown" => {
+            let d = plain(.Markdown, "Markdown", .Lines { starts: line_starts(file) })
+            return d
+        }
+        _ => {}
+    }
+    plain(.Text, text_format(ext), .Lines { starts: line_starts(file) })
+}
+
+/// Every format whose own signature or directory says what it is.
+priv fn container(file: [u8], name: str, sheet: u64) -> Option<Doc> {
+    if has_prefix(file, 0, b"SQLite format 3\x00") { return .Some(open_sqlite(file, sheet)) }
+    if has_prefix(file, 0, b"PAR1") { return .Some(open_parquet(file)) }
+    if has_prefix(file, 0, b"PK\x03\x04") || has_prefix(file, 0, b"PK\x05\x06") { return .Some(open_zip(file, name, sheet)) }
+    if has_prefix(file, 257, b"ustar") { return .Some(open_tar(file)) }
+    .None
+}
+
+/// What a single compressed file holds.
+priv fn unpacked(file: [u8]) -> Option<(Vec<u8>, str)> {
+    if has_prefix(file, 0, b"\x1f\x8b") {
+        return try { .Some((std.compress.gzip.decompress(file, MAX_UNPACKED)?, "gzip")) } catch { _e => .None }
+    }
+    if has_prefix(file, 0, b"\x28\xb5\x2f\xfd") {
+        return try { .Some((std.compress.zstd.decompress(file, MAX_UNPACKED)?, "zstd")) } catch { _e => .None }
+    }
+    if has_prefix(file, 0, b"\xfd7zXZ\x00") {
+        return try { .Some((xz.decompress(file, MAX_UNPACKED)?, "xz")) } catch { _e => .None }
+    }
+    .None
+}
+
+priv const MAX_UNPACKED: u64 = 2_147_483_648
+
+priv fn without_extension(name: str) -> str {
+    let ext = extension(name)
+    if ext.len() == 0 { return name.clone() }
+    let stem = name[0..name.len() - ext.len() - 1].clone()
+    if ext == "tgz" { return "${stem}.tar" }
+    stem
+}
+
+/// A name for common binary files that are only shown as a dump.
+priv fn binary_name(f: [u8]) -> str {
+    if has_prefix(f, 0, b"\xcf\xfa\xed\xfe") || has_prefix(f, 0, b"\xca\xfe\xba\xbe") { return "Mach-O binary" }
+    if has_prefix(f, 0, b"\x7fELF") { return "ELF binary" }
+    if has_prefix(f, 0, b"MZ") { return "Windows binary" }
+    if has_prefix(f, 0, b"\x00asm") { return "WebAssembly binary" }
+    if has_prefix(f, 4, b"ftyp") { return "MP4 video, as binary" }
+    if has_prefix(f, 0, b"ID3") || has_prefix(f, 0, b"\xff\xfb") { return "MP3 audio, as binary" }
+    if has_prefix(f, 0, b"bplist00") { return "Property list, as binary" }
+    if has_prefix(f, 0, b"7z\xbc\xaf") { return "7-Zip archive, as binary" }
+    if has_prefix(f, 0, b"Rar!") { return "RAR archive, as binary" }
+    if has_prefix(f, 0, b"\xd0\xcf\x11\xe0") { return "Old Office document, as binary" }
+    "Binary"
+}
+
+/// The part after the last dot, in lower case.
+pub fn extension(name: str) -> str {
+    let at = 0u64
+    let found = false
+    for i in 0..name.len() { if name.byte(i) == '.' { at = i + 1; found = true } }
+    if !found { return "" }
+    let out: Vec<u8> = []
+    for i in at..name.len() { out.push(lower(name.byte(i))) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Text has no NUL and few other control bytes at the start.
+pub fn is_text(file: [u8]) -> bool {
+    let n = std.num.min(file.len, 8192)
+    let odd = 0u64
+    for i in 0..n {
+        let b = file[i]
+        if b == 0 { return false }
+        if b < 32 && b != '\n' && b != '\r' && b != '\t' && b != 12 && b != 27 { odd += 1 }
+    }
+    odd * 50 <= n
+}
+
+pub fn has_prefix(file: [u8], at: u64, magic: [u8]) -> bool {
+    file.len >= at + magic.len && file[at..at + magic.len] == magic
+}
+
+priv fn shown(kind: Kind, format: str) -> Option<Doc> { .Some(plain(kind, format, .Nothing)) }
+
+priv fn picture(f: [u8], name: str) -> Option<Doc> {
+    if has_prefix(f, 0, b"\x89PNG") { return shown(.Image, "PNG") }
+    if has_prefix(f, 0, b"\xff\xd8\xff") { return shown(.Image, "JPEG") }
+    if has_prefix(f, 0, b"GIF8") { return shown(.Image, "GIF") }
+    if has_prefix(f, 0, b"RIFF") && has_prefix(f, 8, b"WEBP") { return shown(.Image, "WebP") }
+    if has_prefix(f, 0, b"BM") && extension(name) == "bmp" { return shown(.Image, "BMP") }
+    if has_prefix(f, 0, b"\x00\x00\x01\x00") && extension(name) == "ico" { return shown(.Image, "Icon") }
+    if has_prefix(f, 0, b"II*\x00") || has_prefix(f, 0, b"MM\x00*") { return shown(.ForeignImage, "TIFF") }
+    if has_prefix(f, 4, b"ftypheic") || has_prefix(f, 4, b"ftypheix") || has_prefix(f, 4, b"ftypmif1") { return shown(.ForeignImage, "HEIC") }
+    if has_prefix(f, 4, b"ftypavif") { return shown(.ForeignImage, "AVIF") }
+    if has_prefix(f, 0, b"8BPS") { return shown(.ForeignImage, "Photoshop") }
+    if has_prefix(f, 0, b"icns") { return shown(.ForeignImage, "Mac icon") }
+    if extension(name) == "svg" { return shown(.Image, "SVG") }
+    .None
+}
+
+priv fn text_format(ext: str) -> str {
+    match ext {
+        "" | "txt" => "Text"
+        _ => std.text.ascii_upper_str(ext)
+    }
+}

@@ -1,0 +1,101 @@
+/// Filtering and sorting.
+namespace viewcore
+
+@derive(Copy, Eq, Show)
+pub enum Direction { None, Up, Down }
+
+/// Lists the rows with `needle` in any cell, ignoring ASCII case, sorted by column `by`.
+pub fn Doc.arrange(mut d: Doc, file: [u8], needle: [u8], by: u64, dir: Direction) {
+    if needle.len == 0 && dir == Direction.None { d.order = .None; return }
+    let total = std.num.min(d.total(file), std.u32.MAX.to_u64())
+    let rec = Record.new()
+    let low: Vec<u8> = []
+    for b in needle { low.push(lower(b)) }
+    let kept: Vec<u32> = []
+    for r in 0..total {
+        if low.len() > 0 {
+            d.read(file, r, mut rec)
+            if !row_contains(rec, low) { continue }
+        }
+        kept.push(r.to_u32())
+    }
+    if dir != Direction.None && by < d.columns.len() {
+        kept = if d.columns[by].numeric { sorted_numbers(d, file, kept, by, dir) } else { sorted_text(d, file, kept, by, dir) }
+    }
+    d.order = .Some(move kept)
+}
+
+pub fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+priv fn row_contains(rec: Record, low: [u8]) -> bool {
+    for c in 0..rec.len() { if contains(rec.field(c), low) { return true } }
+    false
+}
+
+priv fn contains(hay: [u8], low: [u8]) -> bool {
+    if low.len > hay.len { return false }
+    for i in 0..hay.len - low.len + 1 {
+        let k = 0u64
+        while k < low.len && lower(hay[i + k]) == low[k] { k += 1 }
+        if k == low.len { return true }
+    }
+    false
+}
+
+@derive(Copy)
+priv struct NumberKey { value: f64, blank: bool, row: u32 }
+
+/// Blanks go last in both directions, and equal rows keep their order in the file.
+priv fn sorted_numbers(d: Doc, file: [u8], rows: Vec<u32>, by: u64, dir: Direction) -> Vec<u32> {
+    let rec = Record.new()
+    let keys: Vec<NumberKey> = []
+    for row in rows {
+        d.read(file, row.to_u64(), mut rec)
+        let n = number(trim(rec.field(by)))
+        keys.push(NumberKey { value: n ?? 0.0, blank: n.is_none(), row })
+    }
+    keys.sort_by({ a, b =>
+        if a.blank != b.blank { return if a.blank { Ordering.Greater } else { Ordering.Less } }
+        if a.value == b.value { return order(a.row.to_u64(), b.row.to_u64()) }
+        let less = if dir == Direction.Up { a.value < b.value } else { a.value > b.value }
+        if less { Ordering.Less } else { Ordering.Greater }
+    })
+    let out: Vec<u32> = []
+    for k in keys { out.push(k.row) }
+    out
+}
+
+@derive(Copy)
+priv struct TextKey { from: u64, to: u64, row: u32 }
+
+priv fn sorted_text(d: Doc, file: [u8], rows: Vec<u32>, by: u64, dir: Direction) -> Vec<u32> {
+    let rec = Record.new()
+    let pool: Vec<u8> = []
+    let keys: Vec<TextKey> = []
+    for row in rows {
+        d.read(file, row.to_u64(), mut rec)
+        let from = pool.len()
+        for b in trim(rec.field(by)) { pool.push(lower(b)) }
+        keys.push(TextKey { from, to: pool.len(), row })
+    }
+    let text = pool.view_of()
+    keys.sort_by({ a, b =>
+        let ablank = a.from == a.to
+        let bblank = b.from == b.to
+        if ablank != bblank { return if ablank { Ordering.Greater } else { Ordering.Less } }
+        let c = compare(text[a.from..a.to], text[b.from..b.to])
+        if c == 0 { return order(a.row.to_u64(), b.row.to_u64()) }
+        if (c < 0) == (dir == Direction.Up) { Ordering.Less } else { Ordering.Greater }
+    })
+    let out: Vec<u32> = []
+    for k in keys { out.push(k.row) }
+    out
+}
+
+priv fn order(a: u64, b: u64) -> Ordering { if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+
+priv fn compare(a: [u8], b: [u8]) -> i64 {
+    let n = std.num.min(a.len, b.len)
+    for i in 0..n { if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 } } }
+    if a.len == b.len { 0 } else if a.len < b.len { -1 } else { 1 }
+}

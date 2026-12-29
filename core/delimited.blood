@@ -1,0 +1,203 @@
+/// CSV, TSV and their relatives: finding the delimiter, the header and the rows.
+namespace viewcore
+
+priv const SNIFF_ROWS: u64 = 50
+priv const SNIFF_BYTES: u64 = 262_144
+
+/// The delimiter that splits the first rows most evenly, or `None` when nothing does.
+pub fn sniff_delimiter(data: [u8]) -> Option<u8> {
+    let head = data[0..std.num.min(data.len, SNIFF_BYTES)]
+    let best: Option<u8> = .None
+    let best_score = 0u64
+    let candidates: [u8; 4] = [',', '\t', ';', '|']
+    for d in candidates {
+        let score = evenness(head, d)
+        if score > best_score {
+            best_score = score
+            best = .Some(d)
+        }
+    }
+    best
+}
+
+/// How many of the first rows have the most common width, weighted so that a tie goes to the
+/// delimiter that makes more columns. 0 when most rows disagree or there is a single column.
+priv fn evenness(head: [u8], delimiter: u8) -> u64 {
+    let opts = csv.Options { delimiter }
+    let widths: Vec<u64> = []
+    let cur = csv.Cursor.new(csv.bom_len(head), 1)
+    let spans: Vec<csv.FieldSpan> = []
+    while widths.len() < SNIFF_ROWS {
+        // The last row can be cut off by the end of `head`, which is no reason to give up.
+        let next = try { cur.next_row(head, opts, mut spans)? } catch { _e => .None }
+        let .Some(row) = next else { break }
+        if row.fields > 0 { widths.push(row.fields) }
+    }
+    let common = 0u64
+    let agree = 0u64
+    for w in widths {
+        let n = 0u64
+        for v in widths { if v == w { n += 1 } }
+        if n > agree || (n == agree && w > common) { agree = n; common = w }
+    }
+    if common < 2 || agree * 3 < widths.len() * 2 { return 0 }
+    agree * 1000 / widths.len() * 1000 + std.num.min(common, 999)
+}
+
+/// Opens delimited text. `delimiter` must not be a quote or a line end.
+pub fn open_delimited(data: [u8], delimiter: u8) -> Doc {
+    let opts = csv.Options { delimiter }
+    let starts: Vec<u64> = []
+    let note = ""
+    try { let _ = csv.index_rows_prefix(data, csv.bom_len(data), 1, opts, true, 1, 0, 0, mut starts)? } catch {
+        e => { note = csv_error(e) }
+    }
+    let loose = starts.len()
+    if note.len() > 0 {
+        // From the row that can't be read, each line is a row and quotes mean nothing.
+        let from = csv.bom_len(data)
+        if starts.len() > 0 {
+            let last = starts[starts.len() - 1]
+            let rec = csv.OwnedRecord.new()
+            from = try { if csv.parse_record(data, last, opts, 1, mut rec)? is .Some(row) { row.next } else { data.len } } catch { _e => last }
+            if from == last { let _ = starts.pop() ?? 0; loose -= 1 }
+        }
+        while from < data.len {
+            starts.push(from)
+            from = std.bytes.find_byte(data, from, data.len, '\n') + 1
+        }
+    }
+    let format = match delimiter { ',' => "CSV", '\t' => "TSV", ';' => "CSV (semicolons)", _ => "CSV (pipes)" }
+    let doc = plain(.Table, format, .Delimited { opts, starts: move starts, loose })
+    doc.note = note
+    doc.header = looks_like_header(doc, data)
+    name_columns(mut doc, data)
+    doc
+}
+
+priv fn csv_error(e: csv.Error) -> str {
+    match e {
+        .UnclosedQuote { line, .. } => "A quote opened on line ${line} never closes. Rows from there on are split line by line."
+        .BareQuote { line, .. } | .TrailingAfterQuote { line, .. } => "Unexpected quote on line ${line}."
+        .FieldTooLarge { line, .. } => "A field on line ${line} is over 16 MB. Rows from there on are split line by line."
+        .TooManyFields { line, .. } => "Line ${line} has over 65,536 fields. Rows from there on are split line by line."
+    }
+}
+
+/// A first row is a header when it has no empty or numeric cells and there is something below it.
+priv fn looks_like_header(d: Doc, data: [u8]) -> bool {
+    if d.total(data) < 2 { return false }
+    let rec = Record.new()
+    d.read(data, 0, mut rec)
+    let filled = 0u64
+    for c in 0..rec.len() {
+        let cell = trim(rec.field(c))
+        if cell.len == 0 { continue }
+        if number(cell) is .Some(_) { return false }
+        filled += 1
+    }
+    filled * 2 > rec.len()
+}
+
+/// Names the columns after the header, or A, B, C, and finds the numeric ones from the first rows.
+pub fn name_columns(mut d: Doc, data: [u8]) {
+    let rec = Record.new()
+    let names: Vec<str> = []
+    if d.header {
+        d.header = false
+        d.read(data, 0, mut rec)
+        d.header = true
+        for c in 0..rec.len() { names.push(std.text.from_utf8_lossy(rec.field(c))) }
+    }
+    let numbers: Vec<u64> = []
+    let texts: Vec<u64> = []
+    let rows = std.num.min(d.total(data), 200)
+    for r in 0..rows {
+        d.read(data, r, mut rec)
+        while numbers.len() < rec.len() { numbers.push(0); texts.push(0) }
+        for c in 0..rec.len() {
+            let cell = trim(rec.field(c))
+            if cell.len == 0 { continue }
+            if number(cell) is .Some(_) { numbers[c] += 1 } else { texts[c] += 1 }
+        }
+    }
+    let width = std.num.max(names.len(), numbers.len())
+    d.columns.clear()
+    for c in 0..width {
+        let name = if c < names.len() && names[c].trim().len() > 0 { names[c].clone() } else { letters(c) }
+        let numeric = c < numbers.len() && numbers[c] > 0 && texts[c] == 0
+        d.columns.push(Column { name: move name, numeric })
+    }
+}
+
+/// Spreadsheet names: A, B, ... Z, AA, AB.
+pub fn letters(index: u64) -> str {
+    let back: Vec<u8> = []
+    let n = index + 1
+    while n > 0 {
+        back.push('A' + ((n - 1) % 26).to_u8())
+        n = (n - 1) / 26
+    }
+    let out: Vec<u8> = []
+    for i in 0..back.len() { out.push(back[back.len() - 1 - i]) }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn trim(s: [u8]) -> [u8] {
+    let a = 0u64
+    let b = s.len
+    while a < b && s[a] <= ' ' { a += 1 }
+    while b > a && s[b - 1] <= ' ' { b -= 1 }
+    s[a..b]
+}
+
+/// A number as people write it: a sign, digits, an exponent, `%`, and `,` or `.` as the decimal
+/// mark or between groups of three. `1,234` is a thousand and more, `1,5` is one and a half.
+pub fn number(cell: [u8]) -> Option<f64> {
+    if cell.len == 0 || cell.len > 40 { return .None }
+    let digits = 0u64
+    let commas = 0u64
+    let dots = 0u64
+    let last_mark = 0u64
+    let grouped = true
+    let since_mark = 0u64
+    let end = if cell[cell.len - 1] == '%' { cell.len - 1 } else { cell.len }
+    let exponent = false
+    for i in 0..end {
+        let b = cell[i]
+        if b >= '0' && b <= '9' { digits += 1; if !exponent { since_mark += 1 } }
+        else if (b == ',' || b == '.') && !exponent {
+            if commas + dots > 0 && since_mark != 3 { grouped = false }
+            if commas + dots == 0 && (since_mark == 0 || since_mark > 3) { grouped = false }
+            if b == ',' { commas += 1 } else { dots += 1 }
+            last_mark = i
+            since_mark = 0
+        }
+        else if (b == 'e' || b == 'E') && digits > 0 && !exponent { exponent = true }
+        else if b != '-' && b != '+' { return .None }
+    }
+    if digits == 0 { return .None }
+    // Which mark, if any, starts the fraction.
+    let decimal: Option<u64> = if commas + dots == 0 { .None }
+        else if commas > 0 && dots > 0 {
+            let same_before = if cell[last_mark] == ',' { commas } else { dots }
+            if same_before > 1 || !grouped { return .None }
+            .Some(last_mark)
+        }
+        else if commas + dots > 1 { if grouped && since_mark == 3 { .None } else { return .None } }
+        else if commas == 1 && grouped && since_mark == 3 && cell[last_mark - 1] != '0' { .None }
+        else if commas == 1 && grouped && since_mark == 3 && last_mark > 1 && cell[last_mark - 2] >= '0' && cell[last_mark - 2] <= '9' { .None }
+        else { .Some(last_mark) }
+    let clean: Vec<u8> = []
+    for i in 0..end {
+        let b = cell[i]
+        if b != ',' && b != '.' { clean.push(b); continue }
+        if decimal != .Some(i) { continue }
+        // `.5` and `-.5` lack the digit the parser wants.
+        if i == 0 || cell[i - 1] < '0' || cell[i - 1] > '9' { clean.push('0') }
+        clean.push('.')
+    }
+    if clean[clean.len() - 1] == '.' { clean.push('0') }
+    let text = std.text.from_utf8_lossy(clean)
+    try { .Some(std.num.parse_f64(text)?) } catch { _e => .None }
+}

@@ -1,0 +1,92 @@
+//! Reading a file off the window's thread.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::{env, fs, process};
+
+use rune::{Image, ImageCache, PdfPreview};
+
+use crate::core::{Bytes, Doc, Info, Kind};
+
+pub struct Loaded {
+    pub doc: Arc<Doc>,
+    pub info: Info,
+    /// A PNG of a picture in a format that Rune can't decode itself.
+    converted: Option<Vec<u8>>,
+    pub pdf: Option<PdfPreview>,
+    /// The file's size on disk. The document can hold a converted copy.
+    pub size: usize,
+}
+
+pub fn load(path: &Path, sheet: usize) -> Result<Loaded, String> {
+    if path.is_dir() {
+        return Err("it is a folder".into());
+    }
+    let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
+    let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
+    let doc = Doc::open(bytes, &file_name(path), sheet)?;
+    let info = doc.info()?;
+    let mut out = Loaded { doc, info, converted: None, pdf: None, size };
+    match out.info.kind {
+        Kind::ForeignImage => {
+            out.converted = Some(sips(path)?);
+            out.info.kind = Kind::Image;
+        }
+        Kind::ForeignText => {
+            let plain = run("/usr/bin/textutil", ["-convert".as_ref(), "txt".as_ref(), "-stdout".as_ref(), path.as_os_str()])?;
+            out.doc = Doc::open(Bytes::Owned(plain), "converted.txt", 0)?;
+            let format = out.info.format;
+            out.info = Info { format, note: "Only the text is shown, without its layout.".into(), ..out.doc.info()? };
+        }
+        Kind::Pdf => out.pdf = Some(PdfPreview::open(out.doc.file().into()).map_err(|e| e.to_string())?),
+        _ => {}
+    }
+    Ok(out)
+}
+
+/// A PNG of the picture at `path`, made by macOS.
+fn sips(path: &Path) -> Result<Vec<u8>, String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let out = env::temp_dir().join(format!("viewer-{}-{}.png", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let args = ["-s".as_ref(), "format".as_ref(), "png".as_ref(), path.as_os_str(), "--out".as_ref(), out.as_os_str()];
+    let png = run("/usr/bin/sips", args).and_then(|_| fs::read(&out).map_err(|_| "macOS can't read this picture".into()));
+    let _ = fs::remove_file(&out);
+    png
+}
+
+fn run<const N: usize>(program: &str, args: [&OsStr; N]) -> Result<Vec<u8>, String> {
+    let done = Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
+    if done.status.success() { Ok(done.stdout) } else { Err(String::from_utf8_lossy(&done.stderr).trim().to_owned()) }
+}
+
+impl Loaded {
+    /// Starts decoding, for a picture.
+    pub fn image(&self, images: &ImageCache) -> Option<Image> {
+        if self.info.kind != Kind::Image {
+            return None;
+        }
+        let bytes: Arc<[u8]> = self.converted.as_deref().unwrap_or(self.doc.file()).into();
+        Some(if self.info.format == "SVG" { images.svg(bytes, 1024.0, 2.0) } else { images.load(bytes) })
+    }
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// The visible file `by` places from `path` in its folder, by name.
+pub fn neighbour(path: &Path, by: isize) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = path
+        .parent()?
+        .read_dir()
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.is_file() && !file_name(p).starts_with('.'))
+        .collect();
+    files.sort_by(|a, b| rune_kit::natural_cmp(&file_name(a), &file_name(b)));
+    let at = files.iter().position(|p| p == path)?;
+    files.into_iter().nth(at.checked_add_signed(by)?)
+}

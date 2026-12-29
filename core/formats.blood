@@ -1,0 +1,222 @@
+/// Readers for formats that carry their own structure. A file that turns out to be damaged is
+/// shown as it is, with a note.
+namespace viewcore
+
+priv fn damaged(file: [u8], format: str, why: str) -> Doc {
+    let d = plain(.Text, format, if is_text(file) { .Lines { starts: line_starts(file) } } else { .Hex })
+    d.note = "This ${format} file can't be read: ${why}"
+    d
+}
+
+// JSON -------------------------------------------------------------------------------------------
+
+/// Lists of objects open as a table. Everything else is laid out as indented text.
+pub fn open_json(file: [u8], ext: str) -> Doc {
+    let body = file[csv.bom_len(file)..]
+    let lines = ext == "ndjson" || ext == "jsonl"
+    let table = try { json_table(body, lines)? } catch { e => {
+        let d = plain(.Text, "JSON", .Lines { starts: line_starts(file) })
+        d.note = "This isn't valid JSON: ${std.text.show(e)}"
+        return d
+    } }
+    if table is .Some(d) { return d }
+    if lines { return plain(.Text, "JSON lines", .Lines { starts: line_starts(file) }) }
+    let out = std.bytes.Bytes.new()
+    try { std.json.format_pretty_into(body, std.json.PrettyOptions {}, mut out)? } catch { _e => {
+        return plain(.Text, "JSON", .Lines { starts: line_starts(file) })
+    } }
+    let pretty = std.bytes.Bytes.into_vec(move out)
+    let d = plain(.Text, "JSON", .Lines { starts: line_starts(pretty) })
+    d.own = .Some(move pretty)
+    d
+}
+
+priv fn json_table(body: [u8], lines: bool) -> Option<Doc> fails { std.json.Bad } {
+    let items: Vec<std.json.Cursor> = []
+    let top = std.json.Cursor.new(body)
+    if lines {
+        while top.next_doc()? is .Some(item) { items.push(item) }
+    } else {
+        if top.kind()? != std.json.Kind.Array { return .None }
+        while top.next_elem()? is .Some(item) { items.push(item) }
+    }
+    if items.len() == 0 { return .None }
+    let names: Vec<str> = []
+    let place: Map<str, u64> = Map.new()
+    for item in items {
+        if item.kind()? != std.json.Kind.Object { return .None }
+        let fields = item
+        while fields.next_field()? is .Some(f) {
+            let key = f.key_str()?
+            if place.contains(key) { continue }
+            // Objects used as maps would make a column for every key.
+            if names.len() >= 500 { return .None }
+            place.insert(key.clone(), names.len())
+            names.push(move key)
+        }
+    }
+    if names.len() == 0 { return .None }
+    let grid = Grid.new()
+    let row: Vec<Vec<u8>> = []
+    for _n in names { row.push([]) }
+    for item in items {
+        for c in 0..row.len() { row[c].clear() }
+        let fields = item
+        while fields.next_field()? is .Some(f) {
+            let key = f.key_str()?
+            let .Some(c) = place.lookup(key) else { continue }
+            match f.value.kind()? {
+                .Str => row[c] = std.bytes.of_str(f.value.as_str()?)
+                .Null => {}
+                _ => row[c] = f.value.raw()?.to_vec()
+            }
+        }
+        for c in 0..row.len() { grid.push(row[c]) }
+    }
+    let d = grid.finish(if lines { "JSON lines" } else { "JSON" }, names)
+    mark_numbers(mut d, body)
+    .Some(d)
+}
+
+/// Finds the columns of numbers from the first rows, and keeps the names.
+priv fn mark_numbers(mut d: Doc, file: [u8]) {
+    let names: Vec<str> = []
+    for c in d.columns { names.push(c.name.clone()) }
+    name_columns(mut d, file)
+    for c in 0..std.num.min(names.len(), d.columns.len()) { d.columns[c].name = names[c].clone() }
+}
+
+// Archives ---------------------------------------------------------------------------------------
+
+pub fn open_tar(file: [u8]) -> Doc {
+    let grid = Grid.new()
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(file)
+    reader.finish()
+    let note = ""
+    try {
+        loop {
+            match reader.next()? {
+                .Entry { header } => {
+                    grid.text(header.path)
+                    grid.text("${header.size}")
+                    grid.text(match header.kind { .Regular => "File", .Directory => "Folder", .Symlink => "Link", .Hardlink => "Hard link" })
+                    grid.text(header.link)
+                }
+                .Data { .. } => { let _ = reader.skip_data() }
+                .EntryEnd => {}
+                .End | .NeedMore => break
+            }
+        }
+    } catch { e => { note = "The archive is damaged after these files: ${std.text.show(e)}" } }
+    let d = grid.finish("TAR archive", ["Name", "Size#", "Kind", "Link to"])
+    d.note = note
+    d
+}
+
+pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
+    let opts = zip.Options.default()
+    opts.max_archive_bytes = 4_294_967_296
+    opts.max_entry_bytes = 1_073_741_824
+    opts.max_inflated_bytes = 1_099_511_627_776
+    opts.max_entries = 1_000_000
+    let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "ZIP", std.text.show(e)) } }
+    match extension(name) {
+        "docx" => return plain(.ForeignText, "Word", .Nothing)
+        "odt" => return plain(.ForeignText, "OpenDocument text", .Nothing)
+        _ => {}
+    }
+    for e in archive.entries() {
+        if e.path == "xl/workbook.xml" {
+            return try { open_workbook(archive, opts, sheet)? } catch { WorkbookError.Bad(why) => damaged(file, "Excel", why) }
+        }
+    }
+    let grid = Grid.new()
+    for e in archive.entries() {
+        grid.text(e.path)
+        grid.text("${e.uncompressed_size}")
+        grid.text("${e.raw_compressed.len()}")
+    }
+    grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
+}
+
+// Parquet ----------------------------------------------------------------------------------------
+
+/// The columns of a Parquet file. The package can't hand out values yet, so rows aren't listed.
+pub fn open_parquet(file: [u8]) -> Doc {
+    let meta = try { parquet.read_metadata_slice(file)? } catch { e => { return damaged(file, "Parquet", std.text.show(e)) } }
+    let grid = Grid.new()
+    for leaf in meta.leaves {
+        let packed = 0i64
+        let plain_size = 0i64
+        let codec = ""
+        for g in meta.row_groups {
+            if leaf.col_index >= g.columns.len() { continue }
+            if g.columns[leaf.col_index].meta_data is .Some(m) {
+                packed += m.total_compressed_size
+                plain_size += m.total_uncompressed_size
+                codec = std.text.show(m.codec)
+            }
+        }
+        grid.text(leaf.name)
+        grid.text(parquet.PhysicalType.label(leaf.phys_type))
+        grid.text(parquet.RepetitionType.label(leaf.repetition))
+        grid.text(codec)
+        grid.text("${packed}")
+        grid.text("${plain_size}")
+    }
+    let d = grid.finish("Parquet columns", ["Column", "Type", "Repetition", "Compression", "Compressed#", "Size#"])
+    d.note = "${meta.num_rows} rows in ${meta.row_groups.len()} groups. Only the columns are listed, the values can't be read yet."
+    d
+}
+
+// SQLite -----------------------------------------------------------------------------------------
+
+priv const MAX_SQL_ROWS: u64 = 200_000
+
+pub fn open_sqlite(file: [u8], sheet: u64) -> Doc {
+    provide { std.sys.MemFs } {
+        try { sqlite_table(file, sheet)? } catch { e => damaged(file, "SQLite", bsqlite.error_text(e)) }
+    }
+}
+
+priv fn sqlite_table(file: [u8], sheet: u64) -> Doc needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory(file, .Reader)?
+    defer bsqlite.Database.close(move db)
+    let tables = db.query("SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name")?
+    let names: Vec<str> = []
+    for r in 0..tables.len() { if tables.cell(r, 0) is .Some(v) { names.push(sql_text(v)) } }
+    if names.len() == 0 {
+        let d = plain(.Table, "SQLite", .Nothing)
+        d.note = "This database has no tables."
+        return d
+    }
+    let at = std.num.min(sheet, names.len() - 1)
+    let quoted = names[at].replace("\"", "\"\"")
+    let rows = db.query("SELECT * FROM \"${quoted}\" LIMIT ${MAX_SQL_ROWS + 1}")?
+    let grid = Grid.new()
+    let heads: Vec<str> = []
+    for c in rows.columns { heads.push(c.name.clone()) }
+    let count = std.num.min(rows.len(), MAX_SQL_ROWS)
+    for r in 0..count {
+        for c in 0..heads.len() {
+            grid.text(if rows.cell(r, c) is .Some(v) { sql_text(v) } else { "" })
+        }
+    }
+    let d = grid.finish("SQLite", heads)
+    mark_numbers(mut d, file)
+    if rows.len() > MAX_SQL_ROWS { d.note = "Only the first 200,000 rows of this table are listed." }
+    d.sheets = move names
+    d.sheet = at
+    d
+}
+
+priv fn sql_text(v: bsqlite.OwnedVal) -> str {
+    match v {
+        .Null => ""
+        .Int(i) => "${i}"
+        .Real(f) => "${f}"
+        .Text(t) => std.text.from_utf8_lossy(t)
+        .Blob(b) => "${b.len()} bytes"
+    }
+}

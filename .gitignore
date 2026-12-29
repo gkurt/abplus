@@ -1,0 +1,4 @@
+/target/
+/dist/
+/core/.blood/
+.DS_Store

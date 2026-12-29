@@ -1,0 +1,215 @@
+/// Turns the bytes of any file into rows that a window can ask for a few at a time.
+namespace viewcore
+
+/// How the window should show a document.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Table
+    Text
+    Image
+    Pdf
+    Markdown
+    /// A picture or a document that the system's own tools turn into one we can show.
+    ForeignImage
+    ForeignText
+}
+
+/// Where the rows come from.
+pub enum Source {
+    /// Rows of delimited text, parsed from the file when they are asked for.
+    /// Those from `loose` on come after a mistake and are split without minding quotes.
+    Delimited { opts: csv.Options, starts: Vec<u64>, loose: u64 }
+    /// Lines of text. `starts` has one entry a line.
+    Lines { starts: Vec<u64> }
+    /// Cells built while opening. `ends[i]` is where cell `i` stops in `bytes`.
+    Cells { bytes: Vec<u8>, ends: Vec<u64> }
+    /// A dump of 16 bytes a row.
+    Hex
+    /// Nothing to list.
+    Nothing
+}
+
+pub struct Column { pub name: str, pub numeric: bool }
+
+pub struct Doc {
+    pub kind: Kind
+    pub format: str
+    /// What the reader should know: a parse error, a limit that was reached.
+    pub note: str
+    pub columns: Vec<Column>
+    pub source: Source
+    /// Bytes to read instead of the file's, after decompressing or reformatting.
+    pub own: Option<Vec<u8>>
+    /// The rows to show, in order. `None` shows them all in file order.
+    pub order: Option<Vec<u32>>
+    /// The first row of the source is the header, so it is not listed.
+    pub header: bool
+    /// Tables in a database or sheets in a workbook, and the one shown.
+    pub sheets: Vec<str>
+    pub sheet: u64
+}
+
+pub fn plain(kind: Kind, format: str, move source: Source) -> Doc {
+    Doc { kind, format: format.clone(), note: "", columns: [], source: move source, own: .None, order: .None, header: false, sheets: [], sheet: 0 }
+}
+
+/// Collects cells, row by row.
+pub struct Grid { priv bytes: Vec<u8>, priv ends: Vec<u64> }
+
+pub fn Grid.new() -> Grid { Grid { bytes: [], ends: [] } }
+pub fn Grid.push(mut g: Grid, cell: [u8]) {
+    g.bytes.push_bytes(cell)
+    g.ends.push(g.bytes.len())
+}
+pub fn Grid.text(mut g: Grid, cell: str) { g.push(std.bytes.of_str(cell)) }
+
+/// A table of the collected cells. A name that ends in `#` marks a column of numbers.
+pub fn Grid.finish(move g: Grid, format: str, names: [str]) -> Doc {
+    let doc = plain(.Table, format, .Nothing)
+    for n in names {
+        let numeric = n.ends_with("#")
+        doc.columns.push(Column { name: if numeric { n[0..n.len() - 1].clone() } else { n.clone() }, numeric })
+    }
+    doc.source = .Cells { bytes: move g.bytes, ends: move g.ends }
+    doc
+}
+
+/// The bytes the rows index into.
+pub fn Doc.bytes(d: Doc, file: [u8]) -> [u8] {
+    if d.own is .Some(b) { return b.view_of() }
+    file
+}
+
+/// Rows in the source, without the header.
+pub fn Doc.total(d: Doc, file: [u8]) -> u64 {
+    let n = match d.source {
+        .Delimited { starts, .. } => starts.len()
+        .Lines { starts } => starts.len()
+        .Cells { ends, .. } => if d.columns.len() == 0 { 0u64 } else { ends.len() / d.columns.len() }
+        .Hex => (d.bytes(file).len + 15) / 16
+        .Nothing => 0u64
+    }
+    if d.header && n > 0 { n - 1 } else { n }
+}
+
+/// Rows listed now, after filtering.
+pub fn Doc.shown(d: Doc, file: [u8]) -> u64 {
+    if d.order is .Some(o) { return o.len() }
+    d.total(file)
+}
+
+/// The source row behind listed row `at`, counted without the header.
+pub fn Doc.source_row(d: Doc, at: u64) -> u64 {
+    if d.order is .Some(o) { return o[at].to_u64() }
+    at
+}
+
+/// Reads row `r` of the source, counted without the header, into `rec`.
+pub fn Doc.read(d: Doc, file: [u8], r: u64, mut rec: Record) {
+    rec.clear()
+    let data = d.bytes(file)
+    let i = if d.header { r + 1 } else { r }
+    match d.source {
+        .Delimited { opts, starts, loose } => {
+            if i >= loose { split_line(line_at(data, starts, i), opts.delimiter, mut rec); return }
+            let row = csv.OwnedRecord.new()
+            let got = try { csv.parse_record(data, starts[i], opts, 1, mut row)? is .Some(_) } catch { _e => false }
+            if got { for c in 0..row.len() { rec.push(row.field(c)) } }
+        }
+        .Lines { starts } => rec.push(line_at(data, starts, i))
+        .Cells { bytes, ends } => {
+            let w = d.columns.len()
+            for c in 0..w {
+                let at = i * w + c
+                let from = if at == 0 { 0u64 } else { ends[at - 1] }
+                rec.push(bytes.view_of()[from..ends[at]])
+            }
+        }
+        .Hex => rec.push(hex_line(data, i))
+        .Nothing => {}
+    }
+}
+
+/// The fields of one row, in one buffer that is reused.
+pub struct Record { priv bytes: std.bytes.Bytes, priv ends: Vec<u64> }
+
+pub fn Record.new() -> Record { Record { bytes: std.bytes.Bytes.new(), ends: [] } }
+pub fn Record.len(r: Record) -> u64 { r.ends.len() }
+pub fn Record.clear(mut r: Record) { r.bytes.clear(); r.ends.clear() }
+pub fn Record.push(mut r: Record, field: [u8]) {
+    r.bytes.push_bytes(field)
+    r.ends.push(r.bytes.len())
+}
+
+/// Field `i`, empty when the row is too short.
+pub fn Record.field(r: Record, i: u64) -> [u8] {
+    if i >= r.ends.len() { return r.bytes.view_of()[0..0] }
+    let from = if i == 0 { 0u64 } else { r.ends[i - 1] }
+    r.bytes.view_of()[from..r.ends[i]]
+}
+
+pub fn line_starts(data: [u8]) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    if data.len == 0 { return starts }
+    let at = csv.bom_len(data)
+    starts.push(at)
+    while at < data.len {
+        let nl = std.bytes.find_byte(data, at, data.len, '\n')
+        if nl + 1 >= data.len { break }
+        starts.push(nl + 1)
+        at = nl + 1
+    }
+    starts
+}
+
+priv fn line_at(data: [u8], starts: Vec<u64>, i: u64) -> [u8] {
+    let from = starts[i]
+    let end = if i + 1 < starts.len() { starts[i + 1] } else { data.len }
+    if end > from && data[end - 1] == '\n' { end -= 1 }
+    if end > from && data[end - 1] == '\r' { end -= 1 }
+    data[from..end]
+}
+
+priv fn split_line(line: [u8], delimiter: u8, mut rec: Record) {
+    let from = 0u64
+    for i in 0..line.len + 1 {
+        if i == line.len || line[i] == delimiter {
+            rec.push(line[from..i])
+            from = i + 1
+        }
+    }
+}
+
+priv const HEX: [u8; 16] = b"0123456789abcdef"
+
+/// `00000010  48 65 6c 6c 6f ...  |Hello...|`
+priv fn hex_line(data: [u8], row: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let from = row * 16
+    let shift = 32u64
+    while shift > 0 {
+        shift -= 4
+        out.push(HEX[(from >> shift) & 15])
+    }
+    out.push(' ')
+    for i in 0..16u64 {
+        if i % 8 == 0 { out.push(' ') }
+        if from + i < data.len {
+            let b = data[from + i].to_u64()
+            out.push(HEX[b >> 4])
+            out.push(HEX[b & 15])
+        } else {
+            out.push(' ')
+            out.push(' ')
+        }
+        out.push(' ')
+    }
+    out.push(' ')
+    for i in 0..16u64 {
+        if from + i < data.len {
+            let b = data[from + i]
+            out.push(if b >= 32 && b < 127 { b } else { '.' })
+        }
+    }
+    out
+}

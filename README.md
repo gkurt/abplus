@@ -1,0 +1,51 @@
+# Viewer
+
+Opens any file and shows what is in it. A [Blood](https://blood-lang.org) core reads the file, and
+[Rune](https://github.com/anomalyco/rune) draws the window.
+
+```sh
+./bundle.sh                       # builds dist/Viewer.app
+cargo run --release -- data.csv   # or without a bundle
+```
+
+You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command line tools. macOS only for now.
+
+## Formats
+
+| Shown as | Formats |
+|---|---|
+| Table | CSV, TSV and other delimited text, Excel (`.xlsx`), SQLite, lists of JSON objects, JSON lines |
+| List of files | ZIP and everything built on it, TAR |
+| Pages | PDF (up to 64 MB) |
+| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
+| Text | Markdown (formatted), JSON (indented), any text file, and the text of Word, RTF and OpenDocument files |
+| Columns only | Parquet. The `parquet` package can't hand out values yet |
+| Hex | Everything else, audio and video included |
+
+A file compressed with gzip, zstd or xz opens as what is inside it.
+
+In a table, click a header to sort: up, down, then back to the file's order. Click a row to read all of its
+fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the folder.
+
+## Layout
+
+- `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
+  `formats.blood` and `workbook.blood` are the other readers, `query.blood` filters and sorts, and
+  `abi.blood` holds the C functions the window calls.
+- `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
+- `samples/` has one small file for each format. The tests read them.
+
+To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.
+
+## Tests
+
+```sh
+(cd core && blood test)
+cargo test --release
+```
+
+The `tooling` feature turns on Rune's headless flags:
+
+```sh
+cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
+```

@@ -1,0 +1,101 @@
+/// The C functions the window calls. The window owns the file's bytes and passes the same ones to
+/// every call for a handle. Results are packed into the caller's buffer as length-prefixed fields;
+/// each function returns the size it needs, and writes nothing when the buffer is too small.
+namespace viewcore
+
+/// Cells are cut to this many bytes in a listing. `ev_cell` returns the whole cell.
+priv const PREVIEW: u64 = 600
+
+@export("ev_open")
+pub fn ev_open(file: [u8], name: [u8], sheet: u64) -> u64 {
+    std.hot.box_new_shared<Doc>(open(file, std.text.from_utf8_lossy(name), sheet))
+}
+
+@export("ev_close")
+pub fn ev_close(doc: u64) { let _ = std.hot.try_box_drop<Doc>(doc) }
+
+@export("ev_info")
+pub fn ev_info(doc: u64, file: [u8], mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+        let b = std.bytes.Bytes.new()
+        b.push_byte(match d.kind { .Table => 0, .Text => 1, .Image => 2, .Pdf => 3, .Markdown => 4, .ForeignImage => 5, .ForeignText => 6 })
+        b.push_byte(if d.header { 1 } else { 0 })
+        b.push_u64_le(d.total(file))
+        put(mut b, std.bytes.of_str(d.format))
+        put(mut b, std.bytes.of_str(d.note))
+        b.push_u32_le(d.columns.len().to_u32())
+        for c in d.columns {
+            put(mut b, std.bytes.of_str(c.name))
+            b.push_byte(if c.numeric { 1 } else { 0 })
+        }
+        b.push_u32_le(d.sheet.to_u32())
+        b.push_u32_le(d.sheets.len().to_u32())
+        for name in d.sheets { put(mut b, std.bytes.of_str(name)) }
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// Listed rows `first..first + count`: for each, its source row, its field count and its fields.
+@export("ev_rows")
+pub fn ev_rows(doc: u64, file: [u8], first: u64, count: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+        let b = std.bytes.Bytes.new()
+        let rec = Record.new()
+        let end = std.num.min(first + count, d.shown(file))
+        for i in first..std.num.max(first, end) {
+            let r = d.source_row(i)
+            d.read(file, r, mut rec)
+            b.push_u64_le(r)
+            b.push_u32_le(rec.len().to_u32())
+            for c in 0..rec.len() {
+                let f = rec.field(c)
+                put(mut b, f[0..std.num.min(f.len, if d.kind == Kind.Table { PREVIEW } else { PREVIEW * 8 })])
+            }
+        }
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// One whole cell of a source row.
+@export("ev_cell")
+pub fn ev_cell(doc: u64, file: [u8], source_row: u64, column: u64, mut out: [u8]) -> u64 {
+    let packed = std.hot.with_box<Doc, Vec<u8>>(doc, { d =>
+        let rec = Record.new()
+        d.read(file, source_row, mut rec)
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(rec.field(column))
+        std.bytes.Bytes.into_vec(move b)
+    })
+    give(packed, mut out)
+}
+
+/// Filters and sorts. `dir` is 0 for file order, 1 for up, 2 for down. Returns the rows left.
+@export("ev_arrange")
+pub fn ev_arrange(doc: u64, file: [u8], needle: [u8], by: u64, dir: u32) -> u64 {
+    std.hot.with_box_mut<Doc, u64>(doc, { mut d =>
+        d.arrange(file, needle, by, match dir { 1 => Direction.Up, 2 => Direction.Down, _ => Direction.None })
+        d.shown(file)
+    })
+}
+
+/// Says whether the first row is a header.
+@export("ev_header")
+pub fn ev_header(doc: u64, file: [u8], on: u32) {
+    std.hot.with_box_mut<Doc, ()>(doc, { mut d =>
+        d.header = on != 0
+        d.order = .None
+        name_columns(mut d, file)
+    })
+}
+
+priv fn put(mut b: std.bytes.Bytes, field: [u8]) {
+    b.push_u32_le(field.len.to_u32())
+    b.push_bytes(field)
+}
+
+priv fn give(b: Vec<u8>, mut out: [u8]) -> u64 {
+    if b.len() <= out.len { let _ = std.slice.copy_bytes(mut out, b) }
+    b.len()
+}

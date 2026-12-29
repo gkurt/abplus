@@ -1,0 +1,242 @@
+/// Excel workbooks (`.xlsx`): a ZIP of XML parts.
+namespace viewcore
+
+pub enum WorkbookError { Bad(str) }
+
+priv fn part(a: zip.Archive, opts: zip.Options, path: str) -> Vec<u8> fails { WorkbookError } {
+    try { a.bytes(path, opts)? } catch { _e => { fail WorkbookError.Bad("${path} is missing or damaged") } }
+}
+
+/// Calls `see` with each token of `part` and the text it belongs to.
+priv fn scan(part: [u8], see: ([u8], xml.Token) -> ()) fails { WorkbookError } {
+    let s = xml.Scanner.new()
+    s.push(part)
+    s.finish()
+    try {
+        loop {
+            match s.next()? {
+                .Token { token } => see(s.buffer(), token)
+                .NeedMore | .Eof => break
+            }
+        }
+    } catch { e => { fail WorkbookError.Bad(std.text.show(e)) } }
+}
+
+pub fn open_workbook(a: zip.Archive, opts: zip.Options, sheet: u64) -> Doc fails { WorkbookError } {
+    let names: Vec<str> = []
+    let ids: Vec<str> = []
+    let from_1904 = false
+    scan(part(a, opts, "xl/workbook.xml")?, { buf, t =>
+        if t.kind is .StartTag || t.kind is .EmptyTag {
+            if t.named(buf, "sheet") {
+                names.push(attribute(buf, t, "name"))
+                ids.push(if t.attr_qualified(buf, "r:id") is .Some(v) { v.value(buf) } else { "" })
+            }
+            if t.named(buf, "workbookPr") {
+                let v = attribute(buf, t, "date1904")
+                from_1904 = v == "1" || v == "true"
+            }
+        }
+    })?
+    if names.len() == 0 { fail WorkbookError.Bad("it has no sheets") }
+    let at = std.num.min(sheet, names.len() - 1)
+    let path = "xl/worksheets/sheet${at + 1}.xml"
+    scan(part(a, opts, "xl/_rels/workbook.xml.rels")?, { buf, t =>
+        if t.named(buf, "Relationship") && attribute(buf, t, "Id") == ids[at] {
+            let target = attribute(buf, t, "Target")
+            path = if target.starts_with("/") { target[1..].clone() } else { "xl/${target}" }
+        }
+    })?
+    let strings = if has_part(a, "xl/sharedStrings.xml") { shared_strings(part(a, opts, "xl/sharedStrings.xml")?)? } else { [] }
+    let dates = if has_part(a, "xl/styles.xml") { date_styles(part(a, opts, "xl/styles.xml")?)? } else { [] }
+    let d = sheet_table(part(a, opts, path)?, strings, dates, from_1904)?
+    d.sheets = move names
+    d.sheet = at
+    d
+}
+
+priv fn has_part(a: zip.Archive, path: str) -> bool {
+    for e in a.entries() { if e.path == path { return true } }
+    false
+}
+
+priv fn attribute(buf: [u8], t: xml.Token, name: str) -> str {
+    if t.attr(buf, name) is .Some(v) { return v.value(buf) }
+    ""
+}
+
+/// The text of each `<si>`, without the phonetic guides that Japanese workbooks add.
+priv fn shared_strings(xml_part: [u8]) -> Vec<str> fails { WorkbookError } {
+    let out: Vec<str> = []
+    let now = ""
+    let in_text = false
+    let phonetic = false
+    scan(xml_part, { buf, t =>
+        match t.kind {
+            .StartTag => {
+                if t.named(buf, "si") { now = "" }
+                if t.named(buf, "rPh") { phonetic = true }
+                if t.named(buf, "t") { in_text = !phonetic }
+            }
+            .EndTag => {
+                if t.named(buf, "t") { in_text = false }
+                if t.named(buf, "rPh") { phonetic = false }
+                if t.named(buf, "si") { out.push(now.clone()) }
+            }
+            .EmptyTag => { if t.named(buf, "si") { out.push("") } }
+            .Text => { if in_text { now.push(xml.decode(t.content(buf))) } }
+            _ => {}
+        }
+    })?
+    out
+}
+
+/// For each cell style, whether it shows its number as a date.
+priv fn date_styles(xml_part: [u8]) -> Vec<bool> fails { WorkbookError } {
+    let custom: Vec<u64> = []
+    let out: Vec<bool> = []
+    let in_cells = false
+    scan(xml_part, { buf, t =>
+        if t.named(buf, "cellXfs") { in_cells = t.kind is .StartTag }
+        if t.kind is .StartTag || t.kind is .EmptyTag {
+            if t.named(buf, "numFmt") && is_date_format(attribute(buf, t, "formatCode")) {
+                custom.push(whole(attribute(buf, t, "numFmtId")))
+            }
+            if in_cells && t.named(buf, "xf") {
+                let id = whole(attribute(buf, t, "numFmtId"))
+                out.push((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || custom.contains(id))
+            }
+        }
+    })?
+    out
+}
+
+/// Date codes outside quotes, brackets and escapes.
+priv fn is_date_format(code: str) -> bool {
+    let quoted = false
+    let bracket = false
+    let i = 0u64
+    while i < code.len() {
+        let b = lower(code.byte(i))
+        if b == '\\' { i += 2; continue }
+        if b == '"' { quoted = !quoted }
+        else if b == '[' { bracket = true }
+        else if b == ']' { bracket = false }
+        else if !quoted && !bracket && (b == 'y' || b == 'd' || b == 'h' || b == 'm' || b == 's') { return true }
+        i += 1
+    }
+    false
+}
+
+priv fn whole(s: str) -> u64 { try { std.num.parse_u64(s)? } catch { _e => 0 } }
+
+/// Zero-based column of a reference such as `AB12`.
+pub fn column_of(reference: str) -> Option<u64> {
+    let n = 0u64
+    for i in 0..reference.len() {
+        let b = reference.byte(i)
+        if b >= 'A' && b <= 'Z' && n < 100_000 { n = n * 26 + (b - 'A').to_u64() + 1 } else { break }
+    }
+    if n == 0 { .None } else { .Some(n - 1) }
+}
+
+priv fn sheet_table(xml_part: [u8], strings: Vec<str>, dates: Vec<bool>, from_1904: bool) -> Doc fails { WorkbookError } {
+    let cells: Vec<str> = []
+    let ends: Vec<u64> = []
+    let start = 0u64
+    let column = 0u64
+    let kind = ""
+    let style = 0u64
+    let value = ""
+    let in_value = false
+    let widest = 0u64
+    scan(xml_part, { buf, t =>
+        match t.kind {
+            .StartTag | .EmptyTag => {
+                let empty = t.kind is .EmptyTag
+                if t.named(buf, "row") {
+                    // Rows that hold nothing are left out of the file, but not out of the sheet.
+                    let r = whole(attribute(buf, t, "r"))
+                    while r > ends.len() + 1 && r < 2_000_000 { ends.push(cells.len()) }
+                    start = cells.len()
+                    column = 0
+                    if empty { ends.push(cells.len()) }
+                } else if t.named(buf, "c") {
+                    if column_of(attribute(buf, t, "r")) is .Some(c) { if c < 20_000 { column = c } }
+                    kind = attribute(buf, t, "t")
+                    style = whole(attribute(buf, t, "s"))
+                    value = ""
+                    if empty { column += 1 }
+                } else if !empty && (t.named(buf, "v") || t.named(buf, "t")) { in_value = true }
+            }
+            .EndTag => {
+                if t.named(buf, "v") || t.named(buf, "t") { in_value = false }
+                if t.named(buf, "c") {
+                    while cells.len() < start + column { cells.push("") }
+                    cells.push(shown_value(kind, value, strings, style < dates.len() && dates[style], from_1904))
+                    column += 1
+                    widest = std.num.max(widest, column)
+                }
+                if t.named(buf, "row") { ends.push(cells.len()) }
+            }
+            .Text => { if in_value { value.push(xml.decode(t.content(buf))) } }
+            _ => {}
+        }
+    })?
+    let grid = Grid.new()
+    let from = 0u64
+    for end in ends {
+        for c in 0..widest { grid.text(if from + c < end { cells[from + c] } else { "" }) }
+        from = end
+    }
+    let names: Vec<str> = []
+    for c in 0..widest { names.push(letters(c)) }
+    let d = grid.finish("Excel", names)
+    let none: [u8; 0] = []
+    if widest > 0 {
+        d.header = looks_like_header(d, none)
+        name_columns(mut d, none)
+        // A sheet can end in columns that the first rows don't reach.
+        for c in d.columns.len()..widest { d.columns.push(Column { name: letters(c), numeric: false }) }
+    }
+    d
+}
+
+priv fn shown_value(kind: str, value: str, strings: Vec<str>, date: bool, from_1904: bool) -> str {
+    match kind {
+        "s" => { let i = whole(value); if i < strings.len() { strings[i].clone() } else { "" } }
+        "b" => if value == "1" { "TRUE" } else { "FALSE" }
+        "str" | "inlineStr" | "e" | "d" => value.clone()
+        _ => {
+            if !date { return value.clone() }
+            let n = try { std.num.parse_f64(value)? } catch { _e => { return value.clone() } }
+            date_text(n, from_1904)
+        }
+    }
+}
+
+/// An Excel day number as `2026-12-29` or `2026-12-29 14:30:00`, or only the time below one day.
+pub fn date_text(serial: f64, from_1904: bool) -> str {
+    if serial < 0.0 || serial > 2_958_466.0 { return "${serial}" }
+    let seconds = (serial * 86_400.0 + 0.5).to_u64()
+    let days = seconds / 86_400
+    let rest = seconds % 86_400
+    let time = "${two(rest / 3600)}:${two(rest / 60 % 60)}:${two(rest % 60)}"
+    if days == 0 && !from_1904 { return time }
+    // Excel counts a 29 February 1900 that never was, so days before March 1900 are one off.
+    let since_1970 = days.to_i64() - (if from_1904 { 24_107i64 } else if days < 60 { 25_568i64 } else { 25_569i64 })
+    // Days to a date in the proleptic Gregorian calendar, from years that start in March.
+    let z = (since_1970 + 719_468).to_u64()
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1u64 } else { 0u64 })
+    let date = "${year}-${two(month)}-${two(day)}"
+    if rest == 0 { date } else { "${date} ${time}" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
