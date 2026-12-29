@@ -9,7 +9,7 @@ use rune_kit::Kit;
 
 use crate::core::{Doc, Info, Kind};
 use crate::pane::Pane;
-use crate::{State, code, data, media, web};
+use crate::{State, code, data, media, office, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -21,6 +21,10 @@ pub enum Viewer {
     /// Formatted Markdown.
     Reader,
     Web,
+    /// A presentation.
+    Slides,
+    /// Word and the like, with their formatting.
+    Document,
     Picture,
     Pages,
     /// Video and sound.
@@ -29,12 +33,14 @@ pub enum Viewer {
     Hex,
 }
 
-pub const ALL: [Viewer; 10] = [
+pub const ALL: [Viewer; 12] = [
     Viewer::Table,
     Viewer::Data,
     Viewer::Code,
     Viewer::Reader,
     Viewer::Web,
+    Viewer::Slides,
+    Viewer::Document,
     Viewer::Picture,
     Viewer::Pages,
     Viewer::Media,
@@ -50,6 +56,8 @@ impl Viewer {
             Viewer::Code => "Code",
             Viewer::Reader => "Formatted",
             Viewer::Web => "Web page",
+            Viewer::Slides => "Slides",
+            Viewer::Document => "Document",
             Viewer::Picture => "Picture",
             Viewer::Pages => "Pages",
             Viewer::Media => "Player",
@@ -87,6 +95,7 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     if web::shows(&ext) {
         out.push(Viewer::Web);
     }
+    out.extend(office::viewer(&ext).filter(|_| office::is_whole(info)));
     match info.kind {
         Kind::Table if tree && matches!(&*ext, "jsonl" | "ndjson") => out.extend([Viewer::Table, Viewer::Data]),
         Kind::Table if tree => out.extend([Viewer::Data, Viewer::Table]),
@@ -140,6 +149,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Data => data::prepare(source).map(Some),
         Viewer::Web => web::prepare(source).map(Some),
         Viewer::Media => media::prepare(source).map(Some),
+        Viewer::Slides | Viewer::Document => office::prepare(source).map(Some),
         _ => Ok(None),
     }
 }
@@ -206,6 +216,9 @@ mod tests {
         assert_eq!(of("dot.png"), [Picture, Hex]);
         assert_eq!(of("notes.md")[0], Reader);
         assert_eq!(of("raw.bin"), [Hex]);
+        assert_eq!(of("deck.pptx"), [Slides, Table, Hex]);
+        assert_eq!(of("letter.docx"), [Document, Text, Hex]);
+        assert_eq!(of("letter.rtf"), [Document, Text, Hex]);
         assert_eq!(of("list.json")[..2], [Data, Table]);
         assert_eq!(of("log.jsonl")[..2], [Table, Data]);
         assert_eq!(of("deploy.yaml")[0], Data);

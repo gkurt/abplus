@@ -1,0 +1,513 @@
+/// The outlines of Office's shapes, as SVG paths in points.
+namespace viewcore
+
+pub struct Outline {
+    priv d: str
+    /// Lines drawn over the shape, such as the rim of a can.
+    priv over: str
+    /// Has no inside to fill.
+    priv open: bool
+    /// Where text goes, as parts of the width and height cut off on each side.
+    priv inset: [f64; 4]
+}
+
+pub struct Pen { priv out: str, priv x: f64, priv y: f64 }
+
+pub fn Pen.new() -> Pen { Pen { out: "", x: 0.0, y: 0.0 } }
+
+pub fn Pen.go(mut p: Pen, how: str, x: f64, y: f64) {
+    p.out.push("${how}${dec(x)} ${dec(y)}")
+    p.x = x
+    p.y = y
+}
+
+pub fn Pen.close(mut p: Pen) { p.out.push("Z") }
+
+/// Along an ellipse with radii `rx` and `ry`, from angle `from` by `sweep`, in degrees.
+pub fn Pen.arc(mut p: Pen, rx: f64, ry: f64, from: f64, sweep: f64) {
+    if rx <= 0.0 || ry <= 0.0 || sweep == 0.0 { return }
+    let (a, whole) = (from * std.f64.PI / 180.0, std.f64.clamp(sweep, -360.0, 360.0) * std.f64.PI / 180.0)
+    let cx = p.x - rx * std.f64.cos(a)
+    let cy = p.y - ry * std.f64.sin(a)
+    // One SVG arc can't go all the way round.
+    for i in 1..=2 {
+        let b = a + whole * i.to_f64() / 2.0
+        let (x, y) = (cx + rx * std.f64.cos(b), cy + ry * std.f64.sin(b))
+        p.out.push("A${dec(rx)} ${dec(ry)} 0 0 ${if sweep > 0.0 { "1" } else { "0" }} ${dec(x)} ${dec(y)}")
+        p.x = x
+        p.y = y
+    }
+}
+
+/// A closed shape from pairs of x and y.
+priv fn polygon(points: [f64]) -> str {
+    let p = Pen.new()
+    for i in 0..points.len / 2 { p.go(if i == 0 { "M" } else { "L" }, points[i * 2], points[i * 2 + 1]) }
+    p.close()
+    p.out.clone()
+}
+
+priv fn ellipse(x: f64, y: f64, w: f64, h: f64) -> str {
+    let p = Pen.new()
+    p.go("M", x, y + h / 2.0)
+    p.arc(w / 2.0, h / 2.0, 180.0, 360.0)
+    p.close()
+    p.out.clone()
+}
+
+/// A rectangle whose corners, from the top left clockwise, are cut by these sizes: rounded, or straight when below 0.
+priv fn cornered(w: f64, h: f64, corners: [f64]) -> str {
+    let p = Pen.new()
+    let (a, b, r, l) = (magnitude(corners[0]), magnitude(corners[1]), magnitude(corners[2]), magnitude(corners[3]))
+    p.go("M", a, 0.0)
+    p.go("L", w - b, 0.0)
+    if corners[1] > 0.0 { p.arc(b, b, 270.0, 90.0) } else { p.go("L", w, b) }
+    p.go("L", w, h - r)
+    if corners[2] > 0.0 { p.arc(r, r, 0.0, 90.0) } else { p.go("L", w - r, h) }
+    p.go("L", l, h)
+    if corners[3] > 0.0 { p.arc(l, l, 90.0, 90.0) } else { p.go("L", 0.0, h - l) }
+    p.go("L", 0.0, a)
+    if corners[0] > 0.0 { p.arc(a, a, 180.0, 90.0) }
+    p.close()
+    p.out.clone()
+}
+
+/// `n` corners on an ellipse, the first one at the top. With `inner` below 1 every second one is that far in.
+priv fn star(w: f64, h: f64, n: u64, inner: f64) -> str {
+    let p = Pen.new()
+    let steps = if inner < 1.0 { n * 2 } else { n }
+    for i in 0..steps {
+        let a = i.to_f64() * 2.0 * std.f64.PI / steps.to_f64() - std.f64.HALF_PI
+        let r = if inner < 1.0 && i % 2 == 1 { inner } else { 1.0 }
+        p.go(if i == 0 { "M" } else { "L" }, w / 2.0 * (1.0 + r * std.f64.cos(a)), h / 2.0 * (1.0 + r * std.f64.sin(a)))
+    }
+    p.close()
+    p.out.clone()
+}
+
+priv fn full(d: str) -> Outline { Outline { d: d.clone(), over: "", open: false, inset: [0.0, 0.0, 0.0, 0.0] } }
+priv fn inset(d: str, l: f64, t: f64, r: f64, b: f64) -> Outline { Outline { d: d.clone(), over: "", open: false, inset: [l, t, r, b] } }
+priv fn stroke(d: str) -> Outline { Outline { d: d.clone(), over: "", open: true, inset: [0.0, 0.0, 0.0, 0.0] } }
+
+/// A shape by its name. `adj` holds the changes made with the yellow handles.
+priv fn outline(name: str, w: f64, h: f64, adj: Map<str, f64>) -> Outline {
+    let ss = std.f64.min(w, h)
+    let round = 0.1464
+    match name {
+        "roundRect" | "flowChartAlternateProcess" => {
+            let r = ss * std.f64.clamp(part_of(adj, "adj", 16_667.0), 0.0, 0.5)
+            let i = r * 0.29
+            inset(cornered(w, h, [r, r, r, r]), i / nonzero(w), i / nonzero(h), i / nonzero(w), i / nonzero(h))
+        }
+        "flowChartTerminator" => full(cornered(w, h, [ss / 2.0, ss / 2.0, ss / 2.0, ss / 2.0]))
+        "round1Rect" => full(cornered(w, h, [0.0, ss * part_of(adj, "adj", 16_667.0), 0.0, 0.0]))
+        "round2SameRect" => {
+            let (a, b) = (ss * part_of(adj, "adj1", 16_667.0), ss * part_of(adj, "adj2", 0.0))
+            full(cornered(w, h, [a, a, b, b]))
+        }
+        "round2DiagRect" => {
+            let (a, b) = (ss * part_of(adj, "adj1", 16_667.0), ss * part_of(adj, "adj2", 0.0))
+            full(cornered(w, h, [a, b, a, b]))
+        }
+        "snip1Rect" => full(cornered(w, h, [0.0, -ss * part_of(adj, "adj", 16_667.0), 0.0, 0.0]))
+        "snip2SameRect" => {
+            let (a, b) = (-ss * part_of(adj, "adj1", 16_667.0), -ss * part_of(adj, "adj2", 0.0))
+            full(cornered(w, h, [a, a, b, b]))
+        }
+        "snip2DiagRect" => {
+            let (a, b) = (-ss * part_of(adj, "adj1", 0.0), -ss * part_of(adj, "adj2", 16_667.0))
+            full(cornered(w, h, [a, b, a, b]))
+        }
+        "snipRoundRect" => full(cornered(w, h, [ss * part_of(adj, "adj1", 16_667.0), -ss * part_of(adj, "adj2", 16_667.0), 0.0, 0.0]))
+        "ellipse" | "flowChartConnector" => inset(ellipse(0.0, 0.0, w, h), round, round, round, round)
+        "triangle" | "flowChartExtract" => {
+            let a = std.f64.clamp(part_of(adj, "adj", 50_000.0), 0.0, 1.0)
+            inset(polygon([w * a, 0.0, w, h, 0.0, h]), a / 2.0, 0.5, (1.0 - a) / 2.0, 0.0)
+        }
+        "flowChartMerge" => inset(polygon([0.0, 0.0, w, 0.0, w / 2.0, h]), 0.25, 0.0, 0.25, 0.5)
+        "rtTriangle" => inset(polygon([0.0, 0.0, w, h, 0.0, h]), 0.083, 0.583, 0.417, 0.083)
+        "diamond" | "flowChartDecision" => inset(polygon([w / 2.0, 0.0, w, h / 2.0, w / 2.0, h, 0.0, h / 2.0]), 0.25, 0.25, 0.25, 0.25)
+        "parallelogram" => { let a = ss * part_of(adj, "adj", 25_000.0); let i = a / nonzero(w) / 2.0; inset(polygon([a, 0.0, w, 0.0, w - a, h, 0.0, h]), i, i, i, i) }
+        "flowChartInputOutput" => inset(polygon([w / 5.0, 0.0, w, 0.0, w * 0.8, h, 0.0, h]), 0.2, 0.0, 0.2, 0.0)
+        "trapezoid" => { let a = ss * part_of(adj, "adj", 25_000.0); let i = a / nonzero(w) / 1.5; inset(polygon([a, 0.0, w - a, 0.0, w, h, 0.0, h]), i, i, i, 0.0) }
+        "nonIsoscelesTrapezoid" => full(polygon([ss * part_of(adj, "adj1", 25_000.0), 0.0, w - ss * part_of(adj, "adj2", 25_000.0), 0.0, w, h, 0.0, h]))
+        "flowChartManualOperation" => inset(polygon([0.0, 0.0, w, 0.0, w * 0.8, h, w * 0.2, h]), 0.2, 0.0, 0.2, 0.0)
+        "flowChartManualInput" => inset(polygon([0.0, h / 5.0, w, 0.0, w, h, 0.0, h]), 0.0, 0.2, 0.0, 0.0)
+        "homePlate" | "flowChartOffpageConnector" => { let a = ss * part_of(adj, "adj", 50_000.0); inset(polygon([0.0, 0.0, w - a, 0.0, w, h / 2.0, w - a, h, 0.0, h]), 0.0, 0.0, a / nonzero(w) / 2.0, 0.0) }
+        "chevron" => { let a = ss * part_of(adj, "adj", 50_000.0); let i = a / nonzero(w); inset(polygon([0.0, 0.0, w - a, 0.0, w, h / 2.0, w - a, h, 0.0, h, a, h / 2.0]), i, 0.0, i, 0.0) }
+        "hexagon" | "flowChartPreparation" => {
+            let a = if name == "hexagon" { ss * part_of(adj, "adj", 25_000.0) } else { w / 5.0 }
+            inset(polygon([0.0, h / 2.0, a, 0.0, w - a, 0.0, w, h / 2.0, w - a, h, a, h]), 0.12, 0.12, 0.12, 0.12)
+        }
+        "octagon" | "plaque" => {
+            let a = -ss * part_of(adj, "adj", if name == "octagon" { 29_289.0 } else { 16_667.0 })
+            let i = -a / 2.0
+            inset(cornered(w, h, [a, a, a, a]), i / nonzero(w), i / nonzero(h), i / nonzero(w), i / nonzero(h))
+        }
+        "pentagon" => inset(star(w * 1.05, h * 1.105, 5, 1.0), 0.19, 0.24, 0.19, 0.0)
+        "heptagon" => inset(star(w, h, 7, 1.0), 0.12, 0.15, 0.12, 0.12)
+        "decagon" => inset(star(w, h, 10, 1.0), 0.12, 0.12, 0.12, 0.12)
+        "dodecagon" => inset(star(w, h, 12, 1.0), 0.12, 0.12, 0.12, 0.12)
+        "star4" => inset(star(w, h, 4, 2.0 * part_of(adj, "adj", 12_500.0)), 0.36, 0.36, 0.36, 0.36)
+        "star5" => inset(star(w * 1.05, h * 1.105, 5, 2.0 * part_of(adj, "adj", 19_098.0)), 0.31, 0.38, 0.31, 0.24)
+        "star6" => inset(star(w, h, 6, 2.0 * part_of(adj, "adj", 28_868.0)), 0.25, 0.25, 0.25, 0.25)
+        "star7" => inset(star(w, h, 7, 2.0 * part_of(adj, "adj", 34_601.0)), 0.25, 0.25, 0.25, 0.25)
+        "star8" | "star10" | "star12" | "star16" | "star24" | "star32" => {
+            let n = match name { "star8" => 8u64, "star10" => 10, "star12" => 12, "star16" => 16, "star24" => 24, _ => 32 }
+            inset(star(w, h, n, 2.0 * part_of(adj, "adj", if n == 10 { 42_533.0 } else { 37_500.0 })), 0.2, 0.2, 0.2, 0.2)
+        }
+        "irregularSeal1" | "irregularSeal2" => inset(star(w, h, 11, 0.62), 0.24, 0.24, 0.24, 0.24)
+        "sun" => {
+            let i = 0.29
+            inset("${star(w, h, 8, 0.6)}${ellipse(w * 0.25, h * 0.25, w / 2.0, h / 2.0)}", i, i, i, i)
+        }
+        "rightArrow" | "leftArrow" | "leftRightArrow" | "notchedRightArrow" => {
+            let half = h / 2.0 * std.f64.clamp(part_of(adj, "adj1", 50_000.0), 0.0, 1.0)
+            let head = std.f64.min(ss * part_of(adj, "adj2", 50_000.0), if name == "leftRightArrow" { w / 2.0 } else { w })
+            let (m, t, b) = (h / 2.0, h / 2.0 - half, h / 2.0 + half)
+            let side = t / nonzero(h)
+            match name {
+                "rightArrow" => inset(polygon([0.0, t, w - head, t, w - head, 0.0, w, m, w - head, h, w - head, b, 0.0, b]), 0.0, side, head / nonzero(w) / 2.0, side)
+                "leftArrow" => inset(polygon([w, t, head, t, head, 0.0, 0.0, m, head, h, head, b, w, b]), head / nonzero(w) / 2.0, side, 0.0, side)
+                "leftRightArrow" => inset(polygon([0.0, m, head, 0.0, head, t, w - head, t, w - head, 0.0, w, m, w - head, h, w - head, b, head, b, head, h]), 0.1, side, 0.1, side)
+                _ => inset(polygon([0.0, t, w - head, t, w - head, 0.0, w, m, w - head, h, w - head, b, 0.0, b, head / 2.0, m]), 0.1, side, 0.1, side)
+            }
+        }
+        "upArrow" | "downArrow" | "upDownArrow" => {
+            let half = w / 2.0 * std.f64.clamp(part_of(adj, "adj1", 50_000.0), 0.0, 1.0)
+            let head = std.f64.min(ss * part_of(adj, "adj2", 50_000.0), if name == "upDownArrow" { h / 2.0 } else { h })
+            let (m, l, r) = (w / 2.0, w / 2.0 - half, w / 2.0 + half)
+            let side = l / nonzero(w)
+            match name {
+                "upArrow" => inset(polygon([l, h, l, head, 0.0, head, m, 0.0, w, head, r, head, r, h]), side, head / nonzero(h) / 2.0, side, 0.0)
+                "downArrow" => inset(polygon([l, 0.0, l, h - head, 0.0, h - head, m, h, w, h - head, r, h - head, r, 0.0]), side, 0.0, side, head / nonzero(h) / 2.0)
+                _ => inset(polygon([m, 0.0, w, head, r, head, r, h - head, w, h - head, m, h, 0.0, h - head, l, h - head, l, head, 0.0, head]), side, 0.1, side, 0.1)
+            }
+        }
+        "quadArrow" => {
+            let (t, a, k) = (ss * part_of(adj, "adj1", 22_500.0) / 2.0, ss * part_of(adj, "adj2", 22_500.0), ss * part_of(adj, "adj3", 22_500.0))
+            let (x, y) = (w / 2.0, h / 2.0)
+            full(polygon([0.0, y, k, y - a, k, y - t, x - t, y - t, x - t, k, x - a, k, x, 0.0, x + a, k, x + t, k, x + t, y - t, w - k, y - t, w - k, y - a, w, y
+                w - k, y + a, w - k, y + t, x + t, y + t, x + t, h - k, x + a, h - k, x, h, x - a, h - k, x - t, h - k, x - t, y + t, k, y + t, k, y + a]))
+        }
+        "bentUpArrow" => {
+            let t = ss * part_of(adj, "adj1", 25_000.0)
+            let a = ss * part_of(adj, "adj2", 25_000.0)
+            let k = ss * part_of(adj, "adj3", 25_000.0)
+            full(polygon([0.0, h - t, w - a - t / 2.0, h - t, w - a - t / 2.0, k, w - a * 2.0, k, w - a, 0.0, w, k, w - a + t / 2.0, k, w - a + t / 2.0, h, 0.0, h]))
+        }
+        "bentArrow" => {
+            let t = ss * part_of(adj, "adj1", 25_000.0)
+            let a = ss * part_of(adj, "adj2", 25_000.0)
+            let k = ss * part_of(adj, "adj3", 25_000.0)
+            let c = ss * part_of(adj, "adj4", 43_750.0)
+            let p = Pen.new()
+            p.go("M", 0.0, h)
+            p.go("L", 0.0, a - t / 2.0 + c)
+            p.arc(c, c, 180.0, 90.0)
+            p.go("L", w - k, a - t / 2.0)
+            p.go("L", w - k, 0.0)
+            p.go("L", w, a)
+            p.go("L", w - k, a * 2.0)
+            p.go("L", w - k, a + t / 2.0)
+            let i = std.f64.max(c - t, 0.0)
+            p.go("L", t + i, a + t / 2.0)
+            p.arc(i, i, 270.0, -90.0)
+            p.go("L", t, h)
+            p.close()
+            full(p.out)
+        }
+        "plus" | "mathPlus" => {
+            let (x, y, a, b) = if name == "plus" { let c = ss * part_of(adj, "adj", 25_000.0); (0.0f64, 0.0f64, c, c) } else {
+                let half = ss * part_of(adj, "adj1", 23_520.0) / 2.0
+                (w * 0.1325, h * 0.1325, w / 2.0 - half, h / 2.0 - half)
+            }
+            full(polygon([a, y, w - a, y, w - a, b, w - x, b, w - x, h - b, w - a, h - b, w - a, h - y, a, h - y, a, h - b, x, h - b, x, b, a, b]))
+        }
+        "mathMinus" => { let t = h * part_of(adj, "adj1", 23_520.0) / 2.0; full(polygon([w * 0.1325, h / 2.0 - t, w * 0.8675, h / 2.0 - t, w * 0.8675, h / 2.0 + t, w * 0.1325, h / 2.0 + t])) }
+        "mathEqual" => {
+            let t = h * part_of(adj, "adj1", 23_520.0)
+            let g = h * part_of(adj, "adj2", 11_760.0) / 2.0
+            let (l, r, m) = (w * 0.1325, w * 0.8675, h / 2.0)
+            full("${polygon([l, m - g - t, r, m - g - t, r, m - g, l, m - g])}${polygon([l, m + g, r, m + g, r, m + g + t, l, m + g + t])}")
+        }
+        "mathMultiply" => {
+            let t = ss * part_of(adj, "adj1", 23_520.0) * 0.7071
+            let (l, r, u, b, x, y) = (w * 0.2, w * 0.8, h * 0.2, h * 0.8, w / 2.0, h / 2.0)
+            let k = t / 2.0
+            full(polygon([l, u + k, l + k, u, x, y - k, r - k, u, r, u + k, x + k, y, r, b - k, r - k, b, x, y + k, l + k, b, l, b - k, x - k, y]))
+        }
+        "donut" => {
+            let a = ss * std.f64.clamp(part_of(adj, "adj", 25_000.0), 0.0, 0.5)
+            inset("${ellipse(0.0, 0.0, w, h)}${ellipse(a, a, w - a * 2.0, h - a * 2.0)}", round, round, round, round)
+        }
+        "noSmoking" => {
+            let a = ss * std.f64.clamp(part_of(adj, "adj", 18_750.0), 0.0, 0.5)
+            let k = a * 0.35
+            full("${ellipse(0.0, 0.0, w, h)}${ellipse(a, a, w - a * 2.0, h - a * 2.0)}${polygon([w * 0.2 + k, h * 0.2 - k, w * 0.8 + k, h * 0.8 - k, w * 0.8 - k, h * 0.8 + k, w * 0.2 - k, h * 0.2 + k])}")
+        }
+        "frame" => { let a = ss * part_of(adj, "adj1", 12_500.0); let (i, j) = (a / nonzero(w), a / nonzero(h)); inset("${polygon([0.0, 0.0, w, 0.0, w, h, 0.0, h])}${polygon([a, a, a, h - a, w - a, h - a, w - a, a])}", i, j, i, j) }
+        "halfFrame" => { let (a, b) = (ss * part_of(adj, "adj1", 33_333.0), ss * part_of(adj, "adj2", 33_333.0)); full(polygon([0.0, 0.0, w, 0.0, w - a, a, b, a, b, h - b, 0.0, h])) }
+        "corner" => { let (a, b) = (ss * part_of(adj, "adj1", 50_000.0), ss * part_of(adj, "adj2", 50_000.0)); full(polygon([0.0, 0.0, b, 0.0, b, h - a, w, h - a, w, h, 0.0, h])) }
+        "pie" | "chord" | "arc" | "blockArc" => {
+            let from = (adj.lookup("adj1") ?? (match name { "pie" => 0.0, "chord" => 2_700_000.0, "arc" => 16_200_000.0, _ => 10_800_000.0 })) / 60_000.0
+            let to = (adj.lookup("adj2") ?? (match name { "pie" | "chord" => 16_200_000.0, _ => 0.0 })) / 60_000.0
+            let sweep = std.f64.rem_euclid(to - from, 360.0)
+            let p = Pen.new()
+            let a = from * std.f64.PI / 180.0
+            p.go("M", w / 2.0 * (1.0 + std.f64.cos(a)), h / 2.0 * (1.0 + std.f64.sin(a)))
+            p.arc(w / 2.0, h / 2.0, from, if sweep == 0.0 { 360.0 } else { sweep })
+            if name == "arc" { return stroke(p.out) }
+            if name == "pie" { p.go("L", w / 2.0, h / 2.0) }
+            if name == "blockArc" {
+                let t = ss * std.f64.clamp(part_of(adj, "adj3", 25_000.0), 0.0, 0.5)
+                let b = to * std.f64.PI / 180.0
+                p.go("L", w / 2.0 + (w / 2.0 - t) * std.f64.cos(b), h / 2.0 + (h / 2.0 - t) * std.f64.sin(b))
+                p.arc(w / 2.0 - t, h / 2.0 - t, to, if sweep == 0.0 { -360.0 } else { -sweep })
+            }
+            p.close()
+            full(p.out)
+        }
+        "can" | "flowChartMagneticDisk" => {
+            let a = ss * std.f64.clamp(part_of(adj, "adj", 25_000.0), 0.0, 0.5)
+            let p = Pen.new()
+            p.go("M", 0.0, a / 2.0)
+            p.arc(w / 2.0, a / 2.0, 180.0, 180.0)
+            p.go("L", w, h - a / 2.0)
+            p.arc(w / 2.0, a / 2.0, 0.0, 180.0)
+            p.close()
+            let rim = Pen.new()
+            rim.go("M", w, a / 2.0)
+            rim.arc(w / 2.0, a / 2.0, 0.0, 180.0)
+            let o = inset(p.out, 0.0, a / nonzero(h), 0.0, a / nonzero(h) / 2.0)
+            o.over = rim.out.clone()
+            o
+        }
+        "cube" => {
+            let a = ss * part_of(adj, "adj", 25_000.0)
+            let o = inset(polygon([0.0, a, a, 0.0, w, 0.0, w, h - a, w - a, h, 0.0, h]), 0.0, a / nonzero(h), a / nonzero(w), 0.0)
+            o.over = "M0 ${dec(a)}L${dec(w - a)} ${dec(a)}L${dec(w - a)} ${dec(h)}M${dec(w - a)} ${dec(a)}L${dec(w)} 0"
+            o
+        }
+        "bevel" => {
+            let a = ss * part_of(adj, "adj", 12_500.0)
+            let o = inset(polygon([0.0, 0.0, w, 0.0, w, h, 0.0, h]), a / nonzero(w), a / nonzero(h), a / nonzero(w), a / nonzero(h))
+            o.over = "${polygon([a, a, w - a, a, w - a, h - a, a, h - a])}M0 0L${dec(a)} ${dec(a)}M${dec(w)} 0L${dec(w - a)} ${dec(a)}M${dec(w)} ${dec(h)}L${dec(w - a)} ${dec(h - a)}M0 ${dec(h)}L${dec(a)} ${dec(h - a)}"
+            o
+        }
+        "foldedCorner" => {
+            let a = ss * part_of(adj, "adj", 16_667.0)
+            let o = inset(polygon([0.0, 0.0, w, 0.0, w, h - a, w - a, h, 0.0, h]), 0.0, 0.0, 0.0, a / nonzero(h))
+            o.over = polygon([w - a, h, w - a * 0.8, h - a * 0.8, w, h - a])
+            o
+        }
+        "flowChartPredefinedProcess" => {
+            let o = inset(polygon([0.0, 0.0, w, 0.0, w, h, 0.0, h]), 0.125, 0.0, 0.125, 0.0)
+            o.over = "M${dec(w / 8.0)} 0V${dec(h)}M${dec(w * 0.875)} 0V${dec(h)}"
+            o
+        }
+        "flowChartDocument" | "wave" => {
+            let (a, x3, x6) = (h * 0.14, w / 3.0, w * 2.0 / 3.0)
+            let top = if name == "wave" { "M0 ${dec(a)}C${dec(x3)} ${dec(-a)} ${dec(x6)} ${dec(a * 3.0)} ${dec(w)} ${dec(a)}" } else { "M0 0H${dec(w)}" }
+            inset("${top}V${dec(h - a)}C${dec(x6)} ${dec(h - a * 3.0)} ${dec(x3)} ${dec(h + a)} 0 ${dec(h - a)}Z", 0.0, if name == "wave" { 0.2 } else { 0.0 }, 0.0, 0.2)
+        }
+        "flowChartDelay" => inset("M0 0H${dec(w / 2.0)}A${dec(w / 2.0)} ${dec(h / 2.0)} 0 0 1 ${dec(w / 2.0)} ${dec(h)}H0Z", 0.0, round, round, round)
+        "teardrop" => inset("M0 ${dec(h / 2.0)}A${dec(w / 2.0)} ${dec(h / 2.0)} 0 0 1 ${dec(w / 2.0)} 0H${dec(w)}V${dec(h / 2.0)}A${dec(w / 2.0)} ${dec(h / 2.0)} 0 1 1 0 ${dec(h / 2.0)}Z", round, round, round, round)
+        "moon" => full("M${dec(w)} 0A${dec(w)} ${dec(h / 2.0)} 0 0 0 ${dec(w)} ${dec(h)}A${dec(w * 0.7)} ${dec(h * 0.58)} 0 0 1 ${dec(w)} 0Z")
+        "heart" => inset(scaled("M50 25C70 -20 145 25 50 100C-45 25 30 -20 50 25Z", w, h), 0.17, 0.25, 0.17, 0.33)
+        "lightningBolt" => full(scaled("M39 0L59 28L51 31L76 56L67 60L100 100L46 69L54 64L23 45L35 39L0 18Z", w, h))
+        "cloud" | "cloudCallout" => {
+            let d = scaled("M9 63C-1 60 -2 44 8 38C6 22 21 10 33 17C39 5 53 3 58 10C66 -1 81 1 84 13C94 15 98 27 94 36C103 46 100 62 89 67C88 79 76 86 66 82C60 98 42 101 37 90C27 96 13 91 12 80C4 80 2 69 9 63Z", w, h)
+            inset(d, 0.13, 0.17, 0.13, 0.2)
+        }
+        "wedgeRectCallout" | "wedgeRoundRectCallout" | "wedgeEllipseCallout" | "borderCallout1" => callout(name, w, h, adj)
+        "leftBracket" => stroke("M${dec(w)} 0A${dec(w)} ${dec(std.f64.min(w, h / 2.0))} 0 0 0 0 ${dec(std.f64.min(w, h / 2.0))}V${dec(h - std.f64.min(w, h / 2.0))}A${dec(w)} ${dec(std.f64.min(w, h / 2.0))} 0 0 0 ${dec(w)} ${dec(h)}")
+        "rightBracket" => stroke("M0 0A${dec(w)} ${dec(std.f64.min(w, h / 2.0))} 0 0 1 ${dec(w)} ${dec(std.f64.min(w, h / 2.0))}V${dec(h - std.f64.min(w, h / 2.0))}A${dec(w)} ${dec(std.f64.min(w, h / 2.0))} 0 0 1 0 ${dec(h)}")
+        "leftBrace" => stroke(brace(w, 0.0, h, part_of(adj, "adj2", 50_000.0)))
+        "rightBrace" => stroke(brace(0.0, w, h, part_of(adj, "adj2", 50_000.0)))
+        "bracketPair" | "bracePair" => {
+            let r = ss * part_of(adj, "adj", 16_667.0)
+            let c = "${dec(r)} ${dec(r)} 0 0 0"
+            let o = stroke("M${dec(r)} 0A${c} 0 ${dec(r)}V${dec(h - r)}A${c} ${dec(r)} ${dec(h)}M${dec(w - r)} ${dec(h)}A${c} ${dec(w)} ${dec(h - r)}V${dec(r)}A${c} ${dec(w - r)} 0")
+            o.inset = [0.05, 0.05, 0.05, 0.05]
+            o
+        }
+        "line" | "straightConnector1" => stroke("M0 0L${dec(w)} ${dec(h)}")
+        "bentConnector2" => stroke("M0 0H${dec(w)}V${dec(h)}")
+        "bentConnector3" => { let a = w * part_of(adj, "adj1", 50_000.0); stroke("M0 0H${dec(a)}V${dec(h)}H${dec(w)}") }
+        "bentConnector4" => { let (a, b) = (w * part_of(adj, "adj1", 50_000.0), h * part_of(adj, "adj2", 50_000.0)); stroke("M0 0H${dec(a)}V${dec(b)}H${dec(w)}V${dec(h)}") }
+        "bentConnector5" => { let (a, b, c) = (w * part_of(adj, "adj1", 50_000.0), h * part_of(adj, "adj2", 50_000.0), w * part_of(adj, "adj3", 50_000.0)); stroke("M0 0H${dec(a)}V${dec(b)}H${dec(c)}V${dec(h)}H${dec(w)}") }
+        "curvedConnector2" => stroke("M0 0C${dec(w / 2.0)} 0 ${dec(w)} ${dec(h / 2.0)} ${dec(w)} ${dec(h)}")
+        "curvedConnector3" | "curvedConnector4" | "curvedConnector5" => {
+            let a = w * part_of(adj, "adj1", 50_000.0)
+            stroke("M0 0C${dec(a / 2.0)} 0 ${dec(a)} ${dec(h / 4.0)} ${dec(a)} ${dec(h / 2.0)}S${dec((a + w) / 2.0)} ${dec(h)} ${dec(w)} ${dec(h)}")
+        }
+        _ => full(polygon([0.0, 0.0, w, 0.0, w, h, 0.0, h]))
+    }
+}
+
+priv fn magnitude(n: f64) -> f64 { if n < 0.0 { -n } else { n } }
+
+priv fn nonzero(n: f64) -> f64 { if n < 0.001 { 0.001 } else { n } }
+
+priv fn part_of(adj: Map<str, f64>, name: str, usual: f64) -> f64 { (adj.lookup(name) ?? usual) / 100_000.0 }
+
+priv fn brace(from: f64, to: f64, h: f64, at: f64) -> str {
+    let (m, y, k) = ((from + to) / 2.0, h * at, std.f64.min(std.f64.max(from, to), h / 4.0))
+    "M${dec(from)} 0Q${dec(m)} 0 ${dec(m)} ${dec(k)}V${dec(y - k)}Q${dec(m)} ${dec(y)} ${dec(to)} ${dec(y)}Q${dec(m)} ${dec(y)} ${dec(m)} ${dec(y + k)}V${dec(h - k)}Q${dec(m)} ${dec(h)} ${dec(from)} ${dec(h)}"
+}
+
+/// A path drawn on a square of 100, at another size. Its letters are followed by pairs of numbers.
+priv fn scaled(d: str, w: f64, h: f64) -> str {
+    let out = ""
+    let i = 0u64
+    let across = true
+    while i < d.len() {
+        let c = d.byte(i)
+        if (c >= '0' && c <= '9') || c == '-' {
+            let from = i
+            i += 1
+            while i < d.len() && d.byte(i) >= '0' && d.byte(i) <= '9' { i += 1 }
+            let n = std.num.parse_f64(d[from..i]) ?? 0.0
+            out.push(dec(n / 100.0 * (if across { w } else { h })))
+            out.push(" ")
+            across = !across
+        } else {
+            if c != ' ' { out.push(d[i..i + 1]) }
+            i += 1
+        }
+    }
+    out
+}
+
+/// A box with a point that leads to what it is about.
+priv fn callout(name: str, w: f64, h: f64, adj: Map<str, f64>) -> Outline {
+    let (dx, dy) = (part_of(adj, "adj1", -20_833.0), part_of(adj, "adj2", 62_500.0))
+    let (x, y) = (w * (0.5 + dx), h * (0.5 + dy))
+    if name == "wedgeEllipseCallout" {
+        let a = std.f64.atan2(dy * h * w / nonzero(h), dx * w) * 180.0 / std.f64.PI
+        let from = (a + 11.0) * std.f64.PI / 180.0
+        let p = Pen.new()
+        p.go("M", x, y)
+        p.go("L", w / 2.0 * (1.0 + std.f64.cos(from)), h / 2.0 * (1.0 + std.f64.sin(from)))
+        p.arc(w / 2.0, h / 2.0, a + 11.0, 338.0)
+        p.close()
+        return inset(p.out, 0.1464, 0.1464, 0.1464, 0.1464)
+    }
+    let r = if name == "wedgeRoundRectCallout" { std.f64.min(w, h) * part_of(adj, "adj3", 16_667.0) } else { 0.0 }
+    // The point starts from the side it is nearest to, on the half that it leans to.
+    let tall = magnitude(dy) >= magnitude(dx)
+    let (l1, l2) = if dx < 0.0 { (w / 6.0, w * 5.0 / 12.0) } else { (w * 7.0 / 12.0, w * 5.0 / 6.0) }
+    let (t1, t2) = if dy < 0.0 { (h / 6.0, h * 5.0 / 12.0) } else { (h * 7.0 / 12.0, h * 5.0 / 6.0) }
+    let p = Pen.new()
+    p.go("M", r, 0.0)
+    if tall && dy < 0.0 { p.go("L", l1, 0.0); p.go("L", x, y); p.go("L", l2, 0.0) }
+    p.go("L", w - r, 0.0)
+    p.arc(r, r, 270.0, 90.0)
+    if !tall && dx >= 0.0 { p.go("L", w, t1); p.go("L", x, y); p.go("L", w, t2) }
+    p.go("L", w, h - r)
+    p.arc(r, r, 0.0, 90.0)
+    if tall && dy >= 0.0 { p.go("L", l2, h); p.go("L", x, y); p.go("L", l1, h) }
+    p.go("L", r, h)
+    p.arc(r, r, 90.0, 90.0)
+    if !tall && dx < 0.0 { p.go("L", 0.0, t2); p.go("L", x, y); p.go("L", 0.0, t1) }
+    p.go("L", 0.0, r)
+    p.arc(r, r, 180.0, 90.0)
+    p.close()
+    full(p.out)
+}
+
+// Shapes drawn by hand ---------------------------------------------------------------------------
+
+/// Reads a `custGeom`: paths whose points can be formulas.
+priv fn custom_outline(x: Xml, e: u64, w: f64, h: f64, adj: Map<str, f64>) -> Outline {
+    // Formulas are in the units of the file, 12,700 to the point.
+    let (we, he) = (w * 12_700.0, h * 12_700.0)
+    let ss = std.f64.min(we, he)
+    let names: Map<str, f64> = Map.new()
+    for (n, v) in [
+        ("w", we), ("h", he), ("l", 0.0), ("t", 0.0), ("r", we), ("b", he), ("hc", we / 2.0), ("vc", he / 2.0), ("ss", ss), ("ls", std.f64.max(we, he))
+        ("wd2", we / 2.0), ("wd3", we / 3.0), ("wd4", we / 4.0), ("wd5", we / 5.0), ("wd6", we / 6.0), ("wd8", we / 8.0), ("wd10", we / 10.0), ("wd32", we / 32.0)
+        ("hd2", he / 2.0), ("hd3", he / 3.0), ("hd4", he / 4.0), ("hd5", he / 5.0), ("hd6", he / 6.0), ("hd8", he / 8.0), ("ssd2", ss / 2.0), ("ssd4", ss / 4.0)
+        ("ssd6", ss / 6.0), ("ssd8", ss / 8.0), ("ssd16", ss / 16.0), ("ssd32", ss / 32.0), ("cd2", 10_800_000.0), ("cd4", 5_400_000.0), ("cd8", 2_700_000.0), ("3cd4", 16_200_000.0)
+    ] { names.insert(n.clone(), v) }
+    for list in ["avLst", "gdLst"] {
+        for g in x.kids(x.kid(e, list)) {
+            let name = x.attr(g, "name")
+            names.insert(name.clone(), if list == "avLst" && adj.contains(name) { adj.lookup(name) ?? 0.0 } else { formula(names, x.attr(g, "fmla")) })
+        }
+    }
+    let p = Pen.new()
+    let filled = false
+    for path in x.kids(x.kid(e, "pathLst")) {
+        let (pw, ph) = (x.num(path, "w") ?? 0.0, x.num(path, "h") ?? 0.0)
+        let sx = if pw > 0.0 { w / pw } else { 1.0 / 12_700.0 }
+        let sy = if ph > 0.0 { h / ph } else { 1.0 / 12_700.0 }
+        if x.attr(path, "fill") != "none" { filled = true }
+        for step in x.kids(path) {
+            let pts: Vec<f64> = []
+            for pt in x.kids(step) {
+                if !x.is(pt, "pt") { continue }
+                pts.push(value(names, x.attr(pt, "x")) * sx)
+                pts.push(value(names, x.attr(pt, "y")) * sy)
+            }
+            let how = match std.text.from_utf8_lossy(x.name(step)) {
+                "moveTo" if pts.len() == 2 => "M"
+                "lnTo" if pts.len() == 2 => "L"
+                "cubicBezTo" if pts.len() == 6 => "C"
+                "quadBezTo" if pts.len() == 4 => "Q"
+                "close" => { p.close(); continue }
+                "arcTo" => {
+                    let from = value(names, x.attr(step, "stAng")) / 60_000.0
+                    p.arc(value(names, x.attr(step, "wR")) * sx, value(names, x.attr(step, "hR")) * sy, from, value(names, x.attr(step, "swAng")) / 60_000.0)
+                    continue
+                }
+                _ => continue
+            }
+            p.out.push(how)
+            for i in 0..pts.len() / 2 {
+                p.out.push("${dec(pts[i * 2])} ${dec(pts[i * 2 + 1])} ")
+                p.x = pts[i * 2]
+                p.y = pts[i * 2 + 1]
+            }
+        }
+    }
+    if p.out == "" { return outline("rect", w, h, adj) }
+    if filled { full(p.out) } else { stroke(p.out) }
+}
+
+/// The number, or the guide with that name.
+priv fn value(names: Map<str, f64>, s: str) -> f64 {
+    if names.lookup(s) is .Some(v) { return v }
+    amount(std.bytes.of_str(s)) ?? 0.0
+}
+
+priv fn formula(names: Map<str, f64>, f: str) -> f64 {
+    let w = f.trim().split(" ")
+    let n: Vec<f64> = []
+    for i in 1..std.num.max(w.len(), 1) { n.push(value(names, w[i])) }
+    while n.len() < 3 { n.push(0.0) }
+    let (a, b, c) = (n[0], n[1], n[2])
+    let angle = std.f64.PI / 10_800_000.0
+    let v = match w[0] {
+        "val" => a
+        "*/" => if c == 0.0 { 0.0 } else { a * b / c }
+        "+-" => a + b - c
+        "+/" => if c == 0.0 { 0.0 } else { (a + b) / c }
+        "?:" => if a > 0.0 { b } else { c }
+        "abs" => magnitude(a)
+        "min" => std.f64.min(a, b)
+        "max" => std.f64.max(a, b)
+        "pin" => std.f64.max(a, std.f64.min(b, c))
+        "mod" => std.f64.sqrt(a * a + b * b + c * c)
+        "sqrt" => std.f64.sqrt(std.f64.max(a, 0.0))
+        "sin" => a * std.f64.sin(b * angle)
+        "cos" => a * std.f64.cos(b * angle)
+        "tan" => a * std.f64.sin(b * angle) / (if std.f64.cos(b * angle) == 0.0 { 1.0 } else { std.f64.cos(b * angle) })
+        "at2" => std.f64.atan2(b, a) / angle
+        "cat2" => a * std.f64.cos(std.f64.atan2(c, b))
+        "sat2" => a * std.f64.sin(std.f64.atan2(c, b))
+        _ => 0.0
+    }
+    if std.f64.is_finite(v) { v } else { 0.0 }
+}

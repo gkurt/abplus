@@ -122,7 +122,7 @@ pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
     opts.max_entries = 1_000_000
     let archive = try { zip.Archive.from_bytes_with(file, opts)? } catch { e => { return damaged(file, "ZIP", std.text.show(e)) } }
     match extension(name) {
-        "docx" => return plain(.ForeignText, "Word", .Nothing)
+        "docx" | "docm" | "dotx" | "dotm" => return plain(.ForeignText, "Word", .Nothing)
         "odt" => return plain(.ForeignText, "OpenDocument text", .Nothing)
         _ => {}
     }
@@ -137,7 +137,7 @@ pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
         grid.text("${e.uncompressed_size}")
         grid.text("${e.raw_compressed.len()}")
     }
-    grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
+    grid.finish(if is_presentation(name) { "PowerPoint" } else { "ZIP archive" }, ["Name", "Size#", "Compressed#"])
 }
 
 // Parquet ----------------------------------------------------------------------------------------

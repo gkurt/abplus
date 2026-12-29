@@ -8,6 +8,7 @@ mod files;
 mod icons;
 mod load;
 mod media;
+mod office;
 mod openin;
 mod pane;
 mod preferences;

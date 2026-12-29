@@ -34,6 +34,10 @@ pub fn open_as_text(file: [u8], name: str) -> Doc {
     plain(.Text, text_format(extension(name)), .Lines { starts: line_starts(file) })
 }
 
+pub fn is_presentation(name: str) -> bool {
+    match extension(name) { "pptx" | "ppsx" | "potx" | "pptm" | "ppsm" | "potm" => true, _ => false }
+}
+
 pub fn open_as_hex(file: [u8]) -> Doc { plain(.Text, "Hex", .Hex) }
 
 priv fn open_text(file: [u8], name: str) -> Doc {

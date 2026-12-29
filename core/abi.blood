@@ -150,3 +150,53 @@ pub fn ev_tree_take(tree: u64, mut nodes: [Node], mut marks: [Mark], mut extra: 
     let _ = std.slice.copy_from(mut marks, t.marks.view_of())
     let _ = std.slice.copy_bytes(mut extra, t.extra.view_of())
 }
+
+// Word and PowerPoint ----------------------------------------------------------------------------
+
+/// Turns a document into HTML. `ev_office_take` or `ev_office_close` frees it.
+@export("ev_office")
+pub fn ev_office(file: [u8], name: [u8]) -> u64 {
+    std.hot.box_new_shared<Vec<u8>>(packed_office(file, std.text.from_utf8_lossy(name)))
+}
+
+@export("ev_office_close")
+pub fn ev_office_close(doc: u64) { let _ = std.hot.try_box_drop<Vec<u8>>(doc) }
+
+/// How many bytes `ev_office_take` needs.
+@export("ev_office_size")
+pub fn ev_office_size(doc: u64) -> u64 { std.hot.with_box<Vec<u8>, u64>(doc, { b => b.len() }) }
+
+/// The error, a note, the styles, the size in points, whether these are slides, the pages, and the pictures.
+@export("ev_office_take")
+pub fn ev_office_take(doc: u64, mut out: [u8]) {
+    let b = std.hot.box_into_inner<Vec<u8>>(doc)
+    let _ = std.slice.copy_bytes(mut out, b)
+}
+
+priv fn packed_office(file: [u8], name: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let slides = is_presentation(name)
+    let o = try { if slides { open_slides(file)? } else { open_word(file)? } } catch { OfficeError.Bad(why) => {
+        put(mut b, std.bytes.of_str(why))
+        return std.bytes.Bytes.into_vec(move b)
+    } }
+    put(mut b, std.bytes.of_str(""))
+    put(mut b, std.bytes.of_str(o.note))
+    put(mut b, std.bytes.of_str(o.css()))
+    b.push_u32_le(o.width.to_u32())
+    b.push_u32_le(o.height.to_u32())
+    b.push_byte(if slides { 1 } else { 0 })
+    b.push_u32_le(o.pages.len().to_u32())
+    for page in o.pages {
+        put(mut b, std.bytes.of_str(page.title))
+        put(mut b, std.bytes.of_str(page.notes))
+        b.push_byte(if page.hidden { 1 } else { 0 })
+        put(mut b, page.html)
+    }
+    b.push_u32_le(o.pieces.len().to_u32())
+    for piece in o.pieces {
+        put(mut b, std.bytes.of_str(piece.mime))
+        put(mut b, piece.bytes)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}

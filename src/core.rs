@@ -21,6 +21,9 @@ unsafe extern "C" {
     fn ev_tree_info(tree: u64, out: *mut u8, out_len: usize) -> u64;
     #[allow(clippy::too_many_arguments)]
     fn ev_tree_take(tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize);
+    fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
+    fn ev_office_size(doc: u64) -> u64;
+    fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -346,6 +349,52 @@ impl Tree {
     pub fn mark<'a>(&'a self, text: &'a [u8], i: usize) -> Option<&'a [u8]> {
         let at = self.marks.binary_search_by_key(&(i as u32), |m| m.node).ok()?;
         Some(self.at(text, self.marks[at].at, self.marks[at].len))
+    }
+}
+
+pub struct OfficePage {
+    pub title: String,
+    pub notes: String,
+    pub hidden: bool,
+    pub html: String,
+}
+
+/// A presentation or a Word document as HTML. Its pictures are `p0`, `p1` and so on in there.
+pub struct Office {
+    pub note: String,
+    pub css: String,
+    /// Of a slide or a page, in points.
+    pub width: u32,
+    pub height: u32,
+    pub slides: bool,
+    /// One for each slide, or a single one.
+    pub pages: Vec<OfficePage>,
+    pub pictures: Vec<(String, Vec<u8>)>,
+}
+
+impl Office {
+    pub fn read(file: &[u8], name: &str) -> Result<Office, String> {
+        let handle = unsafe { ev_office(file.as_ptr(), file.len(), name.as_ptr(), name.len()) };
+        trapped()?;
+        let mut packed = vec![0; unsafe { ev_office_size(handle) } as usize];
+        unsafe { ev_office_take(handle, packed.as_mut_ptr(), packed.len()) };
+        trapped()?;
+        let mut r = Reader(&packed);
+        let error = r.text();
+        if !error.is_empty() {
+            return Err(error);
+        }
+        let (note, css) = (r.text(), r.text());
+        let (width, height, slides) = (r.u32(), r.u32(), r.byte() != 0);
+        let pages = (0..r.u32()).map(|_| OfficePage { title: r.text(), notes: r.text(), hidden: r.byte() != 0, html: r.text() }).collect();
+        let pictures = (0..r.u32())
+            .map(|_| {
+                let mime = r.text();
+                let size = r.u32() as usize;
+                (mime, r.take(size).to_vec())
+            })
+            .collect();
+        Ok(Office { note, css, width, height, slides, pages, pictures })
     }
 }
 
