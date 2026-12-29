@@ -34,6 +34,7 @@ fields. Cmd-F filters, Cmd-] and Cmd-[ go to the next and previous file in the f
   `formats.blood` and `workbook.blood` are the other readers, `query.blood` filters and sorts, and
   `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
+- `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.
