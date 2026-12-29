@@ -176,7 +176,7 @@ enum Playable {
     InWebKit,
 }
 
-const ELSEWHERE: &str = "Hex shows its bytes, and “Open in” can hand it to a player such as IINA or VLC.";
+const ELSEWHERE: &str = "Open it in another player such as IINA or VLC, or view its bytes with Hex.";
 
 /// Works out whether macOS can play the file. The error is a whole message for the panel.
 fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
@@ -507,7 +507,8 @@ impl Body for Playing {
             return trouble(&format!("This file can't play: {e}"), k);
         }
         let id = pane.id;
-        if self.clip.is_audio() { self.sound(id, k) } else { self.video(id, k) }
+        let beside = pane.open.as_ref().map_or([false; 2], |o| o.beside);
+        if self.clip.is_audio() { self.sound(id, beside, k) } else { self.video(id, beside, k) }
     }
 
     fn summary(&self) -> String {
@@ -599,13 +600,14 @@ impl State {
 }
 
 /// The button for the video or sound before or after this one in its folder.
-pub fn another(id: PaneId, name: &str, by: isize, k: &Kit) -> El {
+pub fn another(id: PaneId, name: &str, by: isize, there: bool, k: &Kit) -> El {
     let what = if is_sound(name) { "sound" } else { "video" };
     let (glyph, way, key) = if by < 0 { (&PREVIOUS, "Previous", "P") } else { (&NEXT, "Next", "N") };
     IconButton::new(glyph)
         .variant(IconButtonVariant::Ghost)
         .help(format!("{way} {what} in the folder"))
         .shortcut(key)
+        .disabled(!there)
         .on_press(move |s: &mut State| s.play_another(id, by))
         .build(k)
         .key(format!("another{by}"))
@@ -614,7 +616,8 @@ pub fn another(id: PaneId, name: &str, by: isize, k: &Kit) -> El {
 /// Both of them, for a player without buttons of ours.
 pub fn others(pane: &Pane, k: &Kit) -> Vec<El> {
     let name = pane.path().map(|p| file_name(p)).unwrap_or_default();
-    [-1, 1].map(|by| another(pane.id, &name, by, k)).into()
+    let beside = pane.open.as_ref().map_or([false; 2], |o| o.beside);
+    [-1, 1].map(|by| another(pane.id, &name, by, beside[usize::from(by > 0)], k)).into()
 }
 
 /// Runs `f` on the player of a panel.
@@ -632,7 +635,7 @@ impl Playing {
         if self.clip.muted() { 0.0 } else { self.clip.volume() }
     }
 
-    fn video(&self, id: PaneId, k: &Kit) -> El {
+    fn video(&self, id: PaneId, beside: [bool; 2], k: &Kit) -> El {
         let mut picture = el()
             .key("picture")
             .label(if self.clip.is_playing() { "Pause" } else { "Play" })
@@ -666,11 +669,11 @@ impl Playing {
                 .gap(2.0)
                 .fill(k.c.page)
                 .child(self.scrub_bar(id, 22.0, k))
-                .child(self.buttons(id, k)),
+                .child(self.buttons(id, beside, k)),
         )
     }
 
-    fn sound(&self, id: PaneId, k: &Kit) -> El {
+    fn sound(&self, id: PaneId, beside: [bool; 2], k: &Kit) -> El {
         let tall = if self.wave.is_some() { 96.0 } else { 28.0 };
         col().key("sound").w_full().grow(1.0).min_h(0.0).center().px(24.0).fill(k.c.bg_base).child(
             col()
@@ -691,23 +694,23 @@ impl Playing {
                         ),
                 )
                 .child(self.scrub_bar(id, tall, k))
-                .child(self.buttons(id, k)),
+                .child(self.buttons(id, beside, k)),
         )
     }
 
-    fn buttons(&self, id: PaneId, k: &Kit) -> El {
+    fn buttons(&self, id: PaneId, [before, after]: [bool; 2], k: &Kit) -> El {
         let width = self.width.get();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         let playing = self.clip.is_playing();
         let mut out = row().key("buttons").w_full().h(32.0).gap(4.0).center_y();
-        out = out.child(another(id, &self.name, -1, k)).child(
+        out = out.child(another(id, &self.name, -1, before, k)).child(
             button(if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" })
                 .shortcut("Space")
                 .on_press(with(id, Playing::toggle))
                 .build(k)
                 .key("play"),
         );
-        out = out.child(another(id, &self.name, 1, k));
+        out = out.child(another(id, &self.name, 1, after, k));
         if !self.clip.is_audio() && width > 420.0 {
             out = out
                 .child(button(&BACK, "Previous frame").shortcut(",").on_press(with(id, |p| p.step(-1))).build(k).key("frame-back"))
@@ -1040,7 +1043,7 @@ mod tests {
         let why = look_at_bytes("a.avi", &avi).err().unwrap();
         assert_eq!(
             why,
-            "macOS has no decoder for the Windows Media video in this AVI (.avi) file. Hex shows its bytes, and “Open in” can hand it to a player such as IINA or VLC."
+            "macOS has no decoder for the Windows Media video in this AVI (.avi) file. Open it in another player such as IINA or VLC, or view its bytes with Hex."
         );
         // Cut off, which must not crash or hang.
         let mp4 = std::fs::read(sample("clip.mp4")).unwrap();

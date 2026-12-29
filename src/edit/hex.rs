@@ -592,7 +592,7 @@ impl Body for Hex {
             Key::Command('c' | 'x') => {
                 match self.copy() {
                     Some(text) => tx.copy(text),
-                    None => self.told = Some("This is too much to copy.".into()),
+                    None => self.told = Some("The selection is too large to copy.".into()),
                 }
                 if ev.key == Key::Command('x') && self.told.is_none() {
                     self.remove(false);

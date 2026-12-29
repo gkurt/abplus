@@ -195,8 +195,14 @@ impl Body for Picture {
         let mut out = Vec::new();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         if width > 520.0 {
+            let beside = pane.open.as_ref().map_or([false; 2], |o| o.beside);
             let step = |i: &'static Icon, help: &str, key: &str, by: isize| {
-                button(i, help).shortcut(key).on_press(move |s: &mut State| _ = s.step_among(id, by, shows)).build(k).key(format!("step{by}"))
+                button(i, help)
+                    .shortcut(key)
+                    .disabled(!beside[usize::from(by > 0)])
+                    .on_press(move |s: &mut State| _ = s.step_among(id, by, shows))
+                    .build(k)
+                    .key(format!("step{by}"))
             };
             out.push(step(&crate::book::BACK, "Previous picture", "←", -1));
             out.push(step(&crate::book::NEXT, "Next picture", "→", 1));

@@ -140,7 +140,7 @@ pub fn open(s: &mut State, pane: PaneId, url: &str, tx: &mut Tx) {
             s.go_to(w, &path);
             None
         }
-        Target::File(path) => Some(format!("{} isn't there.", file_name(&path))),
+        Target::File(path) => Some(format!("{} does not exist.", file_name(&path))),
         Target::Here(place) => {
             let source = s.pane(pane).and_then(|p| p.open.as_ref()?.markdown.as_deref());
             if let Some(block) = source.and_then(|m| heading(m, &place)) {
@@ -148,7 +148,7 @@ pub fn open(s: &mut State, pane: PaneId, url: &str, tx: &mut Tx) {
             }
             None
         }
-        Target::No => Some("AB+ doesn't open this kind of link.".into()),
+        Target::No => Some("This type of link is not supported.".into()),
     };
     if let Some(p) = s.pane_mut(pane) {
         p.stale = said;

@@ -322,7 +322,7 @@ impl Font {
             };
             out = out
                 .child(copy("Copy Character", c.to_string()).build(k).key("copy-character"))
-                .child(copy("Copy HTML", format!("&#x{:X};", c as u32)).help("Copy it as HTML writes it").build(k).key("copy-html"));
+                .child(copy("Copy HTML", format!("&#x{:X};", c as u32)).help("Copy as HTML").build(k).key("copy-html"));
         }
         Some(out)
     }
@@ -393,7 +393,7 @@ impl Font {
             out = out.child(col().key("all-features").w_full().gap(6.0).child(title("Features")).child(list));
         }
         if self.changed() {
-            let reset = Button::new("Reset").variant(ButtonVariant::Neutral).help("Back to how the font is without changes");
+            let reset = Button::new("Reset").variant(ButtonVariant::Neutral).help("Reset the settings of the font");
             out = out.child(row().child(reset.on_press(move |s: &mut State| on(s, id, Font::reset)).build(k).key("reset-font")));
         }
         for (name, value) in &face.facts {

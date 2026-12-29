@@ -9,11 +9,12 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use rune::{El, FileDialogOptions, Pixels, Tx, el, icon, row};
-use rune_kit::{Button, ButtonSkin, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement};
+use rune_kit::{ButtonSkin, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement};
 
 use crate::load::file_name;
 use crate::pane::{Open, PaneId};
 use crate::viewer::{Viewer, plain_name};
+use crate::window::WinId;
 use crate::{Done, State};
 
 /// Suggested apps in the menu itself. The rest go under "More".
@@ -123,6 +124,8 @@ const ODD: &[&str] = &[
 enum Start {
     /// It takes a folder the way other apps take a file.
     Folder,
+    /// It takes an address.
+    Address,
     /// It takes these arguments and then the folder, in a new copy of the app.
     Args(&'static [&'static str]),
 }
@@ -236,6 +239,19 @@ fn rank(all: &[Raw], groups: &[&[&str]], last: Option<&Path>) -> Vec<Raw> {
     out
 }
 
+/// The apps suggested for the file of a panel, by name.
+pub fn suggested(s: &State, pane: PaneId) -> Vec<(String, PathBuf)> {
+    let Some(found) = open(s, pane).and_then(|o| s.apps.found.get(&type_of(o))) else { return Vec::new() };
+    found.apps.iter().take(SHORT).map(|a| (a.raw.title().to_owned(), a.raw.path.clone())).collect()
+}
+
+impl Raw {
+    /// Its name, or that of the part of it that opens files.
+    fn title(&self) -> &str {
+        if matches(&self.id, CLAUDE) { "Claude Code" } else { &self.name }
+    }
+}
+
 struct App {
     raw: Raw,
     icon: Pixels,
@@ -290,7 +306,7 @@ unsafe extern "C" {
     fn ab_open_in(
         app: *const c_char,
         path: *const c_char,
-        folder: bool,
+        kind: u8,
         args: *const *const c_char,
         count: usize,
         done: extern "C" fn(*mut c_void, *const c_char),
@@ -340,9 +356,13 @@ pub fn app_icon(app: &Path) -> Pixels {
     if drawn { Pixels::from_rgba(side as u32, side as u32, rgba) } else { Pixels::new() }
 }
 
+/// Claude's app opens files in a chat, unless it gets an address that names Claude Code.
+const CLAUDE: &str = "com.anthropic.claudefordesktop";
+
 /// What to do with a file outside AB+.
 enum Act {
     Open(PathBuf),
+    ClaudeCode(PathBuf),
     Terminal(PathBuf, Start),
     Reveal,
 }
@@ -350,18 +370,20 @@ enum Act {
 /// Does it, and waits until macOS has answered. For a worker.
 fn act(file: &Path, act: &Act) -> Result<(), String> {
     if !file.exists() {
-        return Err(format!("{} is not there any more.", file_name(file)));
+        return Err(format!("{} no longer exists.", file_name(file)));
     }
     let folder = file.parent().unwrap_or(Path::new("/"));
     if cfg!(any(test, feature = "tooling")) {
         return Err(match act {
             Act::Open(app) => format!("Test build: would open {} with {}", file.display(), app.display()),
+            Act::ClaudeCode(app) => format!("Test build: would open {} with {}", code_address(file), app.display()),
             Act::Terminal(app, how) => format!("Test build: would open {} in {} ({how:?})", folder.display(), app.display()),
             Act::Reveal => format!("Test build: would show {} in Finder", file.display()),
         });
     }
     match act {
         Act::Open(app) => start(app, file, Start::Folder),
+        Act::ClaudeCode(app) => start(app, Path::new(&code_address(file)), Start::Address),
         Act::Terminal(app, how) => start(app, folder, *how),
         Act::Reveal => {
             // SAFETY: the string outlives the call.
@@ -369,6 +391,22 @@ fn act(file: &Path, act: &Act) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// A new session of Claude Code in the file's repository, or in its folder, with the file added.
+fn code_address(file: &Path) -> String {
+    let safe = |p: &Path| {
+        let bytes = p.as_os_str().as_bytes().iter();
+        bytes
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") })
+            .collect::<String>()
+    };
+    if file.is_dir() {
+        return format!("claude://code/new?folder={}", safe(file));
+    }
+    let folder = file.parent().unwrap_or(Path::new("/"));
+    let root = crate::git::root(folder).unwrap_or_else(|| folder.to_owned());
+    format!("claude://code/new?folder={}&file={}", safe(&root), safe(file))
 }
 
 fn start(app: &Path, target: &Path, how: Start) -> Result<(), String> {
@@ -380,21 +418,22 @@ fn start(app: &Path, target: &Path, how: Start) -> Result<(), String> {
     }
     let name = app.file_stem().unwrap_or_default().to_string_lossy();
     if !app.exists() {
-        return Err(format!("{name} is not installed any more."));
+        return Err(format!("{name} is no longer installed."));
     }
     let args = match how {
-        Start::Folder => vec![],
+        Start::Folder | Start::Address => vec![],
         Start::Args(before) => before.iter().map(OsStr::new).chain([target.as_os_str()]).collect(),
     };
     let (_args, args) = c_list(args);
     let (app, path) = (c_string(app), c_string(target));
     let (send, receive) = channel::<Option<String>>();
     // SAFETY: the strings outlive the call, which copies them. `done` gets the box back.
-    unsafe { ab_open_in(app.as_ptr(), path.as_ptr(), target.is_dir(), args.as_ptr(), args.len(), done, Box::into_raw(Box::new(send)).cast()) };
+    let kind = if how == Start::Address { 2 } else { u8::from(target.is_dir()) };
+    unsafe { ab_open_in(app.as_ptr(), path.as_ptr(), kind, args.as_ptr(), args.len(), done, Box::into_raw(Box::new(send)).cast()) };
     match receive.recv_timeout(Duration::from_secs(60)) {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(format!("{name} did not open: {why}")),
-        Err(_) => Err(format!("{name} did not answer.")),
+        Err(_) => Err(format!("{name} did not respond.")),
     }
 }
 
@@ -450,12 +489,14 @@ fn run(s: &mut State, pane: PaneId, what: Act) {
 }
 
 /// Opens the file with an app, which becomes the one for its type.
-fn open_with(s: &mut State, pane: PaneId, app: PathBuf) {
+pub fn open_with(s: &mut State, pane: PaneId, app: PathBuf) {
     let Some(key) = open(s, pane).map(type_of) else { return };
-    if s.settings.open_in.insert(key, app.clone()).as_ref() != Some(&app) {
+    if s.settings.open_in.insert(key.clone(), app.clone()).as_ref() != Some(&app) {
         s.save_settings();
     }
-    run(s, pane, Act::Open(app));
+    let raw = s.apps.found.get(&key).and_then(|f| f.apps.iter().find(|a| a.raw.path == app)).map(|a| &a.raw);
+    let code = raw.is_some_and(|r| matches(&r.id, CLAUDE));
+    run(s, pane, if code { Act::ClaudeCode(app) } else { Act::Open(app) });
 }
 
 fn terminal_with(s: &mut State, pane: PaneId, id: &str, app: PathBuf) {
@@ -473,7 +514,7 @@ pub fn open_last(s: &mut State, pane: PaneId) {
     match s.apps.found.get(&key).map(|f| f.pick(last).map(|a| a.raw.path.clone())) {
         Some(Some(app)) => open_with(s, pane, app),
         Some(None) => say(s, pane, Some("No other app opens this type of file.".into())),
-        None => say(s, pane, Some("Still looking for apps. Try again in a moment.".into())),
+        None => say(s, pane, Some("The list of apps is not ready yet.".into())),
     }
 }
 
@@ -485,7 +526,7 @@ pub fn open_terminal(s: &mut State, pane: PaneId) {
     match terminals.map(|t| t.iter().find(|a| Some(&a.raw.path) == last).or(t.first()).map(|a| a.raw.clone())) {
         Some(Some(t)) => terminal_with(s, pane, &t.id, t.path),
         Some(None) => say(s, pane, Some("No terminal was found.".into())),
-        None => say(s, pane, Some("Still looking for terminals. Try again in a moment.".into())),
+        None => say(s, pane, Some("The list of terminals is not ready yet.".into())),
     }
 }
 
@@ -519,13 +560,13 @@ pub fn picture(p: &Pixels) -> El {
 
 fn app_item(pane: PaneId, a: &App) -> MenuItem {
     let path = a.raw.path.clone();
-    let item = MenuItem::new(&a.raw.name).key(path.to_string_lossy()).lead(picture(&a.icon));
+    let item = MenuItem::new(a.raw.title()).key(path.to_string_lossy()).lead(picture(&a.icon));
     let item = if a.raw.flag == 'd' { item.shortcut("Default") } else { item };
     item.on_select(move |s: &mut State| open_with(s, pane, path.clone()))
 }
 
 /// The toolbar button and its menu. What floats goes in `layer`.
-pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let o = open(s, pane)?;
     let key = type_of(o);
     let Some(found) = s.apps.found.get(&key) else {
@@ -570,8 +611,15 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
                 .on_select(move |s: &mut State| terminal_with(s, pane, &id, path.clone())),
         );
     }
+    menu = menu.separator();
+    if let Some(host) = s.web_host(&o.path) {
+        menu = menu.item(MenuItem::new(format!("Open in {host}")).key("web").lead(el().size(ICON, ICON)).on_select(move |s: &mut State| {
+            if let Some(path) = open(s, pane).map(|o| o.path.clone()) {
+                s.open_on_web(w, &path);
+            }
+        }));
+    }
     let menu = menu
-        .separator()
         .item(MenuItem::new("Reveal in Finder").key("finder").lead(picture(&found.finder)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
         .item(MenuItem::new("Other…").key("other").lead(el().size(ICON, ICON)).on_select_tx(move |s: &mut State, tx| choose(s, pane, tx)))
         .item(
@@ -595,24 +643,14 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
     let face = ButtonSkin::for_variant(k, ButtonVariant::Neutral);
     let mut both = face.paint(k, row().key("open-in").center_y().radius(k.radius.md), rune_kit::State::Rest, false);
     if let Some(a) = app {
-        let help = format!("Open in {}", a.raw.name);
+        let help = format!("Open in {}", a.raw.title());
         let press = move |s: &mut State| open_last(s, pane);
-        let main = if width >= 900.0 {
-            Button::new(&a.raw.name)
-                .variant(ButtonVariant::Ghost)
-                .leading(picture(&a.icon))
-                .help(help)
-                .shortcut(crate::keys::OPEN_LAST)
-                .on_press(press)
-                .build(k)
-        } else {
-            IconButton::from_el(picture(&a.icon))
-                .variant(IconButtonVariant::Ghost)
-                .help(help)
-                .shortcut(crate::keys::OPEN_LAST)
-                .on_press(press)
-                .build(k)
-        };
+        let main = IconButton::from_el(picture(&a.icon))
+            .variant(IconButtonVariant::Ghost)
+            .help(help)
+            .shortcut(crate::keys::OPEN_LAST)
+            .on_press(press)
+            .build(k);
         both = both.child(main.key(format!("open-in-main-{pane}"))).child(el().w(1.0).h(16.0).fill(k.c.border_base));
     }
     Some(both.child(arrow))
@@ -644,6 +682,14 @@ mod tests {
         ];
         assert_eq!(names(&rank(&all, &[EDITORS], None)), ["Xcode", "Cursor", "Visual Studio Code", "TextEdit", "Other"]);
         assert_eq!(names(&rank(&all, &[EDITORS], Some(Path::new("/Applications/Other.app"))))[..3], ["Xcode", "Other", "Cursor"]);
+    }
+
+    #[test]
+    fn claude_code_starts_in_the_repository_of_the_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let safe = root.display().to_string().replace(' ', "%20");
+        assert_eq!(code_address(&root.join("samples/a b&c.txt")), format!("claude://code/new?folder={safe}&file={safe}/samples/a%20b%26c.txt"));
+        assert_eq!(code_address(Path::new("/")), "claude://code/new?folder=/");
     }
 
     #[test]
@@ -716,7 +762,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_reported() {
-        assert_eq!(act(Path::new("/nowhere/a.txt"), &Act::Reveal), Err("a.txt is not there any more.".into()));
+        assert_eq!(act(Path::new("/nowhere/a.txt"), &Act::Reveal), Err("a.txt no longer exists.".into()));
     }
 
     /// Opens a real app, so it runs only when asked: `ABP_TEST_APP=/path/Test.app cargo test -- --ignored`. The app should

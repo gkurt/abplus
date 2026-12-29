@@ -264,21 +264,16 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
     let (title, why, no, yes) = if a.changed {
         (
             format!("{one} has changed on disk"),
-            "Another program has saved it since you opened it. Only one of the two can stay.".to_owned(),
+            "Another program saved this file after it was opened here. Choose which version to keep.".to_owned(),
             "Use the One on Disk",
             "Save Mine",
         )
     } else if names.len() == 1 {
-        (format!("Save the changes to {one}?"), "They are lost if you don't.".into(), "Don't Save", "Save")
+        (format!("Save the changes to {one}?"), "Unsaved changes are lost.".into(), "Don't Save", "Save")
     } else {
         let list = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
         let more = if names.len() > 8 { format!(" and {} more", names.len() - 8) } else { String::new() };
-        (
-            format!("Save the changes to {}?", count(names.len(), "file")),
-            format!("{list}{more}. They are lost if you don't."),
-            "Don't Save",
-            "Save All",
-        )
+        (format!("Save the changes to {}?", count(names.len(), "file")), format!("{list}{more}. Unsaved changes are lost."), "Don't Save", "Save All")
     };
     let close = |s: &mut State| s.asking = None;
     let button = |name: &str, variant: ButtonVariant| Button::new(name).variant(variant);

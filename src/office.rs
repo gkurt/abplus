@@ -103,7 +103,7 @@ pub fn read(source: &Source) -> Result<Read, String> {
     }
     let bytes = source.doc.text()?;
     let what = if viewer(&ext) == Some(Viewer::Slides) { "presentation" } else { "document" };
-    let read = Office::read(&bytes, &source.name).map_err(|e| format!("This {what} can't be shown: {e}. The other viewers can still open it"))?;
+    let read = Office::read(&bytes, &source.name).map_err(|e| format!("This {what} can't be shown: {e}. Use another viewer"))?;
     let mut html = head(&format!(":root{{--w:{};--h:{}}}\n{}", read.width, read.height, read.css));
     if read.slides {
         html.push_str("<body class=slides><nav aria-label=Slides>");
@@ -139,7 +139,7 @@ pub fn page(html: String) -> Part {
 /// Types that macOS can turn into HTML, without their pictures, headers and lists.
 fn old(path: &Path, ext: &str) -> Result<Read, String> {
     if path.metadata().is_ok_and(|m| m.len() > LARGEST_OLD as u64) {
-        return Err("This document is larger than 32 MB, which is too much to lay out. Hex can show it".into());
+        return Err("This document is larger than 32 MB, which is over the limit. Use the Hex viewer".into());
     }
     let done = Command::new("/usr/bin/textutil").args(["-format", ext, "-convert", "html", "-stdout"]).arg(path).output();
     let done = done.map_err(|e| format!("textutil: {e}"))?;
@@ -155,7 +155,7 @@ fn old(path: &Path, ext: &str) -> Result<Read, String> {
     Ok(Read {
         parts: vec![page(html)],
         slides: Vec::new(),
-        note: "Shown by macOS, which leaves out pictures and page headers.".into(),
+        note: "Pictures and page headers are not shown for this format.".into(),
         about: String::new(),
     })
 }

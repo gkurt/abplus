@@ -59,9 +59,10 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
         let out = to.file();
         let done = match id {
             "mp4" | "hevc" | "mov" => native::film(path, id == "mov", id == "hevc", &out, o, work)
-                .map(|copied| if copied { "Nothing was lost: the film itself was copied as it is.".into() } else { String::new() }),
-            "gif" => native::gif(path, &out, o, work)
-                .map(|cut| if cut { "Only the first minute, because these files grow very large.".into() } else { String::new() }),
+                .map(|copied| if copied { "The video was copied without a loss of quality.".into() } else { String::new() }),
+            "gif" => native::gif(path, &out, o, work).map(|cut| {
+                if cut { "Only the first minute was converted, because files of this type are very large.".into() } else { String::new() }
+            }),
             _ => {
                 let kind = match id {
                     "wav" => b'w',

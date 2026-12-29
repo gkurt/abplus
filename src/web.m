@@ -307,7 +307,7 @@ static NSString *known(NSString *address) {
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)v {
-    [self failed:@"The page stopped working. Reload it to try again."];
+    [self failed:@"The page stopped working. Reload it."];
 }
 
 - (WKWebView *)webView:(WKWebView *)v createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration

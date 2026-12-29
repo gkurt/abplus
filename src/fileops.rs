@@ -137,9 +137,9 @@ fn put(files: &[PathBuf], into: &Path, moving: bool) -> Result<PathBuf, String> 
     let mut last = into.to_owned();
     for file in files {
         let name = file_name(file);
-        let about = file.symlink_metadata().map_err(|_| format!("{name} is not there any more"))?;
+        let about = file.symlink_metadata().map_err(|_| format!("{name} no longer exists"))?;
         if about.is_dir() && file.canonicalize().is_ok_and(|f| real.starts_with(f)) {
-            return Err(format!("{name} can't go into itself"));
+            return Err(format!("{name} can't be moved or copied into itself"));
         }
         if moving && file.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&real) {
             last = file.clone();
@@ -228,7 +228,7 @@ impl State {
     }
 
     /// Shows what went wrong where the person sees it.
-    fn tell(&mut self, w: WinId, why: String) {
+    pub fn tell(&mut self, w: WinId, why: String) {
         let focus = self.focused(w);
         if self.settings.panel {
             self.win_mut(w).files.error = Some(why);
@@ -362,8 +362,8 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("delete"),
     );
-    let why = "It does not go to the Trash, so it can't be brought back.";
-    Dialog::new("delete-file", format!("Delete {} for good?", quoted(path)))
+    let why = "It is not moved to the Trash and can't be restored.";
+    Dialog::new("delete-file", format!("Delete {} permanently?", quoted(path)))
         .open(true)
         .width(440.0)
         .fit()
@@ -407,7 +407,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.separator();
     if there {
         menu = menu.item(if m.alt {
-            item("Copy Path", |_, _, p, tx| tx.copy(id(p))).shortcut("⌥")
+            item("Copy Path", |_, _, p, tx| tx.copy(id(p)))
         } else {
             item("Copy", |s, _, p, _| s.copy_file(p)).shortcut("⌘C")
         });
@@ -434,9 +434,12 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     if there {
         menu = menu.item(item("Reveal in Finder", |s, w, p, tx| {
             if let Err(e) = tx.reveal_path(p) {
-                s.tell(w, format!("Can't show {}: {e}", file_name(p)));
+                s.tell(w, format!("{} can't be shown: {e}", file_name(p)));
             }
         }));
+    }
+    if let Some(host) = s.web_host(&m.path).filter(|_| there) {
+        menu = menu.item(item(&format!("Open in {host}"), |s, w, p, _| s.open_on_web(w, p)));
     }
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
@@ -446,7 +449,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
             item("Move to Trash", |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))).shortcut("⌘⌫")
         });
     }
-    menu.separator().group_label("Hold ⌥ for other commands").build(k, layer)
+    menu.build(k, layer)
 }
 
 /// The command for the files on the clipboard, which it names when it can.

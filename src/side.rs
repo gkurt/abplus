@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
@@ -29,6 +30,8 @@ pub const PAD: f32 = 8.0;
 const MOST: f32 = 7.5;
 /// How strong a hidden file's name is.
 const FADED: f32 = 0.5;
+/// Letters typed within this time belong to one name.
+const TYPING: Duration = Duration::from_millis(1000);
 
 /// Pierre's colours.
 #[derive(Clone, Copy)]
@@ -86,9 +89,19 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .justify_end()
         .gap(2.0)
         .window_drag()
+        .child(gear(s, w, k))
         .child(theme_button(k))
         .child(panel_button(w, k));
-    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(lists(s, w, k));
+    let mut out = col()
+        .key("side")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .fill(k.c.bg_base)
+        .child(head)
+        .child(favorites(s, w, look, k))
+        .child(lists(s, w, k))
+        .child(search(s, w, k));
     let checkouts = s.win(w).checkouts;
     if !checkouts {
         out = out.child(place(s, w, look, k, layer)).children(crate::repo::side_row(s, w, k));
@@ -96,7 +109,7 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
     if let Some(e) = &files.error {
         out = out.child(banner(Tone::Problem, e, k).on_close(move |s: &mut State| s.win_mut(w).files.error = None).build(k).key("error"));
     }
-    out.child(if checkouts { checkouts::view(s, w, look, k) } else { tree(s, w, look, k) }).children(fileops::doing(s, w, k)).child(foot(s, w, k))
+    out.child(if checkouts { checkouts::view(s, w, look, k) } else { tree(s, w, look, k) }).children(fileops::doing(s, w, k))
 }
 
 /// What the panel lists: the files of a folder, or all Git repositories.
@@ -210,7 +223,7 @@ fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
             .py(5.0)
             .center_y()
             .radius(6.0)
-            .child(text("Drag a file or folder here to keep it").font(k.ty.text_xsmall).color(look.muted).wrap().w_full());
+            .child(text("Drop files or folders here").font(k.ty.text_xsmall).color(look.muted).wrap().w_full());
         return out.child(drop_zone(lit(hint), w, |_| 0));
     }
     let mut rows = col().key("rows").w_full().children(list.iter().map(|path| favorite(s, w, path, look, k)));
@@ -255,12 +268,12 @@ fn favorite(s: &State, w: WinId, path: &Path, look: Look, k: &Kit) -> El {
         .child(name_text(&name, k).color(if missing { look.muted.alpha(0.6) } else { look.ink }))
         .child(star(path, look));
     if missing {
-        out = out.help(format!("{} is not there now", path.display()));
+        out = out.help(format!("{} does not exist", path.display()));
     } else {
         let to = path.to_owned();
         out = out.role("button").on_press(move |s: &mut State, tx: &mut Tx| {
             let dir = kind == Kind::Folder;
-            if tx.mods().cmd {
+            if tx.mods().cmd || tx.mods().alt {
                 s.open_kept(w, &to);
             } else if dir {
                 s.set_root(w, to.clone());
@@ -280,9 +293,20 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
         .grow(1.0)
         .min_h(60.0)
         .hover_group_shared("files")
+        .accepts_payload(|_: &State, p| matches!(p.downcast_ref(), Some(Dragged::File(_))))
+        .on_payload_drop(move |s: &mut State, p, _, _| {
+            if let Some(Dragged::File(path)) = p.downcast_ref() {
+                s.drop_on_tree(w, path);
+            }
+        })
+        .on_drop_files(move |s: &mut State, files, _| {
+            if let Some(first) = files.first() {
+                s.drop_on_tree(w, first);
+            }
+        })
         .on_key(move |s: &mut State, ev, tx| tree_key(s, w, ev, tx));
     if count == 0 && files.is_listed(&files.root) && files.error.is_none() {
-        let what = if files.tree.is_filtering() { "No loaded file has this in its name" } else { "This folder is empty" };
+        let what = if files.tree.is_filtering() { "No match in the open folders" } else { "This folder is empty" };
         out = out.child(text(what).key("none").font(k.ty.text_xsmall).color(look.muted).wrap().px(PAD * 2.0).py(6.0));
     }
     let rows = col()
@@ -319,10 +343,17 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     let last = parts.last().expect("a row stands for something");
     let art = if *dir { folder_icons::of(path, r.expanded == Some(true) && !empty) } else { icons::of(name) };
     let going = s.win(w).is_going(path);
-    out = out.child(if going {
-        Spinner::new().size(ICON).build(k).key("going")
-    } else {
-        look.art(art).key("icon").opacity(if last.hidden { FADED } else { 1.0 })
+    let art = look.art(art).opacity(if last.hidden { FADED } else { 1.0 });
+    let toggled = path.clone();
+    out = out.child(match (going, *dir) {
+        (true, _) => Spinner::new().size(ICON).build(k).key("going"),
+        (_, false) => art.key("icon"),
+        // It opens and closes the folder here, and the rest of the row also shows it in a panel.
+        _ => row().key("icon").h(ROW).shrink_by(0.0).center_y().focusable(false).child(art).on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.focus("files", false);
+            let open = s.win(w).files.tree.is_expanded(&id(&toggled));
+            s.fold(w, &toggled, open);
+        }),
     });
     let font = if r.matched { k.ty.text_small_medium } else { k.ty.text_small };
     let ink = if r.selected || r.matched { k.c.text_base } else { look.ink };
@@ -362,8 +393,8 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
                 .hover(look.chosen)
                 .focusable(false)
                 .role("button")
-                .label("Git repository. Show it")
-                .help("Git repository. Click to show it")
+                .label("Show the Git repository")
+                .help("Show the Git repository")
                 .child(look.art(icons::of(".gitignore")))
                 .on_press(move |s: &mut State| s.open_repo(w, &root)),
         );
@@ -376,7 +407,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     out = out
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus("files", false);
-            if tx.mods().cmd {
+            if tx.mods().cmd || tx.mods().alt {
                 s.win_mut(w).files.tree.select(&id(&to));
                 return s.open_kept(w, &to);
             }
@@ -447,44 +478,42 @@ fn star(path: &Path, look: Look) -> El {
         .on_press(move |s: &mut State| s.star(&to))
 }
 
-fn foot(s: &State, w: WinId, k: &Kit) -> El {
-    let win = s.win(w);
+fn gear(s: &State, w: WinId, k: &Kit) -> El {
     let shown = s.pane(s.focused(w)).is_some_and(|p| p.settings);
-    let gear = IconButton::new(&GEAR)
-        .variant(IconButtonVariant::Ghost)
+    IconButton::new(&GEAR)
         .help("Settings")
         .shortcut(crate::keys::SETTINGS)
         .pressed(shown)
-        .on_press(move |s: &mut State| s.open_settings(w));
-    row()
-        .key("side-foot")
-        .w_full()
-        .padding(PAD)
-        .gap(PAD)
-        .center_y()
-        .child(
-            TextInput::new(&win.files.filter)
-                .placeholder(if win.checkouts { "Filter repositories" } else { "Filter files" })
-                .leading_icon(&rune_kit::glyphs::SEARCH)
-                .leading_icon_size(14.0)
-                .clear_button()
-                .width(None)
-                .on_edit(move |s: &mut State| &mut s.win_mut(w).files.filter)
-                .on_change(move |s: &mut State, tx| s.filter_files(w, tx))
-                .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| {
-                    let clear = ev.key == Key::Escape && !s.win(w).files.filter.text.is_empty();
-                    if clear {
-                        s.win_mut(w).files.filter = rune::TextEdit::new("");
-                        s.filter_files(w, tx);
-                    }
-                    clear
-                })
-                .build(k)
-                .grow(1.0)
-                .min_w(0.0)
-                .key("file-filter"),
-        )
-        .child(gear.build(k).key("settings"))
+        .on_press(move |s: &mut State| s.open_settings(w))
+        .build(k)
+        .key("settings")
+}
+
+/// Filters what the side panel lists.
+fn search(s: &State, w: WinId, k: &Kit) -> El {
+    let win = s.win(w);
+    row().key("side-search").w_full().px(PAD).pb(6.0).child(
+        TextInput::new(&win.files.filter)
+            .placeholder(if win.checkouts { "Filter repositories" } else { "Filter files" })
+            .leading_icon(&rune_kit::glyphs::SEARCH)
+            .leading_icon_size(14.0)
+            .clear_button()
+            .width(None)
+            .on_edit(move |s: &mut State| &mut s.win_mut(w).files.filter)
+            .on_change(move |s: &mut State, tx| s.filter_files(w, tx))
+            .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| {
+                let clear = ev.key == Key::Escape && !s.win(w).files.filter.text.is_empty();
+                if clear {
+                    s.win_mut(w).files.filter = rune::TextEdit::new("");
+                    s.filter_files(w, tx);
+                }
+                clear
+            })
+            .build(k)
+            .grow(1.0)
+            .min_w(0.0)
+            .key("file-filter"),
+    )
 }
 
 fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -497,11 +526,20 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let files = &mut s.win_mut(w).files;
+    if let Key::Text(t) = &ev.key {
+        // Letters go to the name that starts with them. F and M alone are for the file in use.
+        let typing = files.typed.is_some_and(|at| at.elapsed() < TYPING);
+        if !typing && ev.mods == rune::Mods::default() && matches!(&*t.to_lowercase(), "f" | "m") && s.letter(w, &t.to_lowercase(), tx) {
+            return true;
+        }
+        s.win_mut(w).files.typed = Some(Instant::now());
+    }
+    let files = &mut s.win_mut(w).files;
     let entries = &files.entries;
     match files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx) {
         TreeKey::Ignored => return false,
         TreeKey::Open(id) => {
-            if ev.mods.cmd {
+            if ev.mods.cmd || ev.mods.alt {
                 s.open_kept(w, Path::new(&id));
             } else {
                 s.peek(w, Path::new(&id), false);
@@ -538,7 +576,7 @@ impl State {
     }
 
     /// Closes or opens a folder's row.
-    fn fold(&mut self, w: WinId, dir: &Path, closed: bool) {
+    pub fn fold(&mut self, w: WinId, dir: &Path, closed: bool) {
         self.win_mut(w).files.tree.set_expanded(&id(dir), !closed);
         if closed {
             self.win_mut(w).files.closed(dir);

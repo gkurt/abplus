@@ -222,7 +222,7 @@ fn is_allowed(common: &Path) -> bool {
 
 /// Lets a repository run the programs it names, from now on.
 pub fn allow(root: &Path) -> Result<(), String> {
-    let (common, file) = (common_dir(root)?, side_file("trusted.txt").ok_or("There is nowhere to remember this")?);
+    let (common, file) = (common_dir(root)?, side_file("trusted.txt").ok_or("This choice can't be saved")?);
     if is_allowed(&common) {
         return Ok(());
     }
@@ -262,7 +262,7 @@ fn programs(own: &Settings, talks: bool) -> Vec<String> {
         }
     }
     if talks && runs_on_fetch(own) {
-        out.push("settings for how to reach the other side".into());
+        out.push("settings for the connection to the remote".into());
     }
     out
 }
@@ -280,7 +280,7 @@ fn said(out: &std::process::Output) -> String {
     }
     // A hook can write pages, and why it said no comes last.
     let from = lines.len().saturating_sub(30);
-    if lines.is_empty() { "Git failed without saying why".into() } else { lines[from..].join("\n") }
+    if lines.is_empty() { "Git failed without a message".into() } else { lines[from..].join("\n") }
 }
 
 struct Runner<'a> {
@@ -347,11 +347,8 @@ fn push(r: &Runner, s: &Status) -> Result<(), Trouble> {
         Some(f) => f,
         None => {
             let all = r.go(&["remote"])?;
-            let first = all
-                .lines()
-                .find(|l| *l == "origin")
-                .or(all.lines().next())
-                .ok_or("There is no other side to push to. Add one with git remote add")?;
+            let first =
+                all.lines().find(|l| *l == "origin").or(all.lines().next()).ok_or("There is no remote to push to. Add one with git remote add")?;
             (first.to_owned(), format!("refs/heads/{branch}"))
         }
     };
@@ -363,7 +360,7 @@ fn push(r: &Runner, s: &Status) -> Result<(), Trouble> {
     args.extend(["--", &remote, &what]);
     r.go(&args).map(drop).map_err(|t| match t {
         Trouble::Said(why) if why.contains("(fetch first)") || why.contains("(non-fast-forward)") => {
-            "The other side has commits that you don't have. Pull first, then push".into()
+            "The remote has commits that are not here. Pull first, then push".into()
         }
         t => t,
     })
@@ -383,7 +380,7 @@ fn name_is_fine(r: &Runner, name: &str) -> Result<(), Trouble> {
 /// Fails unless the stash is still the one that the person saw. Their numbers move when one is added or dropped.
 fn same_stash(r: &Runner, name: &str, hash: &str) -> Result<(), Trouble> {
     let now = r.try_line(&["rev-parse", "--verify", "--quiet", name]);
-    if now.as_deref() == Some(hash) { Ok(()) } else { Err("The stashes have changed meanwhile. Look again and pick one".into()) }
+    if now.as_deref() == Some(hash) { Ok(()) } else { Err("The list of stashes has changed. Choose a stash again".into()) }
 }
 
 fn discard(r: &Runner, known: &[String], new: &[String]) -> Result<(), Trouble> {
@@ -391,9 +388,9 @@ fn discard(r: &Runner, known: &[String], new: &[String]) -> Result<(), Trouble> 
         let whole = r.root.join(path.trim_end_matches('/'));
         let Ok(m) = fs::symlink_metadata(&whole) else { continue };
         if m.is_dir() && (known.contains(path) || whole.join(".git").exists()) {
-            return Err(format!("{path} is a repository of its own, so its changes have to be discarded there").into());
+            return Err(format!("{path} is a separate repository. Discard its changes there").into());
         }
-        trash(&whole).map_err(|e| format!("{path} can't go to the Trash, so it stays as it is: {e}"))?;
+        trash(&whole).map_err(|e| format!("{path} was not changed, because it can't be moved to the Trash: {e}"))?;
     }
     if known.is_empty() { Ok(()) } else { r.on(&["restore", "--worktree"], known).map(drop) }
 }
@@ -405,7 +402,7 @@ pub fn act(root: &Path, op: &Op, how: Programs) -> Result<Option<String>, Troubl
     let top = text(run(root, &[], ["rev-parse", "--show-toplevel"])?);
     let real = |p: &Path| p.canonicalize().ok();
     if real(Path::new(top.trim_end_matches('\n'))) != real(root) {
-        return Err("The settings of this repository say that its files are in another folder, so AB+ leaves them alone".into());
+        return Err("The settings of this repository say that its files are in another folder, so they were not changed".into());
     }
     let mut sets =
         vec!["core.fsmonitor=false", "core.quotePath=false", "color.ui=false", "gc.auto=0", "maintenance.auto=false", "submodule.recurse=false"];
@@ -443,7 +440,7 @@ pub fn act(root: &Path, op: &Op, how: Programs) -> Result<Option<String>, Troubl
         Op::Discard { known, new } => discard(&r, known, new)?,
         Op::Commit { message, amend, all, push: then_push } => {
             if s.changes.iter().any(|c| c.conflict) {
-                return Err("Some files are still in conflict. Settle and stage them first".into());
+                return Err("Some files still have conflicts. Resolve and stage them first".into());
             }
             if *all {
                 quiet(&["add", "-A"])?;
@@ -459,13 +456,13 @@ pub fn act(root: &Path, op: &Op, how: Programs) -> Result<Option<String>, Troubl
             }
             if *then_push && let Err(t) = push(&r, &status(root)?) {
                 // The commit is made, so doing all of this again would be wrong.
-                let why = if let Trouble::Said(w) = t { w } else { "Push it by itself".into() };
+                let why = if let Trouble::Said(w) = t { w } else { "Push it separately".into() };
                 return Err(format!("The commit is made, but it was not pushed: {why}").into());
             }
         }
         Op::Undo(hash) => {
             if head()? != hash {
-                return Err("The last commit is another one by now".into());
+                return Err("The last commit has changed".into());
             }
             if r.go(&["rev-parse", "--verify", "--quiet", "HEAD~1"]).is_ok() {
                 quiet(&["reset", "--soft", "HEAD~1"])?;
@@ -478,12 +475,12 @@ pub fn act(root: &Path, op: &Op, how: Programs) -> Result<Option<String>, Troubl
         Op::Push => push(&r, &s)?,
         Op::Pull(join) => {
             if s.branch.is_none() || s.upstream.is_none() {
-                return Err("This branch follows none on the other side, so there is nothing to pull".into());
+                return Err("This branch has no upstream branch, so there is nothing to pull".into());
             }
             fetch(&r)?;
             let now = status(root)?;
             match (now.ahead, now.behind, join) {
-                (_, 0, _) => return Ok(Some("Nothing new on the other side.".into())),
+                (_, 0, _) => return Ok(Some("No new commits on the remote.".into())),
                 (0, ..) => quiet(&["merge", "--ff-only", "--quiet", "@{upstream}"])?,
                 (.., None) => return Err(Trouble::Diverged),
                 (.., Some(Join::Merge)) => quiet(&["merge", "--no-edit", "--autostash", "@{upstream}"])?,
@@ -537,7 +534,7 @@ pub fn act(root: &Path, op: &Op, how: Programs) -> Result<Option<String>, Troubl
             quiet(&["stash", "drop", "--quiet", name])?;
         }
         Op::Continue | Op::Skip | Op::Abort => {
-            let what = s.doing.and_then(|d| d.command()).ok_or("Nothing is under way that AB+ can finish")?;
+            let what = s.doing.and_then(|d| d.command()).ok_or("No operation is in progress")?;
             quiet(&[
                 what,
                 if *op == Op::Continue {

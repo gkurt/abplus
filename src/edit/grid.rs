@@ -69,7 +69,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     // The table on screen came from the core, and this one must be the same.
     let doc = Doc::open(crate::core::Bytes::Owned(all.clone().into_bytes()), &source.name, 0, Mode::Auto)?;
     let info = doc.info()?;
-    let delimiter = delimiter(&info).ok_or("This table can't be edited by its cells. Editing it as text works")?;
+    let delimiter = delimiter(&info).ok_or("The cells of this table can't be edited. Use “Edit text” instead")?;
     doc.set_header(false)?;
     let sheet = Sheet::new(all, delimiter);
     let total = doc.info()?.total;
@@ -81,7 +81,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         at += rows.len();
     }
     if !same {
-        return Err("The quotes in this table are unusual, so AB+ doesn't edit its cells. Editing it as text works".into());
+        return Err("This table has unusual quotes, so its cells can't be edited. Use “Edit text” instead".into());
     }
     let numeric = info.columns.iter().map(|c| c.numeric).collect();
     let header = info.header;
@@ -445,7 +445,7 @@ impl Body for Grid {
         let id = pane.id;
         let mut out = col().key("cells").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base);
         if self.rows() == 0 {
-            return out.child(message("This table is empty. The button with the row and the plus starts it.", k));
+            return out.child(message("This table is empty. Use the “Add row” button.", k));
         }
         let look = Look { kit: k.clone(), ink: k.c.text_base, page: k.c.bg_base, accent: k.c.text_accent };
         let (faint, font) = (k.c.text_muted, k.ty.text_small);

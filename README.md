@@ -48,7 +48,8 @@ compression can't be read.
 
 ## Viewers
 
-Each panel has a picker with the viewers that suit its file. The one picked last becomes the one for that type.
+Each panel has a list of the viewers for its file. The last one used is the default for that type of file. Option-click a viewer to open the
+file with it in a new tab.
 
 - **Table** for CSV, spreadsheets, databases and lists of JSON objects
 - **Files** for archives, with **Table** as a plain list
@@ -269,7 +270,7 @@ WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs,
 most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
 and the toolbar says so. Of several tracks, the file's default one plays. There are no subtitles.
 
-The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. The next one plays when this one did.
+The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. If one is playing, the next one starts automatically.
 
 A large MKV takes a few seconds to open, as every frame is looked up first.
 
@@ -277,30 +278,34 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 
 | Do this | To get this |
 |---|---|
-| Click a file or folder in the side panel | It opens in a tab for looking, with its name in italics. The next one takes its place |
-| Double-click it, or that tab, or edit the file | The tab stays |
-| Cmd-click it, or drop it on the strip of tabs | A new tab that stays |
+| Click a file or folder in the side panel | It opens in a temporary tab with an italic name. The next opened file replaces it |
+| Double-click it, or that tab, or edit the file | The tab is kept |
+| Option-click or Cmd-click it, or drop it on the strip of tabs | A new tab |
+| Drop a file or folder on a panel | It opens in that panel |
 | Drag it, or a tab, to the edge of a panel | A split |
-| Drag a tab out of the window | A window of its own |
-| Drag a tab to another window's strip | It moves there |
+| Drag a tab out of the window | A new window |
+| Drag a tab to another window's strip | The tab moves there |
 
-Settings, repositories and comparisons are tabs, too. A tab has the icon of its file's type, or of the page that it shows.
+Settings, repositories and comparisons are also tabs. A tab has the icon of its file's type, or of its page. A tab with several panels shows
+all their names, as in "Downloads | Home", if there is enough space.
 
 Cmd-T and Cmd-W open and close tabs, Cmd-N opens a window, Cmd-Shift-[ and Cmd-Shift-] go through the tabs, and Cmd-Shift-W
 closes a panel. The View menu can merge all windows.
 
-A tab is also its file. Drop it on Finder or another app to copy or open the file there; rows of the file tree work the
-same way. Dropped on the desktop, or where nothing takes files, a tab gets a window of its own.
+A tab can be dropped on Finder or another app, which receives the file. Rows of the file tree work the
+same way. A tab dropped on the desktop, or where files are not accepted, opens in a new window.
 
-The buttons at the right of a file let it fill the window (Shift-Cmd-M) or the whole screen (Shift-Cmd-F). Escape goes
-back.
+The buttons at the right of the tabs are for the file in the selected panel: save, edit, convert, open in another app, maximize (M or Shift-Cmd-M)
+and full screen (F or Shift-Cmd-F). F and M work while no text is being edited. In the player, M mutes the sound. Escape goes back.
 
-Tabs, splits and windows come back at the next start, unless Settings says otherwise. Cmd-P finds a file in the side panel's
-folder by a few letters of its name or path, and shows the last files opened first. It leaves out what builds make, such as
-`node_modules`.
+F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file.
 
-When a file changes on disk, AB+ reads it again and keeps the search, order, folds and place. At the end of a log it stays at
-the end. Playing media are left alone.
+Tabs, splits and windows are restored at the next start, unless this is turned off in Settings. Cmd-P finds a file in the side panel's
+folder by a few letters of its name or path, and lists recent files first. Build output such as
+`node_modules` is left out.
+
+When a file changes on disk, it is reloaded with the same search, order, folds and position. A log that is scrolled to its end stays at
+the end. Playing media are not reloaded.
 
 ## Side panel
 
@@ -308,9 +313,12 @@ Favorites sit above the folder tree. Add one from the menu of a row, or by dragg
 Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all. Files and folders
 have the same path above them. The arrow before a path goes back to the folder or file that was there before.
 
-Click a folder to open it in the tree and to see what it holds as a grid on the right. Click it again to close it. In the grid, a click chooses
-and a double click opens: a folder in the same place, a file in a tab. The arrow keys, Return and Cmd-Up work, too. Pictures, films, PDFs and
-documents show what is in them.
+Click a folder to expand it in the tree and to show its contents as a grid on the right. Click it again to collapse it. A click on its icon only
+expands or collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
+path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. Pictures, films, PDFs and
+documents have previews.
+
+Drop a folder on the tree to show it there.
 
 Folders that hold only another folder share a row. Click one of the names to open that folder by itself; closing it puts the row back. When
 they don't all fit, the first ones become "…", and the tooltip has them all.
@@ -318,7 +326,8 @@ Folders have an icon for what they are for, such as source code, tests or pictur
 shows the repository. Empty folders say so. Hidden files, which Settings can show,
 have a paler name. In your home folder and Library, folders get no Git mark, because macOS would ask before AB+ may look into them.
 
-Right-click a file or folder for what can be done with it. Hold Option for other commands in the same menu:
+Right-click a file or folder for its commands. Files of a repository on GitHub, GitLab or Bitbucket have a command that opens their page there.
+Hold Option for other commands in the same menu:
 
 | Command | With Option |
 |---|---|
@@ -328,27 +337,30 @@ Right-click a file or folder for what can be done with it. Hold Option for other
 | Copy Path | Copy Name |
 | Move to Trash (Cmd-Delete) | Delete Immediately (Option-Cmd-Delete), which asks first |
 
-While files are copied, moved or deleted, the bottom of the side panel says so, and what is going away is pale.
+While files are copied, moved or deleted, the bottom of the side panel shows the progress, and files being removed are pale.
 
 Copying works with Finder both ways, and never replaces a file: the new one is called "copy". For files copied in another app, the menu says
-only how many there are until macOS lets AB+ see the clipboard.
+only how many there are until macOS allows access to the clipboard.
 
-**Repositories** lists the Git repositories in your home folder, the ones used last first. Click one to see it. Double-click it, or click the folder at the end of its row, to
-see its files. The number on a row is how many more worktrees it has, and a click shows them. AB+ looks for repositories when you open the
-list, in the background, and remembers them. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
+**Repositories** lists the Git repositories in your home folder, the most recently used first. They are grouped by the owner of the remote called
+origin, and owners with one repository are together under "Other". Click a group to fold it. The pictures of owners on GitHub are downloaded from
+github.com once a month. Click a repository to open it. Double-click it, or click the folder at the end of its row, to
+show its files. The number beside a name is the count of its other worktrees, and a click lists them. The search runs in the background when the
+list is opened, and the results are saved. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
 
-Cmd-B hides the panel and Cmd-Shift-O picks a folder. The button at the top switches between
-light and dark (Shift-Cmd-L).
+Cmd-B hides the panel and Cmd-Shift-O opens a folder. The buttons at the top open the settings and switch between
+the light and dark theme (Shift-Cmd-L).
 
 ## Open in
 
-The button at the end of the toolbar opens the file in the app used last for its type. Its arrow lists more apps, the installed
+The app button at the right of the tabs opens the file in the app used last for its type. Its arrow lists more apps, the installed
 terminals (which open in the file's folder) and Finder. Cmd-Shift-E uses the last app, Cmd-Ctrl-T the last terminal.
+Claude opens a new Claude Code session in the file's repository or folder, with the file attached.
 
 ## Settings
 
-Settings (Cmd-,) open in a tab. They can make AB+ the default app for all the types it lists, or for one group of them. AB+ notes the app that
-each type had, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
+Settings (Cmd-,) open in a tab, with a list of tips at the end. They can make AB+ the default app for all the types it lists, or for one group of them. The previous app of
+each type is saved, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
 default browser. Types that already open in AB+ have a check.
 
 "Allow full access…" opens the page of System Settings where you can let AB+ read every file, so that macOS stops asking

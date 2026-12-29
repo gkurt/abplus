@@ -88,7 +88,7 @@ pub fn webarchive(file: &[u8]) -> Result<Vec<Part>, String> {
 pub fn mail(file: &[u8]) -> Result<(Vec<Part>, Mail), String> {
     let whole = Entity::parse(file, 0, &mut 0);
     if whole.header("from").is_none() && whole.header("subject").is_none() && whole.header("date").is_none() {
-        return Err("this does not look like a mail: it has no From, Subject or Date line".into());
+        return Err("this is not a mail: it has no From, Subject or Date line".into());
     }
     let mut mail = Mail { subject: whole.header("subject").unwrap_or_default(), ..Mail::default() };
     for (name, key) in [("From", "from"), ("To", "to"), ("Cc", "cc"), ("Date", "date")] {

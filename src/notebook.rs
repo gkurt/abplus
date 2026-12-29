@@ -198,7 +198,7 @@ fn cut(text: &str) -> (&str, bool) {
 
 fn printed(text: &str, class: &str) -> String {
     let (text, less) = cut(text);
-    let more = if less { "<p class=quiet>The rest of this output isn't shown here.</p>" } else { "" };
+    let more = if less { "<p class=quiet>The rest of this output is not shown.</p>" } else { "" };
     format!("<pre class='{class}'>{}</pre>{more}", terminal(text.trim_end_matches('\n')))
 }
 
@@ -230,7 +230,7 @@ fn output(data: Json, pictures: &mut Pictures) -> String {
         return crate::math::mathml(bare, true);
     }
     if program {
-        return "<p class=quiet>This output is a program, and AB+ doesn't run those. Jupyter can show it.</p>".into();
+        return "<p class=quiet>This output is a script, which AB+ does not run.</p>".into();
     }
     if let Some(j) = data.get("application/json") {
         let mut out = String::new();
@@ -256,13 +256,13 @@ pub fn build(text: &[u8], folder: Option<&Path>) -> Result<Read, String> {
     let whole = Json { tree: &tree, text, at: 0 };
     let root = if whole.kind() == NodeKind::List { whole.items().next().unwrap_or(whole) } else { whole };
     if let Some((_, why)) = &tree.error {
-        return Err(format!("This notebook is damaged: {why}. Code and Plain text can still show it"));
+        return Err(format!("This notebook is damaged: {why}. Use the Code or Plain text viewer"));
     }
     let sheets = root.get("worksheets");
     let cells: Vec<Json> = match (root.get("cells"), sheets) {
         (Some(c), _) => c.items().collect(),
         (None, Some(s)) => s.items().filter_map(|w| w.get("cells")).flat_map(Json::items).collect(),
-        _ => return Err("This is not a notebook: it has no cells. The other viewers can show it".into()),
+        _ => return Err("This is not a notebook: it has no cells. Use another viewer".into()),
     };
     let meta = root.get("metadata");
     let inside = |group: &str, key: &str| meta.and_then(|m| m.get(group)).map(|g| g.string(key)).filter(|s| !s.is_empty());
@@ -426,7 +426,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     let read = || {
         let text = source.doc.text()?;
         if text.len() > LARGEST {
-            return Err("This notebook is larger than 256 MB, which is too much to lay out. Plain text can show it".into());
+            return Err("This notebook is larger than 256 MB, which is over the limit. Use the Plain text viewer".into());
         }
         build(&text, source.path.parent())
     };
@@ -470,7 +470,7 @@ mod tests {
         let one = |data: &str| {
             html(&format!(r#"{{"cells":[{{"cell_type":"code","source":"x","outputs":[{{"output_type":"display_data","data":{data}}}]}}]}}"#))
         };
-        assert!(one(r#"{"text/html":"<div id=a></div><script>x()</script>","text/plain":"Figure"}"#).contains("is a program"));
+        assert!(one(r#"{"text/html":"<div id=a></div><script>x()</script>","text/plain":"Figure"}"#).contains("is a script"));
         assert!(one(r#"{"application/json":{"a":[1,"b"]}}"#).contains("&quot;b&quot;"));
         assert!(one(r#"{"image/png":"!!"}"#).contains("<section"));
         let md = |s: &str| {

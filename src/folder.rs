@@ -1,4 +1,4 @@
-//! What a folder holds, as a grid of tiles. A click chooses one and a double click opens it: a folder here, a file in a tab.
+//! What a folder holds, as a grid of tiles. A click chooses one and a double click opens it in the same panel, or in a new tab with Option.
 
 mod thumbs;
 
@@ -195,7 +195,8 @@ impl Grid {
             }
         };
         let open = move |s: &mut State, tx: &mut Tx| {
-            if dir && !tx.mods().cmd { s.enter(w, id, &to) } else { s.open_kept(w, &to) }
+            let apart = tx.mods().alt || tx.mods().cmd;
+            s.open_item(w, id, &to, dir, apart);
         };
         grips(out.on_press(press).on_double_press(open), w, &path, &it.name, if dir { Kind::Folder } else { Kind::File }, From::Grid(id))
     }
@@ -234,7 +235,7 @@ impl Body for Grid {
         if shown == 0 {
             let hidden = self.items.len();
             return out.child(match hidden {
-                _ if !self.needle.is_empty() => message("Nothing here has this in its name.", k),
+                _ if !self.needle.is_empty() => message("No item has this name.", k),
                 0 => message("This folder is empty.", k),
                 n => message(&format!("This folder has only {}. Settings can show them.", count(n, "hidden file")), k),
             });
@@ -306,7 +307,8 @@ impl Body for Grid {
             Key::Enter => {
                 let Some(at) = self.at else { return false };
                 let (path, dir) = (self.path.join(&self.items[at].name), self.items[at].dir);
-                later(tx, move |s, w| if dir { s.enter(w, s.focused(w), &path) } else { s.open_kept(w, &path) });
+                let apart = ev.mods.alt || ev.mods.cmd;
+                later(tx, move |s, w| s.open_item(w, s.focused(w), &path, dir, apart));
             }
             Key::Escape if self.at.is_some() => self.choose(None),
             Key::Left => self.step(-1, tx),
@@ -352,6 +354,18 @@ impl State {
     pub fn enter(&mut self, w: WinId, id: PaneId, dir: &Path) {
         self.load_as(id, dir, 0, Some(Viewer::Folder));
         self.show_in_tree(w, dir);
+    }
+
+    /// Opens what the grid of a panel holds: in that panel, or in a tab of its own.
+    fn open_item(&mut self, w: WinId, id: PaneId, path: &Path, dir: bool, apart: bool) {
+        if apart {
+            return self.open_kept(w, path);
+        }
+        if dir {
+            return self.enter(w, id, path);
+        }
+        self.load_as(id, path, 0, None);
+        self.show_in_tree(w, path);
     }
 
     /// The folder that is in front as a grid.

@@ -5,6 +5,7 @@ mod archive;
 mod book;
 mod checkouts;
 mod code;
+mod commands;
 mod compare;
 mod convert;
 mod core;
@@ -58,7 +59,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, Pixels, TextEdit, Tx, Waker};
+use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, Pixels, TextEdit, Tx, Waker};
 use rune_kit::diff::DiffState;
 use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
 
@@ -101,6 +102,15 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
+    /// Something outside AB+ was asked for.
+    Told {
+        win: WinId,
+        result: Result<(), String>,
+    },
+    Avatar {
+        owner: String,
+        bytes: Vec<u8>,
+    },
     /// Something was done to files.
     Acted {
         win: WinId,
@@ -186,6 +196,8 @@ pub struct State {
     pub no_text: TextEdit,
     pub repos: git::Repos,
     pub checkouts: checkouts::Checkouts,
+    /// The pictures of owners on GitHub, `None` while one is fetched.
+    pub avatars: HashMap<String, Option<rune::Image>>,
     /// A change of default apps is under way.
     pub changing: bool,
     pub change_result: Option<String>,
@@ -249,6 +261,7 @@ impl State {
             no_text: TextEdit::new(""),
             repos: git::Repos::default(),
             checkouts: checkouts::Checkouts::default(),
+            avatars: HashMap::new(),
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
@@ -433,9 +446,6 @@ impl State {
     /// Opens a file where it was dropped: beside a panel, or in it.
     pub fn drop_file(&mut self, w: WinId, path: &Path, target: DockDropTarget<PaneId>) {
         self.win_mut(w).hover = None;
-        if path.is_dir() {
-            return self.load(w, path);
-        }
         match target {
             DockDropTarget::Empty => {}
             DockDropTarget::Leaf { pane, edge: DockEdge::Center } => {
@@ -452,7 +462,32 @@ impl State {
                 }
             }
         }
-        self.load(w, path);
+        if !path.is_dir() {
+            return self.load(w, path);
+        }
+        if self.pane(self.focused(w)).is_none_or(|p| p.settings) {
+            return self.open_kept(w, path);
+        }
+        self.enter(w, self.focused(w), path);
+    }
+
+    /// Shows a dropped file or folder in the tree. One from outside the tree's folder becomes that folder, or its folder does.
+    pub fn drop_on_tree(&mut self, w: WinId, path: &Path) {
+        self.win_mut(w).checkouts = false;
+        if !path.is_dir() {
+            return self.show_in_tree(w, path);
+        }
+        if path == self.win(w).files.root || !path.starts_with(&self.win(w).files.root) {
+            return self.set_root(w, path.to_owned());
+        }
+        self.show_in_tree(w, path);
+        self.fold(w, path, false);
+    }
+
+    /// Opens a file or folder in another viewer, in a tab of its own.
+    pub fn view_apart(&mut self, id: PaneId, viewer: Viewer) {
+        let (Some(path), Some(w)) = (self.pane(id).and_then(Pane::path).cloned(), self.window_with(id)) else { return };
+        self.show_in(w, &path, Some(viewer), None, false);
     }
 
     pub fn close_pane(&mut self, id: PaneId) {
@@ -615,6 +650,12 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Told { win, result } => {
+                if let Err(why) = result {
+                    self.tell(win, why);
+                }
+            }
+            Done::Avatar { owner, bytes } => self.avatar_arrived(owner, &bytes),
             Done::Acted { win, id, result } => self.acted(win, id, result),
             Done::Checkouts { list, whole } => self.checkouts_found(list, whole),
             Done::Repo { root, result } => {
@@ -654,7 +695,7 @@ impl State {
         let l = match result {
             Ok(l) => l,
             Err(e) if again => {
-                pane.stale = Some(format!("This file has changed, but AB+ can't read it now: {e}. This is what was in it before."));
+                pane.stale = Some(format!("This file has changed, but it can't be read: {e}. Its previous contents are shown."));
                 return;
             }
             Err(e) => {
@@ -687,6 +728,7 @@ impl State {
             viewer: l.viewer,
             choices: l.choices,
             body,
+            beside: l.beside,
             on_screen: false,
             blocks: RefCell::default(),
             version,
@@ -789,6 +831,9 @@ impl State {
     pub fn refresh(&mut self, w: WinId) {
         self.check_favorites();
         self.forget_places();
+        if self.windows.iter().any(|w| w.checkouts) {
+            self.check_checkouts();
+        }
         for dir in self.win(w).files.open_folders() {
             self.list(w, dir);
         }
@@ -875,6 +920,13 @@ impl State {
     pub fn toggle_theme(&mut self) {
         self.settings.theme = if self.dark.get() { Theme::Light } else { Theme::Dark };
         self.save_settings();
+    }
+
+    pub fn show_hidden(&mut self, on: bool) {
+        self.settings.hidden = on;
+        self.save_settings();
+        let all: Vec<WinId> = self.windows.iter().map(|w| w.id).collect();
+        all.into_iter().for_each(|w| self.refresh(w));
     }
 
     /// Saves shortly after the last change, so that dragging a divider writes once.
@@ -1034,6 +1086,22 @@ impl State {
     }
 }
 
+impl State {
+    /// The keys that are one letter, for when nothing is being typed.
+    pub fn letter(&mut self, w: WinId, key: &str, tx: &mut Tx) -> bool {
+        let focus = self.focused(w);
+        let Some(viewer) = self.pane(focus).and_then(Pane::viewer).filter(|v| !edit::is_editor(*v)) else { return false };
+        match key {
+            "n" if viewer == Viewer::Media => self.play_another(focus, 1),
+            "p" if viewer == Viewer::Media => self.play_another(focus, -1),
+            "f" => self.toggle_full(w, focus, self.win(w).full, tx),
+            "m" => self.toggle_solo(w, focus),
+            _ => return false,
+        }
+        true
+    }
+}
+
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
     let focus = s.focused(w);
@@ -1048,6 +1116,10 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.win_mut(w).deleting = None;
         }
         return ev.key == Key::Escape;
+    }
+    if ev.key == Key::Function(1) || (ev.key == Key::Command('p') && ev.mods.shift) {
+        s.toggle_palette(w);
+        return true;
     }
     // The menu takes this first, except in headless runs.
     if ev.key == Key::Command('p') {
@@ -1070,14 +1142,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 Key::Right | Key::Down => 1,
                 _ => 0,
             };
-            if let (Key::Text(t), false, Some(Viewer::Media)) = (&ev.key, took || ev.mods.cmd || ev.mods.ctrl, s.pane(focus).and_then(Pane::viewer)) {
-                let by = match t.to_lowercase().as_str() {
-                    "n" => 1,
-                    "p" => -1,
-                    _ => return false,
-                };
-                s.play_another(focus, by);
-                return true;
+            if let (Key::Text(t), false) = (&ev.key, took || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt) {
+                return s.letter(w, &t.to_lowercase(), tx);
             }
             if by != 0 && s.pane(focus).and_then(Pane::viewer) == Some(Viewer::Picture) {
                 s.step_among(focus, by, picture::shows);
@@ -1105,27 +1171,6 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
             s.look_at_system();
         }
     }
-}
-
-fn menu(menu: &str, title: &str, keys: &str, action: fn(&mut State, &mut Tx)) -> MenuItem<State> {
-    let item = MenuItem::new(title, action).key_equivalent(keys.parse().expect("a valid shortcut"));
-    if menu.is_empty() { item } else { item.menu(menu) }
-}
-
-fn step_tab(s: &mut State, tx: &mut Tx, by: isize) {
-    let w = here(s, tx);
-    s.win_mut(w).step_tab(by);
-    s.follow(w);
-}
-
-/// The window that a menu command is for.
-fn here(s: &State, tx: &Tx) -> WinId {
-    s.window_of(tx.window_key())
-}
-
-/// For commands that also make sense when every window is closed.
-fn here_or_new(s: &mut State, tx: &mut Tx) -> WinId {
-    if s.windows.is_empty() { s.some_window(tx) } else { here(s, tx) }
 }
 
 /// The files and folders in an address of ours, which is how Finder's menu and the command ask. Anything can open such an address, so it
@@ -1199,7 +1244,8 @@ fn main() {
         app = app.logical_position((x, y));
     }
     let _ = APP.set(app.handle());
-    app.on_open_files(|s, files, tx| s.open_files(files, tx))
+    let app = app
+        .on_open_files(|s, files, tx| s.open_files(files, tx))
         .on_open_url(|s, url, tx| {
             let w = s.some_window(tx);
             match &files_in(url, "compare")[..] {
@@ -1223,88 +1269,6 @@ fn main() {
         .on_close_request(edit::on_close_request)
         .on_close(window::on_close)
         .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
-        .on_placement(window::on_placement)
-        .menu_item(menu("", "Settings…", keys::SETTINGS, |s, tx| {
-            let w = here_or_new(s, tx);
-            s.open_settings(w);
-        }))
-        .menu_item(menu("File", "New Window", "cmd+n", |s, tx| {
-            s.open_window(None, window::Place::Beside, tx);
-        }))
-        .menu_item(menu("File", "New Tab", keys::NEW_TAB, |s, tx| {
-            let w = here_or_new(s, tx);
-            s.new_tab(w);
-        }))
-        .menu_item(menu("File", "Open…", keys::OPEN, |s, tx| {
-            let w = here_or_new(s, tx);
-            s.choose(w, tx);
-        }))
-        .menu_item(menu("File", "Go to File…", "cmd+p", |s, tx| {
-            let w = here_or_new(s, tx);
-            s.open_finder(w);
-        }))
-        .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
-            let w = here_or_new(s, tx);
-            s.choose_folder(w, tx);
-        }))
-        .menu_item(menu("File", "Edit", keys::EDIT, |s, tx| s.toggle_edit(s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Save", keys::SAVE, |s, tx| s.save(s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Convert…", keys::CONVERT, |s, tx| {
-            let w = here_or_new(s, tx);
-            s.convert_open(w, tx);
-        }))
-        .menu_item(menu("File", "Compare…", keys::COMPARE, |s, tx| {
-            let w = here_or_new(s, tx);
-            s.compare_open(w, tx);
-        }))
-        .menu_item(
-            MenuItem::new("Compare Folders…", |s: &mut State, tx: &mut Tx| {
-                let w = here_or_new(s, tx);
-                s.choose_folders(w, None, tx);
-            })
-            .menu("File"),
-        )
-        .menu_item(menu("File", "Open in Last App", keys::OPEN_LAST, |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Open Folder in Terminal", keys::TERMINAL, |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
-            let w = here(s, tx);
-            s.step(w, 1);
-        }))
-        .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
-            let w = here(s, tx);
-            s.step(w, -1);
-        }))
-        .menu_item(menu("File", "Close Tab", keys::CLOSE_TAB, |s, tx| {
-            let w = here(s, tx);
-            s.close_tab(w, s.win(w).active);
-        }))
-        .menu_item(menu("File", "Close Panel", keys::CLOSE_PANEL, |s, tx| {
-            let w = here(s, tx);
-            s.close_pane(s.focused(w));
-        }))
-        .menu_item(menu("View", "Show or Hide Files", keys::SIDE, |s, tx| s.toggle_panel(here(s, tx))))
-        .menu_item(menu("View", "Show Repository", keys::REPO, |s, tx| {
-            let w = here(s, tx);
-            if let Some(root) = s.repo_of(w) {
-                s.open_repo(w, &root);
-            }
-        }))
-        .menu_item(menu("View", "Light or Dark", keys::THEME, |s, _| s.toggle_theme()))
-        .menu_item(menu("View", "Maximize or Restore", keys::MAXIMIZE, |s, tx| {
-            let w = here(s, tx);
-            s.toggle_solo(w, s.focused(w));
-        }))
-        .menu_item(menu("View", "File in Full Screen", keys::FULL_SCREEN, |s, tx| {
-            let w = here(s, tx);
-            let on = s.win(w).full;
-            s.toggle_full(w, s.focused(w), on, tx);
-        }))
-        .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
-        .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
-        .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
-            let tab = s.win(here(s, tx)).active;
-            s.open_window(Some(tab), window::Place::Beside, tx);
-        }))
-        .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
-        .run();
+        .on_placement(window::on_placement);
+    commands::menu_items().fold(app, App::menu_item).run();
 }

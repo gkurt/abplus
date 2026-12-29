@@ -115,11 +115,11 @@ impl State {
         let unsaved = p.unsaved();
         let Some(o) = &mut p.open else { return };
         if !o.path.exists() || p.with.as_ref().is_some_and(|w| !w.exists()) {
-            p.stale = Some("This file is gone. AB+ still shows what was in it.".into());
+            p.stale = Some("This file no longer exists. Its last contents are still shown.".into());
             return;
         }
         if unsaved {
-            p.stale = Some("This file has changed on disk. Your edits are still here, and saving asks which of the two to keep.".into());
+            p.stale = Some("This file has changed on disk. The unsaved edits are kept, and saving asks which version to use.".into());
             return;
         }
         // A player reads from the file as it goes, and starting over would interrupt it.
@@ -199,7 +199,7 @@ mod tests {
         fs::remove_file(&file).unwrap();
         s.reload(id);
         let p = s.pane(id).unwrap();
-        assert!(p.stale.as_ref().is_some_and(|e| e.contains("gone")) && p.open.is_some());
+        assert!(p.stale.as_ref().is_some_and(|e| e.contains("no longer exists")) && p.open.is_some());
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 

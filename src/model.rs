@@ -137,7 +137,7 @@ fn rewrite(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
 /// Writes a model as another type, in a folder that holds nothing else.
 pub fn write(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     if fs::metadata(path).is_ok_and(|m| m.len() > LARGEST) {
-        return Err("This model is larger than 1 GB, which is too much to convert".into());
+        return Err("This model is larger than 1 GB, which is over the limit".into());
     }
     if cfg!(test) {
         return rewrite(path, ext, out);
@@ -263,7 +263,7 @@ struct About {
 fn read(path: &Path, ext: &str) -> Result<(Scene, About), String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     if fs::metadata(path).is_ok_and(|m| m.len() > LARGEST) {
-        return Err("This model is larger than 1 GB, which is too much to show.".into());
+        return Err("This model is larger than 1 GB, which is over the limit.".into());
     }
     let out: PathBuf = env::temp_dir().join(format!("abplus-model-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let done = converted(path, ext, &out);
@@ -464,7 +464,7 @@ impl Body for Model {
                 out.push(
                     Button::new(name)
                         .variant(ButtonVariant::Ghost)
-                        .help(format!("Look from the {}", name.to_lowercase()))
+                        .help(format!("View from the {}", name.to_lowercase()))
                         .shortcut(what)
                         .on_press(move |s: &mut State| on(s, id, |m| m.command(key)))
                         .build(k)
@@ -472,7 +472,7 @@ impl Body for Model {
                 );
             }
         }
-        out.push(button(&HOME, "Back to the start").shortcut("H").on_press(move |s: &mut State| on(s, id, |m| m.command('h'))).build(k).key("home"));
+        out.push(button(&HOME, "Reset the view").shortcut("H").on_press(move |s: &mut State| on(s, id, |m| m.command('h'))).build(k).key("home"));
         if width > 480.0 {
             out.push(
                 button(&EDGES, ["Show the edges", "Show only the edges", "Hide the edges"][self.edges as usize])
@@ -491,7 +491,7 @@ impl Body for Model {
                     .key("ground"),
             );
             out.push(
-                button(&STAND, "Turn it upright or lay it down")
+                button(&STAND, "Change which axis points up")
                     .shortcut("U")
                     .on_press(move |s: &mut State| on(s, id, Model::turn))
                     .build(k)

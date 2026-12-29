@@ -131,7 +131,7 @@ impl Repo {
             Err(Trouble::NotMerged(name)) => {
                 self.acting.ask = Some(Ask::Sure {
                     title: format!("Delete {name} with its commits?"),
-                    why: "It has commits that are in no other branch that you use. Without the branch they are hard to find again.".into(),
+                    why: "Some of its commits are in no other local branch. They are hard to recover after this.".into(),
                     button: "Delete Branch",
                     op: Op::DeleteBranch { name, force: true },
                 });
@@ -139,7 +139,7 @@ impl Repo {
             Err(Trouble::Changed(path)) => {
                 self.acting.ask = Some(Ask::Sure {
                     title: format!("Remove {} with its changes?", file_name(&path)),
-                    why: "Files in it have changes that are not committed. They are deleted for good, not moved to the Trash.".into(),
+                    why: "Files in it have changes that are not committed. They are deleted permanently, not moved to the Trash.".into(),
                     button: "Remove Worktree",
                     op: Op::RemoveWorktree { path, force: true },
                 });
@@ -149,7 +149,7 @@ impl Repo {
                 let stuck = self.status.doing.is_some() && self.status.changes.iter().any(|c| c.conflict);
                 self.trouble = Some(if stuck {
                     self.show(List::Changes);
-                    "Both sides changed the same lines. Settle the files under Conflicts, then continue.".into()
+                    "Both sides changed the same lines. Resolve the files under Conflicts, then continue.".into()
                 } else {
                     why
                 });
@@ -265,9 +265,9 @@ impl Repo {
         self.ask(Ask::Sure {
             title: if new { format!("Move {name} to the Trash?") } else { format!("Discard the changes in {name}?") },
             why: if new {
-                "Git doesn't have this yet, so the Trash is the only place it is left in.".into()
+                "This file is not in Git, so the Trash has the only copy.".into()
             } else {
-                "The file goes back to how Git has it. A copy of how it is now goes to the Trash.".into()
+                "The file is restored to the version in Git. A copy of the current version is moved to the Trash.".into()
             },
             button: if new { "Move to Trash" } else { "Discard Changes" },
             op: if new { Op::Discard { known: Vec::new(), new: vec![path] } } else { Op::Discard { known: vec![path], new: Vec::new() } },
@@ -293,7 +293,7 @@ impl Repo {
         let (old, new) = if a.side == b.side { (old, new) } else { span(&self.said.text, old, new) };
         match git::part(&self.said.text, stage, within(old), within(new)) {
             Some(patch) => self.act(Op::Lines { patch, stage }),
-            None => self.trouble = Some("There is nothing changed in these lines, or the file is new as a whole. Stage the file instead.".into()),
+            None => self.trouble = Some("These lines have no changes, or the whole file is new. Stage the file instead.".into()),
         }
         self.diff.set_selection(None);
     }
@@ -362,17 +362,17 @@ impl Repo {
             return out;
         }
         if wide || (s.ahead == 0 && s.behind == 0) {
-            out.push(button("Fetch".into(), "Ask the other side for what is new. Your files stay as they are.", "fetch", false, Op::Fetch));
+            out.push(button("Fetch".into(), "Download new commits from the remote. Files here are not changed.", "fetch", false, Op::Fetch));
         }
         if s.upstream.is_some() && s.branch.is_some() && (wide || s.behind > 0) {
             let name = if s.behind > 0 { format!("Pull {}", s.behind) } else { "Pull".into() };
-            out.push(button(name, "Bring the commits of the other side into this branch", "pull", s.behind > 0, Op::Pull(None)));
+            out.push(button(name, "Get the remote's commits and add them to this branch", "pull", s.behind > 0, Op::Pull(None)));
         }
         if s.branch.is_some() && s.head.is_some() {
             let new = s.upstream.is_none();
             if new || s.ahead > 0 {
                 let name = if new { "Publish Branch".into() } else { format!("Push {}", s.ahead) };
-                let help = if new { "Push this branch to the other side for the first time" } else { "Send your commits to the other side" };
+                let help = if new { "Push this branch to the remote for the first time" } else { "Send the commits to the remote" };
                 out.push(button(name, help, "push", s.behind == 0, Op::Push));
             }
         }
@@ -391,9 +391,9 @@ impl Repo {
         };
         out = out.child(text(says).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"));
         if doing.command().is_some() {
-            out = out.child(small("Stop", id, "abort", k, |r| r.act(Op::Abort)).help("Go back to how it was before"));
+            out = out.child(small("Stop", id, "abort", k, |r| r.act(Op::Abort)).help("Cancel and restore the previous state"));
             if matches!(doing, Doing::Rebase | Doing::Mail) {
-                out = out.child(small("Skip Commit", id, "skip", k, |r| r.act(Op::Skip)).help("Go on without the commit that is in conflict"));
+                out = out.child(small("Skip Commit", id, "skip", k, |r| r.act(Op::Skip)).help("Skip the commit that has the conflict"));
             }
             out = out.child(
                 Button::new("Continue")
@@ -511,15 +511,15 @@ impl Repo {
         let (name, help, op): (_, _, Op) = match title {
             "Staged" => {
                 let all = self.status.changes.iter().filter(|c| c.staged.is_some()).flat_map(|c| [Some(c.path.clone()), c.from.clone()]);
-                ("Unstage All", "Take everything back out of the next commit", Op::Unstage(all.flatten().collect()))
+                ("Unstage All", "Unstage all files", Op::Unstage(all.flatten().collect()))
             }
             "Not staged" => {
                 let all = self.status.changes.iter().filter(|c| !c.conflict && c.open.is_some_and(|o| o != '?')).map(|c| c.path.clone());
-                ("Stage All", "Put these in the next commit", Op::Stage(all.collect()))
+                ("Stage All", "Stage all files", Op::Stage(all.collect()))
             }
             "New files" => {
                 let all = self.status.changes.iter().filter(|c| c.open == Some('?')).map(|c| c.path.clone());
-                ("Stage All", "Put these in the next commit", Op::Stage(all.collect()))
+                ("Stage All", "Stage all files", Op::Stage(all.collect()))
             }
             _ => return None,
         };
@@ -565,9 +565,9 @@ impl Repo {
             let (a, b) = if self.status.doing == Some(Doing::Rebase) { ("Use Theirs", "Use Mine") } else { ("Use Mine", "Use Theirs") };
             let path = c.path.clone();
             return vec![
-                small(a, id, "ours", k, take(true)).help("Settle it with the whole file of this side"),
-                small(b, id, "theirs", k, take(false)).help("Settle it with the whole file of the other side"),
-                small("Mark as Settled", id, "settled", k, move |r| r.act(Op::Stage(vec![path.clone()]))).help("The file is as it should be now"),
+                small(a, id, "ours", k, take(true)).help("Resolve with the current branch's version of the file"),
+                small(b, id, "theirs", k, take(false)).help("Resolve with the incoming version of the file"),
+                small("Mark as Resolved", id, "settled", k, move |r| r.act(Op::Stage(vec![path.clone()]))).help("Mark the conflict as resolved"),
             ];
         }
         let mut out = Vec::new();
@@ -654,7 +654,7 @@ impl Repo {
                 first.push(Choice::act("New Tag…", move |r| {
                     r.ask_name(
                         format!("New tag at {of_tag}"),
-                        "The tag is only here until it is pushed in a terminal.",
+                        "The tag is local. Use a terminal to push it.",
                         "Create Tag",
                         Make::Tag(tag.clone()),
                         "",
@@ -706,20 +706,14 @@ impl Repo {
                 }
                 if !b.remote {
                     change.push(Choice::act("Rename…", move |r| {
-                        r.ask_name(
-                            format!("Rename {rename}"),
-                            "The branch on the other side keeps its name.",
-                            "Rename",
-                            Make::Rename(rename.clone()),
-                            &rename,
-                        );
+                        r.ask_name(format!("Rename {rename}"), "The remote branch keeps its name.", "Rename", Make::Rename(rename.clone()), &rename);
                     }));
                     if !b.here && elsewhere.is_none() {
                         change.push(
                             Choice::act("Delete…", move |r| {
                                 r.ask(Ask::Sure {
                                     title: format!("Delete the branch {delete}?"),
-                                    why: "The branch on the other side stays.".into(),
+                                    why: "The remote branch is not deleted.".into(),
                                     button: "Delete Branch",
                                     op: Op::DeleteBranch { name: delete.clone(), force: false },
                                 });
@@ -775,7 +769,7 @@ impl Repo {
                         Choice::act("Remove…", move |r| {
                             r.ask(Ask::Sure {
                                 title: format!("Remove the worktree {}?", file_name(&path)),
-                                why: "Its folder is deleted for good, with files that Git ignores, such as .env. The branch and its commits stay."
+                                why: "Its folder is deleted permanently, with files that Git ignores, such as .env. The branch and its commits are kept."
                                     .into(),
                                 button: "Remove Worktree",
                                 op: Op::RemoveWorktree { path: path.clone(), force: false },
@@ -855,7 +849,7 @@ impl Repo {
                 .footer(foot(vec![cancel(), does((*button).into(), ButtonVariant::Danger, "sure", Repo::answer)])),
             Ask::Name { title, why, button, make } => {
                 let label = match make {
-                    Make::Stash => "What is it? (optional)",
+                    Make::Stash => "Description (optional)",
                     Make::Tag(_) => "Tag",
                     _ => "Branch",
                 };
@@ -870,7 +864,7 @@ impl Repo {
                 let says = match there {
                     _ if typed.is_empty() => "A second folder with the files of another branch, so that both can be open at once.".into(),
                     Some(b) => format!("The folder gets the files of {}.", b.name),
-                    None => format!("{typed} is a new branch. It starts where you are now."),
+                    None => format!("{typed} is a new branch. It starts at the current commit."),
                 };
                 dialog("New worktree".into())
                     .child(
@@ -903,18 +897,14 @@ impl Repo {
                     .w_full()
                     .gap(4.0)
                     .children(names.iter().take(8).map(|n| text(n).font(k.ty.text_small_medium).color(k.c.text_base).truncate().w_full()));
-                let more = if *skippable {
-                    "Going on without them skips checks that the project may count on."
-                } else {
-                    "Without them the result would be wrong, so AB+ doesn't go on without."
-                };
+                let more = if *skippable { "Without them, checks of the project are skipped." } else { "They are required for a correct result." };
                 dialog("This repository runs programs of its own".into())
                     .child(
                         col()
                             .w_full()
                             .gap(12.0)
                             .child(words(
-                                "They come from the folder itself, so allow them only if you trust it. AB+ remembers this for the repository.",
+                                "They are part of the repository, so allow them only if it is trusted. The choice is saved for this repository.",
                             ))
                             .child(list)
                             .child(words(more)),
@@ -945,22 +935,16 @@ impl Repo {
         };
         match self.list {
             List::Changes if !self.status.changes.is_empty() && self.status.head.is_some() && self.status.doing.is_none() => {
-                button("Stash…", "Put all changes and new files aside", "stash", |r| {
-                    r.ask_name(
-                        "Stash all changes".into(),
-                        "Changes and new files go aside, and come back from the list of stashes.",
-                        "Stash",
-                        Make::Stash,
-                        "",
-                    );
+                button("Stash…", "Stash all changes and new files", "stash", |r| {
+                    r.ask_name("Stash all changes".into(), "Changes and new files are saved in the list of stashes.", "Stash", Make::Stash, "");
                 })
             }
-            List::Branches if self.status.head.is_some() => button("New Branch…", "Start a branch where you are now", "new-branch", |r| {
-                let why = "It starts where you are now and takes your changes along.";
+            List::Branches if self.status.head.is_some() => button("New Branch…", "Start a branch at the current commit", "new-branch", |r| {
+                let why = "It starts at the current commit and keeps the uncommitted changes.";
                 r.ask_name("New branch".into(), why, "Create Branch", Make::Branch("HEAD".into()), "");
             }),
             List::Worktrees if self.status.head.is_some() => {
-                button("New Worktree…", "Open another branch in a folder of its own", "new-worktree", |r| r.ask_worktree(""))
+                button("New Worktree…", "Open another branch in a separate folder", "new-worktree", |r| r.ask_worktree(""))
             }
             List::History => Some(
                 Checkbox::new(self.all).label("All branches").on_toggle(move |s: &mut State| on(s, id, Repo::flip_all)).build(k).key("all-branches"),

@@ -217,7 +217,7 @@ impl Repo {
                     all.filter(|(_, b)| b.remote == remote && has(&[&b.name, &b.subject])).map(|(i, _)| Item::Branch(i)).collect::<Vec<_>>()
                 };
                 group("Here", branches(false));
-                group("On the other side", branches(true));
+                group("Remote", branches(true));
             }
             List::Worktrees => {
                 let all = s.worktrees.iter().enumerate();
@@ -380,7 +380,7 @@ fn ink((light, dark): (u32, u32), k: &Kit) -> Color {
 fn letter(c: char) -> (&'static str, (u32, u32), &'static str) {
     match c {
         'A' => ("A", GREEN, "Added"),
-        '?' => ("N", GREEN, "New, and not in Git yet"),
+        '?' => ("N", GREEN, "New, not tracked by Git"),
         'D' => ("D", RED, "Deleted"),
         'R' => ("R", BLUE, "Moved"),
         'C' => ("C", BLUE, "Copied"),
@@ -470,8 +470,8 @@ fn sync(s: &Status) -> (String, (u32, u32)) {
     match (&s.head, &s.branch, &s.upstream) {
         (None, ..) => ("No commits yet".into(), AMBER),
         (_, None, _) => ("Not on a branch".into(), AMBER),
-        _ if gone => ("The branch it follows is gone".into(), RED),
-        (.., None) if s.has_remote => ("Only here, not pushed".into(), AMBER),
+        _ if gone => ("The upstream branch was deleted".into(), RED),
+        (.., None) if s.has_remote => ("Not pushed".into(), AMBER),
         (.., None) => ("No remote".into(), AMBER),
         (.., Some(up)) => match (s.ahead, s.behind) {
             (0, 0) => (format!("In sync with {up}"), GREEN),
@@ -641,8 +641,8 @@ impl Repo {
                     top = top.child(chip(format!("+{}", c.refs.len() - 2), k.c.text_accent, k).help(c.refs[2..].join(", ")));
                 }
                 let mark = match (c.ours, c.theirs) {
-                    (true, _) => Some(("↑", "Only here, to push", BLUE)),
-                    (_, true) => Some(("↓", "Only on the other side, to pull", AMBER)),
+                    (true, _) => Some(("↑", "Not pushed yet", BLUE)),
+                    (_, true) => Some(("↓", "Not pulled yet", AMBER)),
                     _ => None,
                 };
                 top = top.children(mark.map(|(glyph, says, colour)| {
@@ -662,7 +662,7 @@ impl Repo {
                 }
                 top = top.child(el().grow(1.0));
                 if b.gone {
-                    top = top.child(chip("Gone from the other side".into(), ink(RED, k), k));
+                    top = top.child(chip("Deleted on the remote".into(), ink(RED, k), k));
                 } else if !b.remote && b.upstream.is_none() && self.status.has_remote {
                     top = top.child(chip("Only here".into(), ink(AMBER, k), k));
                 }
@@ -740,7 +740,7 @@ impl Repo {
     /// What is picked, on the other side.
     fn detail(&self, s: &State, id: PaneId, k: &Kit) -> El {
         let out = col().key("detail").w_full().h_full().min_h(0.0).fill(k.c.page);
-        let Some(what) = &self.picked else { return out.child(message("Pick something in the list to see what changed.", k)) };
+        let Some(what) = &self.picked else { return out.child(message("Select an item in the list to see its changes.", k)) };
         let mut head = col().key("about").w_full().px(14.0).py(10.0).gap(4.0);
         let line = |t: &str| text(t).selectable(true).selection_color(selection());
         match what {
@@ -805,10 +805,10 @@ impl Repo {
                 head = head.child(line(&act::short_path(path)).key("subject").font(k.ty.body_medium).color(k.c.text_base).wrap().w_full());
                 let w = self.status.worktrees.iter().find(|w| w.path == *path);
                 let says = match w {
-                    Some(w) if w.gone => "Its folder is gone. Git still remembers it.",
-                    Some(w) if w.here => "This is the worktree that you are looking at.",
+                    Some(w) if w.gone => "Its folder no longer exists, but it is still registered in Git.",
+                    Some(w) if w.here => "This is the open worktree.",
                     Some(w) if w.main => "The first worktree, which holds the repository itself.",
-                    _ => "A folder of its own for this branch. It shares commits, branches and stashes with the others.",
+                    _ => "A separate folder for this branch. All worktrees share commits, branches and stashes.",
                 };
                 head = head.child(text(says).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full());
                 if let Some(why) = w.and_then(|w| w.locked.as_ref()) {
@@ -881,7 +881,7 @@ impl Body for Repo {
             IconButton::new(i).help(help).pressed(on_now).on_press(move |s: &mut State| on(s, id, f)).build(k).key(format!("{key}-{id}"))
         };
         vec![
-            button("split", &SPLIT, "Old and new beside each other", self.split, |r| {
+            button("split", &SPLIT, "Old and new side by side", self.split, |r| {
                 r.split ^= true;
                 r.diff.set_mode(if r.split { DiffMode::Split } else { DiffMode::Unified });
             }),
@@ -1054,14 +1054,14 @@ mod tests {
         let base = Status { head: Some("abc".into()), branch: Some("main".into()), has_remote: true, ..Status::default() };
         let says = |s: Status| sync(&s).0;
         let up = |ahead, behind| Status { upstream: Some("origin/main".into()), ahead, behind, ..base.clone() };
-        assert_eq!(says(base.clone()), "Only here, not pushed");
+        assert_eq!(says(base.clone()), "Not pushed");
         assert_eq!(says(up(0, 0)), "In sync with origin/main");
         assert_eq!(says(up(1, 0)), "1 commit to push to origin/main");
         assert_eq!(says(up(2, 3)), "2 to push and 3 to pull, origin/main");
         assert_eq!(says(Status { branch: None, ..base.clone() }), "Not on a branch");
         assert_eq!(
             says(Status { branches: vec![Branch { here: true, gone: true, ..Branch::default() }], ..up(0, 0) }),
-            "The branch it follows is gone"
+            "The upstream branch was deleted"
         );
         assert_eq!(says(Status::default()), "No commits yet");
     }

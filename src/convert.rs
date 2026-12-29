@@ -342,7 +342,7 @@ impl Source {
             Viewer::Hex => {
                 // macOS reads more pictures than AB+ knows by name.
                 if native::picture_size(self.doc.file()).is_none() {
-                    return Err("AB+ doesn't know this type of file well enough to convert it".into());
+                    return Err("Conversion is not supported for this type of file".into());
                 }
                 Class::Picture
             }
@@ -626,7 +626,7 @@ fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Stri
         Class::Model => {
             if id != "3mf" {
                 return model::write(&s.path, &s.ending, &to.file())
-                    .map(|()| "Pictures on its surfaces stay out, unless it becomes USDZ or Collada.".into())
+                    .map(|()| "Textures are left out. USDZ and Collada keep them.".into())
                     .map(|n: String| if matches!(id, "usdz" | "dae") { String::new() } else { n });
             }
             let shapes = to.with("3mf");
@@ -636,7 +636,7 @@ fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Stri
             zip.add("_rels/.rels", b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>")?;
             zip.add("3D/3dmodel.model", &fs::read(&shapes).map_err(|e| e.to_string())?)?;
             put(&shapes, zip.finish())?;
-            Ok("Pictures on its surfaces stay out.".into())
+            Ok("Textures are left out.".into())
         }
         Class::Font => font(s, to),
         Class::Archive => repack(s, to),

@@ -241,7 +241,7 @@ pub fn document(s: &Source) -> Result<(Document, String), String> {
         Class::Word | Class::Slides => {
             let read = office::read(&source(s))?;
             if s.class == Class::Word && !read.note.is_empty() {
-                note = "Without pictures and page headers.".into();
+                note = "Pictures and page headers are left out.".into();
             }
             let (first, pictures) = read.parts.split_first().ok_or("The document is empty")?;
             let html = String::from_utf8_lossy(&first.bytes);
@@ -340,7 +340,7 @@ fn laid_out(s: &Source) -> Result<(Paper, String), String> {
                      main .slide{{width:{SLIDE}px!important;height:{height}px!important;aspect-ratio:auto!important;margin:0!important;box-shadow:none!important;content-visibility:visible!important}}"
                 );
             } else if !read.note.is_empty() {
-                note = "Without pictures and page headers.".into();
+                note = "Pictures and page headers are left out.".into();
             }
             p
         }
@@ -407,7 +407,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
                 text = text.replace(&format!("]({}{i})", notebook::PICTURE), &format!("]({folder}/{name})").replace(' ', "%20"));
             }
             put(&to.file(), text)?;
-            return Ok(if pictures.is_empty() { String::new() } else { format!("Its pictures are in the folder {folder}.") });
+            return Ok(if pictures.is_empty() { String::new() } else { format!("The pictures are in the folder {folder}.") });
         }
         "script" => {
             let script = notebook::export(&s.doc.text()?, true)?;
@@ -416,7 +416,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
         }
         "odt" | "rtf" | "docx" if matches!(&*s.ending, "doc" | "odt" | "rtf") || (s.ending == "docx" && id != "docx") => {
             textutil(&s.path, id, &to.file())?;
-            return Ok("Without pictures and page headers.".into());
+            return Ok("Pictures and page headers are left out.".into());
         }
         "txt" if s.class == Class::Text => return put(&to.file(), s.text()?).map(|()| String::new()),
         _ => {}
@@ -433,7 +433,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
                 for (i, p) in d.pictures.iter().enumerate() {
                     put(&at.join(d.picture_name(i)), &p.bytes)?;
                 }
-                note = format!("{note} Its pictures are in the folder {folder}.").trim().to_owned();
+                note = format!("{note} The pictures are in the folder {folder}.").trim().to_owned();
             }
         }
         "txt" => put(&to.file(), d.text())?,

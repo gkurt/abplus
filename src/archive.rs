@@ -187,7 +187,7 @@ fn refusal(m: &Member) -> Option<String> {
         _ => {}
     }
     if m.locked() {
-        return Some("a password protects it, and AB+ can't unlock files".into());
+        return Some("a password protects it, and AB+ doesn't support locked archives".into());
     }
     if m.size > MAX_SIZE {
         return Some(format!("it is {}, and files of up to {} can be unpacked", bytes(m.size as usize), bytes(MAX_SIZE as usize)));
@@ -613,7 +613,7 @@ impl Body for ArchiveView {
         }
         let rows = c.tree.visible_len();
         if rows == 0 {
-            return out.child(message(if self.hits.is_some() { "No file has this in its name." } else { "This archive is empty." }, k));
+            return out.child(message(if self.hits.is_some() { "No file has this name." } else { "This archive is empty." }, k));
         }
         let title = |s: &str| text(s).key(s).font(k.ty.text_xsmall_medium).color(look.muted).nowrap();
         let head = row()

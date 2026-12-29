@@ -5,19 +5,20 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::fileops::{From, grips};
 use crate::files::{Kind, home, id};
 use crate::finder::{SKIP, is_bundle};
-use crate::git::{ago, is_root};
+use crate::git::{ago, is_root, origin};
 use crate::load::file_name;
 use crate::settings::side_file;
-use crate::side::{GAP, Look, PAD};
+use crate::side::{GAP, Look, PAD, chevron};
 use crate::view::{count, notice, thousands};
 use crate::viewer::Viewer;
 use crate::window::WinId;
@@ -37,6 +38,8 @@ pub struct Checkout {
     pub path: PathBuf,
     /// The branch, or the start of a commit's hash.
     branch: String,
+    /// The owner on the website of its origin, such as `github.com/rust-lang`.
+    owner: Option<String>,
     /// The repository that this is another worktree of.
     of: Option<PathBuf>,
     /// When Git last did something here, in seconds.
@@ -74,7 +77,8 @@ fn read(dir: &Path) -> Option<Checkout> {
     let head = head.trim();
     let branch = head.strip_prefix("ref: refs/heads/").map_or_else(|| head.chars().take(8).collect(), str::to_owned);
     let used = ["index", "HEAD", "logs/HEAD"].iter().filter_map(|f| fs::metadata(git.join(f)).ok()).map(|m| m.mtime()).max()?;
-    Some(Checkout { path: dir.to_owned(), branch, of: all.map(Path::to_owned), used })
+    let owner = origin(dir).and_then(|page| Some(page.strip_prefix("https://")?.rsplit_once('/')?.0.to_lowercase())).filter(|o| o.contains('/'));
+    Some(Checkout { path: dir.to_owned(), branch, owner, of: all.map(Path::to_owned), used })
 }
 
 /// The other worktrees of a repository, which can be anywhere.
@@ -172,12 +176,105 @@ fn step_back() {
     unsafe { pthread_set_qos_class_self_np(UTILITY, 0) };
 }
 
+/// Repositories of one owner. The ones whose owner has no other repository here are together, last.
+struct Group<'a> {
+    /// `None` for those.
+    owner: Option<&'a str>,
+    repos: Vec<&'a Checkout>,
+}
+
+const OTHER: &str = "other";
+
+impl Group<'_> {
+    fn key(&self) -> &str {
+        self.owner.unwrap_or(OTHER)
+    }
+
+    fn name(&self) -> &str {
+        self.owner.map_or("Other", |o| o.split_once('/').map_or(o, |x| x.1))
+    }
+}
+
+/// The groups in the order of the list, which starts with what was used last.
+fn groups(list: &[Checkout]) -> Vec<Group<'_>> {
+    let mut out: Vec<Group> = Vec::new();
+    let mut other = Group { owner: None, repos: Vec::new() };
+    let several = |o: &str| list.iter().filter(|c| c.of.is_none() && c.owner.as_deref() == Some(o)).count() > 1;
+    for c in list.iter().filter(|c| c.of.is_none()) {
+        let owner = c.owner.as_deref().filter(|o| several(o));
+        match out.iter_mut().find(|g| owner.is_some() && g.owner == owner) {
+            Some(g) => g.repos.push(c),
+            None if owner.is_some() => out.push(Group { owner, repos: vec![c] }),
+            None => other.repos.push(c),
+        }
+    }
+    if !other.repos.is_empty() {
+        out.push(other);
+    }
+    out
+}
+
+/// The picture of an owner on GitHub. It is kept beside the settings for a month.
+fn avatar(owner: &str) -> Option<Vec<u8>> {
+    const MOST: &str = "1000000";
+    let file = side_file("owners")?.join(format!("{owner}.png"));
+    let changed = fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let fresh = changed.and_then(|t| t.elapsed().ok()).is_some_and(|age| age < Duration::from_secs(30 * 86400));
+    if fresh {
+        return fs::read(&file).ok();
+    }
+    let _ = fs::create_dir_all(file.parent()?);
+    let new = file.with_extension("new");
+    let args = ["-sfL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "3", "--max-time", "10", "--max-filesize", MOST, "-o"];
+    let got = Command::new("/usr/bin/curl").args(args).arg(&new).arg(format!("https://github.com/{owner}.png?size=64")).status();
+    if got.is_ok_and(|s| s.success()) {
+        let _ = fs::rename(&new, &file);
+    }
+    fs::read(&file).ok()
+}
+
 impl State {
+    /// Fetches the pictures that the list needs.
+    fn find_avatars(&mut self) {
+        let list = self.checkouts.list.clone();
+        for owner in groups(&list).iter().filter_map(|g| g.owner?.strip_prefix("github.com/")) {
+            let plain = owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            if !plain || self.avatars.contains_key(owner) || side_file("").is_none() {
+                continue;
+            }
+            self.avatars.insert(owner.into(), None);
+            let owner = owner.to_owned();
+            self.work(move || Done::Avatar { bytes: avatar(&owner).unwrap_or_default(), owner });
+        }
+    }
+
+    pub fn avatar_arrived(&mut self, owner: String, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            let image = self.images.load(Arc::<[u8]>::from(bytes));
+            self.avatars.insert(owner, Some(image));
+        }
+    }
+
+    /// Reads the repositories of the list again, without a search. The ones that are gone leave it.
+    pub fn check_checkouts(&mut self) {
+        if self.checkouts.looking || self.checkouts.list.is_empty() {
+            return;
+        }
+        let known: Vec<PathBuf> = self.checkouts.list.iter().map(|c| c.path.clone()).collect();
+        self.work(move || {
+            let list = arrange(known);
+            store(&list);
+            Done::Checkouts { list, whole: false }
+        });
+    }
+
     /// Shows the repositories in the side panel, or the files again.
     pub fn show_checkouts(&mut self, w: WinId, on: bool) {
         self.win_mut(w).checkouts = on;
         if on && self.checkouts.looked.is_none_or(|t| t.elapsed() > FRESH) {
             self.find_checkouts();
+        } else if on {
+            self.check_checkouts();
         }
     }
 
@@ -214,6 +311,7 @@ impl State {
             (self.checkouts.looking, self.checkouts.looked) = (false, Some(Instant::now()));
         }
         self.checkouts.list = Arc::new(list);
+        self.find_avatars();
     }
 }
 
@@ -225,13 +323,16 @@ fn place(path: &Path) -> String {
 pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let c = &s.checkouts;
     let needle = s.win(w).files.filter.text.trim().to_lowercase();
-    let fits = |c: &&Checkout| needle.is_empty() || id(&c.path).to_lowercase().contains(&needle) || c.branch.to_lowercase().contains(&needle);
-    // A search looks at the folded ones too.
-    let folded = |x: &Checkout| needle.is_empty() && x.of.as_ref().is_some_and(|of| !c.unfolded.contains(of));
-    let shown: Vec<&Checkout> = c.list.iter().filter(fits).filter(|x| !folded(x)).collect();
+    let has = |c: &Checkout| {
+        id(&c.path).to_lowercase().contains(&needle)
+            || c.branch.to_lowercase().contains(&needle)
+            || c.owner.as_ref().is_some_and(|o| o.contains(&needle))
+    };
+    let fits = |c: &&Checkout| needle.is_empty() || has(c);
+    let shown: Vec<Group> = groups(&c.list);
     let mains = c.list.iter().filter(fits).filter(|c| c.of.is_none()).count();
     let say = match (c.looking, mains) {
-        (true, _) => "Looking…".into(),
+        (true, _) => "Searching…".into(),
         (_, 1) => "1 repository".into(),
         (_, n) => format!("{} repositories", thousands(n)),
     };
@@ -244,26 +345,37 @@ pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
         .center_y()
         .child(text(say).key("found").font(k.ty.text_xsmall).color(look.muted).grow(1.0).role("status"))
         .child(
-            IconButton::new(&LOOK)
+            IconButton::new(&AGAIN)
                 .variant(IconButtonVariant::Ghost)
-                .help("Look again")
+                .help("Search again")
                 .disabled(c.looking)
                 .on_press(|s: &mut State| s.find_checkouts())
                 .build(k)
-                .key("look-again"),
+                .key("search-again"),
         );
     let mut out = col().key("checkouts").w_full().grow(1.0).min_h(60.0).child(head);
-    if shown.is_empty() && !c.looking {
-        out = out.child(notice(
-            if needle.is_empty() { "There are no Git repositories in your home folder." } else { "No repository has this in its name." },
-            k,
-        ));
+    if mains == 0 && !c.looking {
+        out = out
+            .child(notice(if needle.is_empty() { "There are no Git repositories in your home folder." } else { "No repository has this name." }, k));
     }
     let open = s.pane(s.focused(w)).filter(|p| p.viewer() == Some(Viewer::Repo)).and_then(|p| p.path());
-    let rows = shown.iter().map(|x| {
-        let more = c.list.iter().filter(|o| x.of.is_none() && o.of.as_ref() == Some(&x.path)).count();
-        line(w, x, open == Some(&x.path), more, c.unfolded.contains(&x.path), look, k)
-    });
+    let mut rows = Vec::new();
+    for g in &shown {
+        let trees = |x: &Checkout| c.list.iter().filter(|o| o.of.as_ref() == Some(&x.path)).collect::<Vec<_>>();
+        // A search finds the folded ones too.
+        let inside: Vec<_> = g.repos.iter().filter(|x| fits(x) || trees(x).iter().any(fits)).collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let closed = needle.is_empty() && s.settings.closed_owners.iter().any(|o| o == g.key());
+        rows.push(head_of(s, g, inside.len(), closed, look, k));
+        for x in inside.into_iter().filter(|_| !closed) {
+            let (all, unfolded) = (trees(x), c.unfolded.contains(&x.path));
+            rows.push(line(w, x, open == Some(&x.path), all.len(), unfolded, look, k));
+            let below = all.iter().filter(|t| if needle.is_empty() { unfolded } else { fits(t) });
+            rows.extend(below.map(|t| line(w, t, open == Some(&t.path), 0, false, look, k)));
+        }
+    }
     let list = col().key("rows").w_full().px(PAD).pb(PAD).children(rows);
     out = out.child(col().key("checkouts-list").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list).scroll_bar(k));
     if !s.full_access && !c.looking {
@@ -284,20 +396,51 @@ pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     out
 }
 
+/// The row above the repositories of an owner, which folds them.
+fn head_of(s: &State, g: &Group, count: usize, closed: bool, look: Look, k: &Kit) -> El {
+    let image = g.owner.and_then(|o| s.avatars.get(o.strip_prefix("github.com/")?)?.as_ref()).filter(|i| i.size().is_some());
+    let art = match image {
+        Some(i) => el().size(18.0, 18.0).clip_rounded(4.0).pixels_fit(i.pixels(), SurfaceFit::Fill),
+        None => {
+            let letter = if g.owner.is_some() { g.name().chars().next().map_or(String::new(), |c| c.to_uppercase().collect()) } else { "…".into() };
+            row().size(18.0, 18.0).center().radius(4.0).fill(look.hover).child(text(letter).font(k.ty.text_xsmall_medium).color(look.muted))
+        }
+    };
+    let key = g.key().to_owned();
+    row()
+        .key(format!("owner:{key}"))
+        .w_full()
+        .h(28.0)
+        .mt(4.0)
+        .px(PAD)
+        .gap(GAP + 2.0)
+        .center_y()
+        .radius(6.0)
+        .hover(look.hover)
+        .role("button")
+        .label(g.name().to_owned())
+        .expanded(!closed)
+        .help(g.owner.unwrap_or("One repository from each owner, or without a remote").to_owned())
+        .child(art.shrink_by(0.0).a11y_hidden())
+        .child(text(g.name().to_owned()).font(k.ty.text_small_medium).color(k.c.text_base).min_w(0.0).truncate_middle())
+        .child(text(count.to_string()).font(k.ty.text_xsmall).color(look.muted).shrink_by(0.0))
+        .child(el().grow(1.0))
+        .child(chevron(!closed, 10.0, look))
+        .on_press(move |s: &mut State| {
+            let closed = &mut s.settings.closed_owners;
+            match closed.iter().position(|o| *o == key) {
+                Some(at) => _ = closed.remove(at),
+                None => closed.push(key.clone()),
+            }
+            s.save_settings();
+        })
+}
+
 /// `more` is how many other worktrees it has.
 fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look: Look, k: &Kit) -> El {
     let name = file_name(&c.path);
     let art = if c.of.is_some() { rune::icon(&repo::BRANCH, 16.0).color(look.muted) } else { look.art(icons::of(".gitignore")) };
     let small = |words: String| text(words).font(k.ty.text_xsmall).color(look.muted);
-    let words =
-        col().grow(1.0).min_w(0.0).child(text(name.clone()).key("name").font(k.ty.text_small).color(k.c.text_base).w_full().truncate_middle()).child(
-            row()
-                .key("about")
-                .w_full()
-                .gap(8.0)
-                .child(small(c.branch.clone()).grow(1.0).min_w(0.0).truncate_middle())
-                .child(small(ago(c.used)).nowrap().shrink_by(0.0)),
-        );
     let (to, root, twice) = (c.path.clone(), c.path.clone(), c.path.clone());
     let files =
         IconButton::new(&FILES).variant(IconButtonVariant::Ghost).help("Show its files").on_press(move |s: &mut State| s.set_root(w, root.clone()));
@@ -305,8 +448,8 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
     let fold = (more > 0).then(|| {
         row()
             .key("worktrees")
-            .h(20.0)
-            .px(6.0)
+            .h(16.0)
+            .px(5.0)
             .gap(3.0)
             .shrink_by(0.0)
             .center_y()
@@ -325,6 +468,19 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
                 }
             })
     });
+    let title = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(text(name.clone()).key("name").font(k.ty.text_small).color(k.c.text_base).min_w(0.0).truncate_middle())
+        .children(fold);
+    let about = row()
+        .key("about")
+        .w_full()
+        .gap(8.0)
+        .child(small(c.branch.clone()).grow(1.0).min_w(0.0).truncate_middle())
+        .child(small(ago(c.used)).nowrap().shrink_by(0.0));
+    let words = col().grow(1.0).min_w(0.0).child(title).child(about);
     let out = row()
         .key(format!("checkout:{}", c.path.display()))
         .w_full()
@@ -337,16 +493,15 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
         .hover_group()
         .role("button")
         .label(format!("{name}, {}", c.branch))
-        .help(format!("{}/{name}  ·  {}. Double-click to see its files", place(&c.path), c.branch))
+        .help(format!("{}/{name}  ·  {}", place(&c.path), c.branch))
         .child(art.shrink_by(0.0))
         .child(words)
-        .children(fold)
         .child(el().shrink_by(0.0).group_opacity(0.0, 1.0).child(files.build(k).key("files")))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.peek_repo(w, &to);
-            if tx.mods().cmd {
-                s.keep_tab(w);
+            if tx.mods().cmd || tx.mods().alt {
+                return s.open_repo(w, &to);
             }
+            s.peek_repo(w, &to);
         })
         .on_double_press(move |s: &mut State| {
             s.keep_tab(w);
@@ -356,8 +511,8 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
     grips(out, w, &c.path, &name, Kind::Folder, From::Checkouts)
 }
 
-static LOOK: Icon = Icon {
-    name: "ab-look-again",
+static AGAIN: Icon = Icon {
+    name: "ab-search-again",
     view: 16.0,
     body: r#"<path d="M12.8 6.5A5 5 0 1 0 13 9M13 3.3v3.4H9.6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
@@ -399,6 +554,28 @@ mod tests {
         assert!(all.contains(&("inner".into(), "01234567", false)));
         let one = all.iter().position(|c| c.0 == "one").unwrap();
         assert_eq!(all[one..one + 2], [("one".into(), "feature/x", false), ("tree".into(), "other", true)]);
+    }
+
+    #[test]
+    fn repositories_are_grouped_by_owner() {
+        let one = |name: &str, owner: Option<&str>, of: Option<&str>| Checkout {
+            path: name.into(),
+            branch: "main".into(),
+            owner: owner.map(str::to_owned),
+            of: of.map(PathBuf::from),
+            used: 0,
+        };
+        let list = [
+            one("a", Some("github.com/x"), None),
+            one("a2", Some("github.com/x"), Some("a")),
+            one("b", None, None),
+            one("c", Some("github.com/y"), None),
+            one("d", Some("gitlab.com/z/sub"), None),
+            one("e", Some("github.com/y"), None),
+        ];
+        let all: Vec<_> = groups(&list).iter().map(|g| (g.name().to_owned(), g.repos.iter().map(|c| id(&c.path)).collect::<Vec<_>>())).collect();
+        // Worktrees don't count, so x has only one repository.
+        assert_eq!(all, [("y".into(), vec!["c".to_owned(), "e".into()]), ("Other".into(), vec!["a".into(), "b".into(), "d".into()])]);
     }
 
     #[test]

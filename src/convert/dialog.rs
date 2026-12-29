@@ -23,6 +23,9 @@ const QUALITY: [(&str, u8); 3] = [("Small file", 60), ("Good", 85), ("Best", 100
 const SIDES: [(&str, Option<u32>); 5] = [("Original", None), ("3840", Some(3840)), ("1920", Some(1920)), ("1280", Some(1280)), ("640", Some(640))];
 /// Larger films take most of a Mac by themselves.
 const AT_ONCE: usize = 4;
+/// Four types fit in a row of the dialog.
+const TYPE: f32 = 126.0;
+const TYPE_GAP: f32 = 7.0;
 
 pub enum Step {
     Known(Vec<(PathBuf, Result<About, String>)>),
@@ -41,6 +44,8 @@ pub struct Convert {
     files: Vec<PathBuf>,
     known: Option<Vec<(PathBuf, Result<About, String>)>>,
     to: Option<&'static Format>,
+    /// The kind of types that shows. The one of `to` until another is picked.
+    group: Option<Group>,
     options: Options,
     /// Beside each file when it is not set.
     folder: Option<PathBuf>,
@@ -99,6 +104,7 @@ impl State {
             files: files.clone(),
             known: None,
             to: None,
+            group: None,
             options: Options { sheet: None, rows: None, join: false, ..options },
             folder,
             shown: None,
@@ -314,24 +320,24 @@ fn asking(c: &Convert, w: WinId, k: &Kit) -> (El, Vec<El>) {
             .gap(10.0)
             .center_y()
             .child(Spinner::new().size(16.0).build(k))
-            .child(said(format!("Looking at {}…", count(c.files.len(), "file")), k));
+            .child(said(format!("Reading {}…", count(c.files.len(), "file")), k));
         return (wait, vec![gap(), cancel(w, k)]);
     };
     let formats = c.formats();
     let mut out = col().key("convert-ask").w_full().gap(14.0);
     let failed: Vec<_> = known.iter().filter_map(|(f, a)| Some((f, a.as_ref().err()?))).collect();
     if failed.len() == known.len() {
-        let why = if let [(_, one)] = failed[..] { (*one).clone() } else { "None of these files can be converted.".into() };
+        let why = if let [(_, one)] = failed[..] { (*one).clone() } else { "These files can't be converted.".into() };
         return (said(why, k).role("alert"), vec![gap(), button("Close", ButtonVariant::Neutral, k, move |s, _| s.win_mut(w).convert = None)]);
     }
     if !failed.is_empty() {
         let names: Vec<_> = failed.iter().take(3).map(|(f, _)| file_name(f)).collect();
         let rest = if failed.len() > 3 { format!(" and {} more", failed.len() - 3) } else { String::new() };
-        out = out.child(said(format!("Can't be converted, so left out: {}{rest}.", names.join(", ")), k).key("left-out"));
+        out = out.child(said(format!("Left out, because they can't be converted: {}{rest}.", names.join(", ")), k).key("left-out"));
     }
     if formats.is_empty() {
         let foot = vec![gap(), button("Close", ButtonVariant::Neutral, k, move |s, _| s.win_mut(w).convert = None)];
-        return (out.child(said("These files are too different: there is no type that all of them can become. Convert them in groups.", k)), foot);
+        return (out.child(said("No type fits all of these files. Convert them in smaller groups.", k)), foot);
     }
     let mut groups: Vec<Group> = Vec::new();
     formats.iter().for_each(|f| {
@@ -339,17 +345,30 @@ fn asking(c: &Convert, w: WinId, k: &Kit) -> (El, Vec<El>) {
             groups.push(f.group)
         }
     });
-    let mut list = col().key("types").w_full().gap(10.0);
-    for g in groups {
-        let mut chips = row().w_full().flex_wrap().gap(6.0);
-        for f in formats.iter().copied().filter(|f| f.group == g) {
-            let on_it = c.to.is_some_and(|t| t.id == f.id);
-            let chip = Button::new(f.name).pressed(on_it).on_press(on(w, move |c| c.to = Some(f))).build(k).key(format!("to-{}", f.id));
-            chips = chips.child(if on_it { chip.fill(crate::side::chosen(k)).border(1.0, k.c.text_accent) } else { chip });
-        }
-        list = list.child(line(g.name(), chips, k));
+    let shown = c.group.or(c.to.map(|t| t.group)).filter(|g| groups.contains(g)).unwrap_or(groups[0]);
+    if groups.len() > 1 {
+        let names: Vec<&str> = groups.iter().map(|g| g.name()).collect();
+        let all = groups.clone();
+        out = out.child(
+            SegmentedControl::new(&names, groups.iter().position(|g| *g == shown))
+                .label("Kind of file")
+                .fit()
+                .scrolls(true)
+                .key("kinds")
+                .on_pick(move |s: &mut State, i, _| {
+                    let group = all[i];
+                    on(w, move |c| c.group = Some(group))(s);
+                })
+                .build(k),
+        );
     }
-    out = out.child(list);
+    let mut types = row().key("types").w_full().flex_wrap().gap(TYPE_GAP);
+    for f in formats.iter().copied().filter(|f| f.group == shown) {
+        let on_it = c.to.is_some_and(|t| t.id == f.id);
+        let chip = Button::new(f.name).pressed(on_it).on_press(on(w, move |c| c.to = Some(f))).build(k).key(format!("to-{}", f.id)).w(TYPE);
+        types = types.child(if on_it { chip.fill(crate::side::chosen(k)).border(1.0, k.c.text_accent) } else { chip });
+    }
+    out = out.child(types);
     if let Some(to) = c.to {
         out = out.children(choices(c, w, to, k));
     }

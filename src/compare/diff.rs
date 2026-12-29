@@ -328,8 +328,8 @@ fn one(a: &Side, b: &Side, how: How, ways: Vec<How>, same: bool, wish: &Wish) ->
     {
         found.note = match how {
             How::Text => "Only the ends of lines or the mark at the start differ",
-            How::Words => "The words are the same. Only how they look, or something that is not text, differs",
-            _ => "The values are the same. Only how they are written differs",
+            How::Words => "The text is the same. Only the formatting or other content differs",
+            _ => "The values are the same. Only the notation differs",
         }
         .into();
     }

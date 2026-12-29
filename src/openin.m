@@ -61,8 +61,8 @@ bool ab_app_icon(const char *app, uint8_t *rgba, size_t side) {
     }
 }
 
-// Opens a file or folder with an app. With `args`, starts a new copy of the app with them instead.
-void ab_open_in(const char *app, const char *path, bool folder, const char *const *args, size_t count, void (*done)(void *, const char *), void *context) {
+// Opens a file (`kind` 0), a folder (1) or an address (2) with an app. With `args`, starts a new copy of the app with them instead.
+void ab_open_in(const char *app, const char *path, uint8_t kind, const char *const *args, size_t count, void (*done)(void *, const char *), void *context) {
     @autoreleasepool {
         NSURL *with = [NSURL fileURLWithFileSystemRepresentation:app isDirectory:YES relativeToURL:nil];
         NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
@@ -79,7 +79,8 @@ void ab_open_in(const char *app, const char *path, bool folder, const char *cons
             how.createsNewApplicationInstance = YES;
             [NSWorkspace.sharedWorkspace openApplicationAtURL:with configuration:how completionHandler:finish];
         } else {
-            NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:folder relativeToURL:nil];
+            NSURL *url = kind == 2 ? [NSURL URLWithString:@(path)] : [NSURL fileURLWithFileSystemRepresentation:path isDirectory:kind == 1 relativeToURL:nil];
+            if (!url) return done(context, "the address is not valid");
             [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:with configuration:how completionHandler:finish];
         }
     }

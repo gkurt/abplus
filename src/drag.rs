@@ -103,11 +103,9 @@ impl State {
             return self.move_tab(tab, w, at);
         }
         for (i, f) in files.iter().enumerate() {
-            self.load_in_tab(w, f);
-            if !f.is_dir() {
-                let new = self.win(w).active;
-                self.move_tab(new, w, at + i);
-            }
+            self.open_kept(w, f);
+            let new = self.win(w).active;
+            self.move_tab(new, w, at + i);
         }
     }
 }

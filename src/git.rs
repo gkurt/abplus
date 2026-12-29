@@ -19,6 +19,7 @@ mod ops;
 pub use ops::{Join, Op, Programs, Trouble, act, allow, part};
 
 use crate::live::{Stamp, stamp};
+use crate::load::file_name;
 use crate::pane::{PaneId, next_version};
 use crate::repo::Repo;
 use crate::viewer::Viewer;
@@ -455,6 +456,76 @@ fn page(url: &str) -> Option<String> {
     (host.contains('.') && clean(host) && clean(path)).then(|| format!("https://{host}/{path}"))
 }
 
+/// The folder that every worktree of a repository shares, found without starting Git.
+fn shared_folder(dir: &Path) -> Option<PathBuf> {
+    let git = dir.join(".git");
+    if git.is_dir() {
+        return Some(git);
+    }
+    let own = dir.join(fs::read_to_string(&git).ok()?.strip_prefix("gitdir:")?.trim());
+    let shared = fs::read_to_string(own.join("commondir")).ok();
+    Some(shared.map_or(own.clone(), |s| own.join(s.trim())))
+}
+
+/// The web page of the remote called origin, or else of the first remote, read without starting Git.
+pub fn origin(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(shared_folder(dir)?.join("config")).ok()?;
+    let (mut section, mut first) = (None, None);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line.strip_prefix("[remote \"").and_then(|r| r.strip_suffix("\"]"));
+            continue;
+        }
+        let Some((key, url)) = line.split_once('=') else { continue };
+        if section.is_none() || key.trim() != "url" {
+            continue;
+        }
+        let url = url.trim().trim_matches('"');
+        if section == Some("origin") {
+            return page(url);
+        }
+        first = first.or_else(|| page(url));
+    }
+    first
+}
+
+/// The name of a website that shows files of repositories, and what goes between a repository and a file there.
+fn website(page: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let host = page.trim_start_matches("https://").split('/').next()?;
+    match host {
+        "bitbucket.org" => Some(("Bitbucket", "src", "src")),
+        h if h.starts_with("github.") => Some(("GitHub", "blob", "tree")),
+        h if h.starts_with("gitlab.") => Some(("GitLab", "-/blob", "-/tree")),
+        _ => None,
+    }
+}
+
+/// The address of a file or folder on the website of its repository, at the branch there that the open one follows.
+fn web_address(root: &Path, path: &Path) -> Result<String, String> {
+    let page = origin(root).ok_or("This repository has no website")?;
+    let (name, file, folder) = website(&page).ok_or("This repository has no website")?;
+    let inside = path.strip_prefix(root).map_err(|e| e.to_string())?;
+    if inside.as_os_str().is_empty() {
+        return Ok(page);
+    }
+    let extra = harmless(&own_settings(root));
+    let followed = run(root, &extra, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).map(text).unwrap_or_default();
+    let branch = followed.trim().strip_prefix("origin/");
+    let there = branch.map_or("refs/remotes/origin/HEAD".into(), |b| format!("refs/remotes/origin/{b}"));
+    let args = ["ls-tree".as_ref(), "--name-only".as_ref(), there.as_ref(), "--".as_ref(), inside.as_os_str()];
+    // Without a copy of the remote's branch only the website can tell.
+    if run(root, &extra, args).is_ok_and(|found| found.is_empty()) {
+        return Err(format!("{} is not on {name}: it is not in {}", file_name(path), branch.unwrap_or("the main branch")));
+    }
+    let safe = |t: &str| {
+        t.bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect::<String>()
+    };
+    let kind = if path.is_dir() { folder } else { file };
+    Ok(format!("{page}/{kind}/{}/{}", safe(branch.unwrap_or("HEAD")), safe(&inside.to_string_lossy())))
+}
+
 /// How the repository at `root` stands now.
 pub fn status(root: &Path) -> Result<Status, String> {
     let extra = harmless(&own_settings(root));
@@ -615,7 +686,7 @@ pub fn patch(root: &Path, what: &What) -> Result<Patch, String> {
             // A new file has nothing to compare with, and Git then says so with its exit code.
             let whole = root.join(path);
             if whole.is_dir() {
-                return only("Git doesn't know this new folder yet, so it can't say what changed in it.".into());
+                return only("This folder is not tracked by Git, so there are no changes to show.".into());
             }
             if fs::metadata(&whole).is_ok_and(|m| m.len() > MOST_PATCH as u64) {
                 return only("This new file is too large to show here.".into());
@@ -824,6 +895,8 @@ pub struct Repos {
     pub reading: usize,
     /// Which repository a folder is in, as far as anyone has looked.
     places: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
+    /// The website of each repository, by name.
+    hosts: RefCell<HashMap<PathBuf, Option<&'static str>>>,
     /// Differs whenever a mark can have changed.
     pub version: u64,
 }
@@ -857,9 +930,33 @@ impl State {
         self.repos.known.iter().filter(|(root, _)| path.starts_with(root)).max_by_key(|(root, _)| root.as_os_str().len())?.1.mark(path)
     }
 
-    /// Someone may have made or deleted a repository.
+    /// The name of the website that has a file or folder of a repository, such as GitHub.
+    pub fn web_host(&self, path: &Path) -> Option<&'static str> {
+        let root = self.repo_at(path)?;
+        let mut hosts = self.repos.hosts.borrow_mut();
+        *hosts.entry(root).or_insert_with_key(|root| website(&origin(root)?).map(|w| w.0))
+    }
+
+    /// Opens the page of a file or folder on that website.
+    pub fn open_on_web(&mut self, w: WinId, path: &Path) {
+        let Some(root) = self.repo_at(path) else { return };
+        let path = path.to_owned();
+        self.work(move || {
+            let open = |url: String| {
+                if cfg!(any(test, feature = "tooling")) {
+                    return Err(format!("Test build: would open {url}"));
+                }
+                let done = Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
+                if done.success() { Ok(()) } else { Err("The browser did not open".into()) }
+            };
+            Done::Told { win: w, result: web_address(&root, &path).and_then(open).map_err(|e| format!("{e}.")) }
+        });
+    }
+
+    /// Repositories can have been made or deleted.
     pub fn forget_places(&mut self) {
         self.repos.places.get_mut().clear();
+        self.repos.hosts.get_mut().clear();
     }
 
     fn read_repo(&mut self, root: PathBuf) {
@@ -1057,8 +1154,24 @@ mod tests {
             patch(&here, &What::File { path: path.into(), from: None, staged, new }).unwrap();
         }
         patch(&here, &What::Commit("HEAD".into())).unwrap();
+        let _ = web_address(&here, &here.join("a.txt"));
         assert!(matches!(act(&here, &Op::Fetch, Programs::Skip), Err(Trouble::Programs { .. })));
         assert!(!proof.exists());
+        fs::remove_dir_all(here.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_file_has_an_address_on_the_website() {
+        let here = example("web");
+        assert_eq!(origin(&here), None, "a folder on this Mac");
+        git(&here, &["remote", "add", "other", "https://gitlab.com/x/y.git"]);
+        git(&here, &["remote", "set-url", "origin", "git@github.com:me/it.git"]);
+        assert_eq!(origin(&here).as_deref(), Some("https://github.com/me/it"));
+        assert_eq!(web_address(&here, &here).unwrap(), "https://github.com/me/it");
+        assert_eq!(web_address(&here, &here.join("a.txt")).unwrap(), "https://github.com/me/it/blob/main/a.txt");
+        assert!(web_address(&here, &here.join("new.txt")).unwrap_err().contains("is not on GitHub"));
+        git(&here, &["switch", "-qc", "mine"]);
+        assert_eq!(web_address(&here, &here.join("a b#.txt")).unwrap(), "https://github.com/me/it/blob/HEAD/a%20b%23.txt");
         fs::remove_dir_all(here.parent().unwrap()).unwrap();
     }
 

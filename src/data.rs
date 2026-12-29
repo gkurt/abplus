@@ -789,12 +789,12 @@ impl Body for TreeView {
             return self.mistake_view(m, pane, k);
         }
         if self.rows.is_empty() {
-            return message(if self.searching() { "No keys or values match." } else { "There is nothing in this file." }, k);
+            return message(if self.searching() { "No keys or values match." } else { "This file is empty." }, k);
         }
         let ink = Ink::new(k);
         let mut out = col().key("data").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base);
         if self.data.tree.cut {
-            out = out.child(notice("This file has more than a tree can hold, so its end is missing here.", k));
+            out = out.child(notice("This file is too large for a tree, so its end is not shown.", k));
         } else if self.rows.len() >= MAX_ROWS {
             let most = thousands(MAX_ROWS);
             out = out.child(notice(&format!("Only the first {most} rows are listed. Fold some parts, or search, to see the rest."), k));

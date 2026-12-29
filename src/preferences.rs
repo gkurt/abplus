@@ -19,11 +19,41 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .px(24.0)
         .py(20.0)
         .gap(28.0)
-        .child(looks(s, w, k))
+        .child(looks(s, k))
         .child(mac(s, k))
         .child(file_access(s, w, k))
-        .child(defaults(s, k));
+        .child(defaults(s, k))
+        .child(tips(k));
     col().key("settings-page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page))
+}
+
+/// What the mouse and single keys do, which tooltips leave out.
+fn tips(k: &Kit) -> El {
+    const TIPS: [(&str, &str); 13] = [
+        ("F1 or ⇧⌘P", "Open the command menu"),
+        ("F", "Full screen, while no text is being edited"),
+        ("M", "Maximize or restore. In the player M mutes the sound"),
+        ("Double-click a tab", "Keep a tab with an italic name. The next opened file replaces it otherwise"),
+        ("⌥-click a file or folder", "Open it in a new tab"),
+        ("⌥-click a viewer in the list", "Open the file in that viewer in a new tab"),
+        ("⌥-click a fold in a tree of data", "Fold or unfold everything inside"),
+        ("⌥ in the menu of a file", "Change to Copy Path, Move Here, Copy Name, Delete Immediately and Open in New Window"),
+        ("Click a folder's icon", "Expand or collapse it without opening it in a panel"),
+        ("Double-click a repository", "Show its files in the side panel"),
+        ("Drop a folder on a panel", "Show its contents in that panel"),
+        ("Drop a folder on the file tree", "Show it in the tree"),
+        ("Drag a tab onto a panel", "Show both side by side"),
+    ];
+    let one = |(what, does): &(&str, &str)| {
+        row()
+            .key(format!("tip-{what}"))
+            .w_full()
+            .gap(12.0)
+            .items_start()
+            .child(text(*what).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
+            .child(text(*does).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
+    };
+    col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))
 }
 
 fn heading(what: &str, k: &Kit) -> El {
@@ -43,7 +73,7 @@ fn defaults(s: &State, k: &Kit) -> El {
     let (have, all) = (all_extensions().filter(|e| ours(e)).count(), all_extensions().count());
     let mut out = out
         .child(
-            text("Open files in AB+ when you double-click them. macOS may ask you to confirm. You can give the types back to the apps that have them now. The button for all types leaves out code.")
+            text("Open files in AB+ when you double-click them. macOS may ask you to confirm. The types can be given back to their previous apps. The button for all types does not include source code.")
                 .font(k.ty.text_small).color(k.c.text_muted).wrap().w_full(),
         );
     let mut buttons = row().key("buttons").gap(8.0).center_y().child(
@@ -211,7 +241,7 @@ fn file_access(s: &State, w: WinId, k: &Kit) -> El {
     )
 }
 
-fn looks(s: &State, w: WinId, k: &Kit) -> El {
+fn looks(s: &State, k: &Kit) -> El {
     const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
     let picked = THEMES.iter().position(|t| *t == s.settings.theme);
     col()
@@ -236,9 +266,7 @@ fn looks(s: &State, w: WinId, k: &Kit) -> El {
                 .key("hidden")
                 .label("Show hidden files")
                 .on_toggle(move |s: &mut State| {
-                    s.settings.hidden = !s.settings.hidden;
-                    s.save_settings();
-                    s.refresh(w);
+                    s.show_hidden(!s.settings.hidden);
                 })
                 .build(k),
         )

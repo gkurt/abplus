@@ -94,7 +94,7 @@ pub struct Compare {
     same: bool,
     note: String,
     shown: Shown,
-    /// Old and new beside each other, and not one over the other. `None` leaves it to the room there is.
+    /// Old and new side by side, and not one over the other. `None` leaves it to the room there is.
     beside: Option<bool>,
     wrap: bool,
     /// Only the rows that differ.
@@ -317,7 +317,7 @@ impl Compare {
                 let little = if *slight > 0 { format!(", {} too little to see", thousands(*slight)) } else { String::new() };
                 let out = match changed {
                     0 if *slight > 0 => return format!("{} differ, but too little to see", count(*slight, "pixel")),
-                    0 => return "Every pixel is the same".into(),
+                    0 => return "All pixels are the same".into(),
                     n if share < 0.1 => format!("{} differ, less than 0.1%", count(*n, "pixel")),
                     n => format!("{} differ, {share:.1}%", count(*n, "pixel")),
                 };
@@ -451,11 +451,11 @@ impl Compare {
             let why = if !self.needle.is_empty() {
                 "No rows match."
             } else if self.reading.is_some() {
-                "Nothing differs so far."
+                "No differences so far."
             } else if table.rows.is_empty() {
                 if self.how == How::Folders { "Both folders are empty." } else { "Both tables are empty." }
             } else {
-                "Nothing differs. The button with the lines shows what is the same."
+                "No differences."
             };
             return message(why, k);
         }
@@ -687,9 +687,9 @@ impl Body for Compare {
         match &self.shown {
             _ if self.same && !matches!(self.shown, Shown::Picture { .. }) => out.child(message(
                 if self.how == How::Folders {
-                    "This is one folder, twice."
+                    "Both sides are the same folder."
                 } else if self.files[0] == self.files[1] {
-                    "This is one file, twice."
+                    "Both sides are the same file."
                 } else {
                     "These files are the same, byte for byte."
                 },
@@ -979,7 +979,7 @@ impl State {
 
     pub fn choose_compare(&mut self, w: WinId, first: Option<PathBuf>, tx: &mut Tx) {
         let Some(first) = first else {
-            let options = FileDialogOptions { title: "Pick the first of two files".into(), ..Default::default() };
+            let options = FileDialogOptions { title: "Choose the first file".into(), ..Default::default() };
             return tx.open_files(options, move |s: &mut State, result, tx| match result.ok().flatten().as_deref() {
                 Some([a, b, ..]) => s.compare(w, a, b),
                 Some([a]) => s.choose_compare(w, Some(a.clone()), tx),
@@ -1000,7 +1000,7 @@ impl State {
 
 impl State {
     pub fn choose_folders(&mut self, w: WinId, first: Option<PathBuf>, tx: &mut Tx) {
-        let title = first.as_ref().map_or("Pick the first of two folders".into(), |a| format!("Compare {} with", file_name(a)));
+        let title = first.as_ref().map_or("Choose the first folder".into(), |a| format!("Compare {} with", file_name(a)));
         let near = first.as_ref().and_then(|a| a.parent()).map_or_else(|| self.win(w).files.root.clone(), Path::to_owned);
         let options = FileDialogOptions { title, directory: Some(near), ..Default::default() };
         tx.open_folder(options, move |s: &mut State, result, tx| match (first, result) {

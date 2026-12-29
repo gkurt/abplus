@@ -66,7 +66,7 @@ pub fn read_bytes(path: &Path, most: u64) -> Result<(Kept, Vec<u8>), String> {
 }
 
 fn decode(bytes: &[u8]) -> Result<(Encoding, String), String> {
-    const OTHER: &str = "This file is not in UTF-8 or UTF-16. Saving it here would change its characters, so AB+ only shows it";
+    const OTHER: &str = "This file is not in UTF-8 or UTF-16. Saving would change its characters, so it can't be edited";
     let wide = |unit: fn([u8; 2]) -> u16| {
         let (units, rest) = bytes[2..].as_chunks::<2>();
         if !rest.is_empty() {
@@ -81,7 +81,7 @@ fn decode(bytes: &[u8]) -> Result<(Encoding, String), String> {
         _ => (Encoding::Utf8, String::from_utf8(bytes.to_vec()).map_err(|_| OTHER)?),
     };
     if text.contains('\0') {
-        return Err("This file is not only text, so AB+ only shows it".into());
+        return Err("This file has data that is not text, so it can't be edited as text".into());
     }
     Ok((encoding, text))
 }

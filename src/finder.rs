@@ -95,7 +95,7 @@ pub fn is_bundle(path: &Path) -> bool {
 }
 
 /// How well `word`, in small letters, fits a name. Higher is better, and `None` is not at all.
-fn score(name: &str, word: &str) -> Option<i32> {
+pub fn score(name: &str, word: &str) -> Option<i32> {
     let small = name.to_lowercase();
     if let Some(at) = small.find(word) {
         let start = at == 0 || !small[..at].ends_with(char::is_alphanumeric);
@@ -175,6 +175,7 @@ impl State {
     pub fn open_finder(&mut self, w: WinId) {
         let ticket = next_version();
         let root = self.win(w).files.root.clone();
+        self.win_mut(w).palette = None;
         self.win_mut(w).finder = Some(Finder { query: TextEdit::new(""), index: None, hits: Vec::new(), at: 0, ticket });
         let (recent, hidden) = (self.recent.clone(), self.settings.hidden);
         self.finding += 1;
@@ -259,6 +260,26 @@ impl State {
     }
 }
 
+/// A field and what it finds, over the window. `say` is a line under them.
+pub fn card(key: &str, input: El, list: El, say: &str, k: &Kit) -> El {
+    let mut card = col()
+        .key("card")
+        .w_full()
+        .max_w(560.0)
+        .padding(8.0)
+        .gap(6.0)
+        .radius(12.0)
+        .fill(k.c.page)
+        .border(1.0, k.c.border_base)
+        .shadow(12.0, 40.0, rune::Color::BLACK.alpha(0.35))
+        .child(input)
+        .child(list);
+    if !say.is_empty() {
+        card = card.child(text(say).font(k.ty.text_small).color(k.c.text_muted).px(8.0).py(4.0).wrap().w_full().role("status"));
+    }
+    el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().child(col().w_full().h_full().px(24.0).pt(64.0).items_center().child(card))
+}
+
 pub fn view(s: &State, w: WinId, k: &Kit) -> Option<El> {
     let f = s.win(w).finder.as_ref()?;
     let input = TextInput::new(&f.query)
@@ -299,28 +320,12 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> Option<El> {
         list = list.child(if on { line.fill(side::chosen(k)) } else { line.hover_fill(k.c.bg_base) });
     }
     let say = match &f.index {
-        None => "Looking for files…".to_owned(),
+        None => "Searching for files…".to_owned(),
         Some(_) if f.hits.is_empty() => "No file has this name.".into(),
         Some(i) if i.cut => format!("This folder is very large. Only {} files are searched.", crate::view::thousands(i.paths.len() - i.recent)),
         Some(_) => String::new(),
     };
-    let mut card = col()
-        .key("finder-card")
-        .w_full()
-        .max_w(560.0)
-        .padding(8.0)
-        .gap(6.0)
-        .radius(12.0)
-        .fill(k.c.page)
-        .border(1.0, k.c.border_base)
-        .shadow(12.0, 40.0, rune::Color::BLACK.alpha(0.35))
-        .child(input)
-        .child(list);
-    if !say.is_empty() {
-        card = card.child(text(say).font(k.ty.text_small).color(k.c.text_muted).px(8.0).py(4.0).wrap().w_full().role("status"));
-    }
-    let back = el().key("finder").absolute(0.0, 0.0).w_full().h_full().child(col().w_full().h_full().px(24.0).pt(64.0).items_center().child(card));
-    Some(back.modal(true, move |s: &mut State| s.win_mut(w).finder = None))
+    Some(card("finder", input, list, &say, k).modal(true, move |s: &mut State| s.win_mut(w).finder = None))
 }
 
 #[cfg(test)]

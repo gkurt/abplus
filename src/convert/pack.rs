@@ -72,8 +72,8 @@ impl Zip {
     fn put(&mut self, name: &str, bytes: &[u8], small: Option<Vec<u8>>) -> Result<(), String> {
         let (method, body) = small.as_deref().map_or((0u16, bytes), |s| (8, s));
         let at = u32::try_from(self.out.len()).ok().filter(|_| self.out.len() + body.len() < u32::MAX as usize && bytes.len() < u32::MAX as usize);
-        let at = at.ok_or("The file would be larger than 4 GB, which its format can't hold")?;
-        self.count = self.count.checked_add(1).ok_or("There are more files than its format can hold")?;
+        let at = at.ok_or("The file would be over 4 GB, the limit of the format")?;
+        self.count = self.count.checked_add(1).ok_or("There are more files than the format allows")?;
         let mut same = Vec::new();
         for n in [20, 0x800, method, 0, 0x21] {
             same.extend(n.to_le_bytes());

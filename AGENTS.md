@@ -48,6 +48,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, and `grid.rs` cells, which `sheet.rs` holds.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
+- `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
@@ -95,6 +96,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The viewers and editors of text and bytes must look the same. `hex.rs` is both, and `edit/text.rs` sets Rune's editor to the measures of
   `code.rs`. `Body::resume` also hands the folds over, and `Pane::scroll_to` the place, when one takes the other's place.
 - Being refused a file doesn't put an app in the Full Disk Access list of macOS 27. Only the person can add it, with the + button there.
+- `git::origin` and the groups of `checkouts.rs` read a repository's settings as text. Owners' pictures are the only thing that AB+ downloads by
+  itself, and only for owners on github.com whose repositories are in the open list.
+- `view::actions` has the buttons for the selected file. They are in the strip of tabs, and in the panel's toolbar when full screen hides the
+  strip.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,
@@ -152,7 +157,9 @@ The Quick Look extension is sandboxed, may use about 100 MB and should answer wi
 - Remove dead and commented-out code; don't preserve old APIs unless asked.
 - Line endings are LF, on every OS.
 - When moving or relocating code, don't leave a re-export behind for backwards compatibility. Update every importer to point at the new location and delete the old definition, so there is a single source of truth.
-- UI text is in simple English and says what happened.
+- UI text is in simple English and says what happened. It describes a program: AB+ doesn't look, know, want or remember, and nothing is
+  advertised.
+- Tips about modifier keys go only in the list of tips in `preferences.rs`, not in menus or tooltips.
 
 ## Commits
 

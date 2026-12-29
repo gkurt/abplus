@@ -221,7 +221,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     let read = || -> Result<Read, String> {
         let bytes = source.doc.text()?;
         if bytes.len() > LARGEST {
-            return Err("This page is larger than 64 MB, which is too much to lay out. Code, Plain text and Hex can show it.".into());
+            return Err("This page is larger than 64 MB, which is over the limit. Use the Code, Plain text or Hex viewer.".into());
         }
         // The file under its own name, so that the pictures and styles next to it load.
         let in_place = source.path.extension().is_some_and(|e| e.eq_ignore_ascii_case(&ext));
@@ -467,7 +467,7 @@ impl Body for Page {
         let mut out = Vec::new();
         let button = |i: &'static Icon, help: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help);
         if self.now.can_go_back {
-            out.push(button(&BACK, "Back to the page before").on_press(with(id, |p| p.back())).build(k).key("web-back"));
+            out.push(button(&BACK, "Previous page").on_press(with(id, |p| p.back())).build(k).key("web-back"));
         }
         let zoom = (self.now.zoom * 100.0).round();
         if zoom != 100.0 {

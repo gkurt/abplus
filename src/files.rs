@@ -88,6 +88,8 @@ pub struct Files {
     pub places: bool,
     /// The roots before this one, the last one at the end.
     pub before: Vec<PathBuf>,
+    /// When a letter was typed in the tree last.
+    pub typed: Option<std::time::Instant>,
     /// The favorites are folded.
     pub folded: bool,
     /// Where a dragged file would go in the favorites.
@@ -169,6 +171,7 @@ impl Files {
             filter: TextEdit::new(""),
             places: false,
             before: Vec::new(),
+            typed: None,
             folded: false,
             drop_at: None,
             kinds: HashMap::new(),

@@ -12,7 +12,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, folder, git, html, logs, model, picture};
+use crate::{archive, edit, folder, git, html, logs, media, model, picture};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -24,12 +24,14 @@ pub struct Loaded {
     pub viewer: Viewer,
     pub choices: Vec<Viewer>,
     pub make: Option<Make>,
+    /// See `beside`.
+    pub beside: [bool; 2],
 }
 
 impl Loaded {
     /// What draws itself and has no other viewers.
     pub fn made(doc: Arc<Doc>, info: Info, viewer: Viewer, make: Make) -> Loaded {
-        Loaded { doc, info, converted: None, size: 0, viewer, choices: vec![viewer], make: Some(make) }
+        Loaded { doc, info, converted: None, size: 0, viewer, choices: vec![viewer], make: Some(make), beside: [false; 2] }
     }
 }
 
@@ -46,7 +48,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         let doc = Doc::open(Bytes::Owned(Vec::new()), &name, 0, Mode::Hex)?;
         let info = Info { format: "Git repository".into(), ..doc.info()? };
         let make = viewer::prepare(Viewer::Repo, Source { path: path.to_owned(), name, doc: doc.clone() })?;
-        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: folder::choices(path), make });
+        return Ok(Loaded { doc, info, converted: None, size: 0, viewer: Viewer::Repo, choices: folder::choices(path), make, beside: [false; 2] });
     }
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
@@ -85,7 +87,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     if viewer == Viewer::Reader {
         info.format = "Markdown".into();
     }
-    let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None };
+    let mut out = Loaded { doc, info, converted: None, size, viewer, choices, make: None, beside: beside(path, viewer) };
     if matches!(viewer, Viewer::Pages | Viewer::Picture) && viewer::is_preview(&out.info) {
         let own = out.doc.text()?.into_owned();
         out.doc = Doc::open(Bytes::Owned(own), "preview", 0, Mode::Hex)?;
@@ -226,6 +228,22 @@ impl Loaded {
 
 pub fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// The files that the previous and next buttons go through. Other viewers have no such buttons.
+fn series(viewer: Viewer, name: &str) -> Option<fn(&str) -> bool> {
+    match viewer {
+        Viewer::Picture => Some(picture::shows),
+        Viewer::Media if media::is_sound(name) => Some(media::is_sound),
+        Viewer::Media => Some(media::is_video),
+        _ => None,
+    }
+}
+
+/// Whether there is a file before and after this one, for those buttons.
+pub fn beside(path: &Path, viewer: Viewer) -> [bool; 2] {
+    let Some(suits) = series(viewer, &file_name(path)) else { return [false; 2] };
+    [-1, 1].map(|by| neighbour(path, by, suits).is_some())
 }
 
 /// The visible file `by` places from `path` in its folder, by name, among those that `suits` takes.

@@ -2,40 +2,56 @@
 //! them, to another window, or out of every window to get its own.
 
 use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, Tx, col, el, icon, row, text};
-use rune_kit::{Button, IconButton, Kit};
+use rune_kit::{IconButton, Kit};
+
+use std::rc::Rc;
 
 use crate::load::file_name;
-use crate::view::panel_button;
+use crate::pane::{Pane, PaneId};
+use crate::view::{self, panel_button};
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, folder_icons, icons, keys, repo, side};
+use crate::{Dragged, State, crumbs, folder_icons, icons, keys, repo, side};
 
 pub const STRIP: f32 = 44.0;
 const TAB_H: f32 = 30.0;
 const GAP: f32 = 4.0;
+const TAB: f32 = 200.0;
+/// The widest tab with several panels.
+const MOST: f32 = 420.0;
 
 /// `inset` is the room that the window's own buttons take at the start.
-pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &Kit) -> El {
+pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let win = s.win(w);
     let mut bar = row().key("strip").w_full().h(STRIP).pl(inset + 8.0).pr(8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
-    let mut left = width - inset - 16.0 - 34.0 - 68.0;
+    let tools = s.pane(s.focused(w)).filter(|p| p.open.is_some()).map_or(Vec::new(), |p| view::actions(s, w, p, width, false, k, layer));
+    let mut left = width - inset - 16.0 - 2.0 * 34.0 - view::actions_width(s, w, width);
     if !with_side {
         bar = bar.child(panel_button(w, k));
         left -= 34.0;
     }
-    let each = (left / win.tabs.len().max(1) as f32 - GAP).clamp(44.0, 200.0);
+    let wide: Rc<[f32]> = widths(&win.tabs.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
     let mut tabs = row().key("tabs").h(TAB_H).gap(GAP).center_y();
     for (i, t) in win.tabs.iter().enumerate() {
-        tabs = tabs.child(tab(s, w, t, each, win.strip_drop == Some(i), k));
+        tabs = tabs.child(tab(s, w, t, wide[i], win.strip_drop == Some(i), k));
     }
     let end = win.strip_drop == Some(win.tabs.len());
-    let place = move |s: &State, x: f32| {
-        let at = ((x + (each + GAP) / 2.0) / (each + GAP)).max(0.0) as usize;
-        at.min(s.win(w).tabs.len())
+    let placer = || {
+        let wide = wide.clone();
+        move |x: f32| place(&wide, x)
     };
+    let (hovers, drops, moves, files_at) = (placer(), placer(), placer(), placer());
     let tabs = tabs
         .child(mark(end, k))
-        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
+        .child(IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"))
+        .child(
+            IconButton::new(&OPEN)
+                .help("Open a file")
+                .shortcut(keys::OPEN)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx))
+                .build(k)
+                .key("open"),
+        );
     // The room after the tabs takes drops too.
     let lane = row()
         .key("lane")
@@ -47,33 +63,64 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
         .child(tabs)
         .accepts_payload(|_: &State, p| p.is::<Dragged>())
         .on_payload_hover(move |s: &mut State, h, _| {
-            let at = h.point().filter(|_| h.phase() != PayloadHoverPhase::Leave).map(|p| place(s, p.x));
+            let at = h.point().filter(|_| h.phase() != PayloadHoverPhase::Leave).map(|p| hovers(p.x));
             s.win_mut(w).strip_drop = at;
         })
         .on_payload_drop_as(move |s: &mut State, what: &Dragged, at, _| {
-            let at = place(s, at.x);
+            let at = drops(at.x);
             s.win_mut(w).strip_drop = None;
             match what {
                 Dragged::Tab(t) => s.move_tab(*t, w, at),
                 Dragged::File(path) => {
-                    s.load_in_tab(w, path);
+                    s.open_kept(w, path);
                     let new = s.win(w).active;
                     s.move_tab(new, w, at);
                 }
             }
         })
-        .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).strip_drop = Some(place(s, at.x)))
+        .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).strip_drop = Some(moves(at.x)))
         .on_drop_hover(move |s: &mut State, over, _| {
             if !over {
                 s.win_mut(w).strip_drop = None;
             }
         })
         .on_drop_files(move |s: &mut State, files, tx| {
-            let at = tx.drop_point().map_or(s.win(w).tabs.len(), |at| place(s, at.x));
+            let at = tx.drop_point().map_or(s.win(w).tabs.len(), |at| files_at(at.x));
             s.win_mut(w).strip_drop = None;
             s.drop_files_on_strip(w, files, at);
         });
-    bar.child(lane).child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"))
+    bar.child(lane).child(row().key("actions").shrink_by(0.0).gap(2.0).center_y().children(tools))
+}
+
+/// How wide a tab would like to be. One with several panels names them all.
+fn wanted(s: &State, t: &Tab, k: &Kit) -> f32 {
+    let panes = t.layout.panes();
+    if panes.len() < 2 {
+        return TAB;
+    }
+    let each = |id: &PaneId| s.pane(*id).and_then(Pane::name).map_or(0.0, |n| crumbs::wide(&n, k.ty.text_small)) + 40.0;
+    (panes.into_iter().map(each).sum::<f32>() + 30.0).clamp(TAB, MOST)
+}
+
+/// The widths of the tabs. They are all the same when there is not enough room.
+fn widths(wanted: &[f32], room: f32) -> Vec<f32> {
+    let gaps = GAP * wanted.len() as f32;
+    if wanted.iter().sum::<f32>() + gaps <= room {
+        return wanted.to_vec();
+    }
+    vec![((room - gaps) / wanted.len().max(1) as f32).clamp(44.0, TAB); wanted.len()]
+}
+
+/// The place among the tabs for a drop at `x`.
+fn place(widths: &[f32], x: f32) -> usize {
+    let mut start = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        if x < start + w / 2.0 {
+            return i;
+        }
+        start += w + GAP;
+    }
+    widths.len()
 }
 
 /// Shows where a drop would go.
@@ -86,7 +133,7 @@ fn mark(on: bool, k: &Kit) -> El {
 fn title(s: &State, t: &Tab) -> String {
     let name = |id| s.pane(id).and_then(|p| p.name());
     let first = name(t.focus).unwrap_or_else(|| "New tab".into());
-    let edited = t.layout.panes().into_iter().any(|id| s.pane(*id).is_some_and(crate::pane::Pane::unsaved));
+    let edited = t.layout.panes().into_iter().any(|id| s.pane(*id).is_some_and(Pane::unsaved));
     let first = if edited { format!("• {first}") } else { first };
     match t.layout.pane_count() {
         0 | 1 => first,
@@ -94,10 +141,10 @@ fn title(s: &State, t: &Tab) -> String {
     }
 }
 
-/// What is in the panel in use: the type of its file, or one of the app's own pages.
-fn art(s: &State, t: &Tab, ink: Color, k: &Kit) -> El {
+/// What is in a panel: the type of its file, or one of the app's own pages.
+fn art(s: &State, id: PaneId, ink: Color, k: &Kit) -> El {
     let own = |i: &'static Icon| icon(i, 16.0).color(ink).a11y_hidden();
-    let Some(p) = s.pane(t.focus) else { return own(&PAGE) };
+    let Some(p) = s.pane(id) else { return own(&PAGE) };
     if p.settings {
         return own(&side::GEAR);
     }
@@ -113,6 +160,36 @@ fn art(s: &State, t: &Tab, ink: Color, k: &Kit) -> El {
         return side::file_icon(folder_icons::of(path, true), k);
     }
     p.path().map_or_else(|| own(&PAGE), |path| side::file_icon(icons::of(&file_name(path)), k))
+}
+
+/// The icon and name of a tab. With enough room those of every panel, as in "Downloads | Home".
+fn names(s: &State, t: &Tab, title: &str, width: f32, ink: Color, k: &Kit) -> El {
+    let font = if t.passing { k.ty.text_small.italic() } else { k.ty.text_small };
+    let one = |id: PaneId, name: String, ink: Color| {
+        row()
+            .key(format!("name-{id}"))
+            .min_w(0.0)
+            .gap(6.0)
+            .center_y()
+            .child(art(s, id, ink, k).key("icon").shrink_by(0.0))
+            .child(text(name).font(font).color(ink).grow(1.0).min_w(0.0).truncate_middle())
+    };
+    let panes = t.layout.panes();
+    let out = row().key("names").grow(1.0).min_w(0.0).gap(7.0).center_y();
+    if panes.len() < 2 || width < 90.0 * panes.len() as f32 {
+        return out.child(one(t.focus, title.to_owned(), ink).grow(1.0));
+    }
+    let mut out = out;
+    for (i, id) in panes.into_iter().enumerate() {
+        if i > 0 {
+            out = out.child(el().key(format!("line-{i}")).w(1.0).h(14.0).shrink_by(0.0).fill(k.c.border_base));
+        }
+        let Some(p) = s.pane(*id) else { continue };
+        let name = p.name().unwrap_or_else(|| "Empty".into());
+        let name = if p.unsaved() { format!("• {name}") } else { name };
+        out = out.child(one(*id, name, if *id == t.focus { ink } else { k.c.text_muted }));
+    }
+    out
 }
 
 fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> El {
@@ -132,15 +209,7 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .center_y()
         .radius(7.0)
         .hover_group()
-        .child(art(s, t, ink, k).key("icon").shrink_by(0.0))
-        .child(
-            text(name.clone())
-                .font(if t.passing { k.ty.text_small.italic() } else { k.ty.text_small })
-                .color(ink)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate_middle(),
-        );
+        .child(names(s, t, &name, width, ink, k));
     if width > 86.0 || active {
         let close = IconButton::new(k.glyph.close)
             .help("Close tab")
@@ -152,7 +221,7 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
     }
     chip = if active { chip.fill(k.c.page).border(1.0, k.c.border_base) } else { chip.hover_fill(k.c.page) };
     let chip = chip
-        .help(if t.passing { format!("{name}. Double-click to keep this tab") } else { name.clone() })
+        .help(name.clone())
         .drag_preview_label(name)
         .on_press(move |s: &mut State| s.show_tab(w, id))
         .on_double_press(move |s: &mut State| s.keep_tab(w))
@@ -169,9 +238,29 @@ static PAGE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4 2.5H9.5L12.5 5.5V13.5H4ZM9.5 2.5V5.5H12.5" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
 };
+static OPEN: Icon = Icon {
+    name: "ab-open",
+    view: 16.0,
+    body: r#"<path d="M2 12.5V4A1 1 0 0 1 3 3H6.2L7.7 4.5H12A1 1 0 0 1 13 5.5V7M2 12.5L3.9 7.7A1 1 0 0 1 4.8 7H14.2L12.3 12.3A1 1 0 0 1 11.4 13H2.5A.5 .5 0 0 1 2 12.5Z" stroke="currentColor" stroke-linejoin="round" fill="none"/>"#,
+};
 static PLUS: Icon = Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
 
 /// The strip above what the window shows.
 pub fn with_strip(strip: El, body: El) -> El {
     col().w_full().h_full().child(strip).child(col().key("under-strip").w_full().grow(1.0).min_h(0.0).child(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_share_the_room_and_drops_find_their_place() {
+        assert_eq!(widths(&[200.0, 320.0], 600.0), [200.0, 320.0]);
+        assert_eq!(widths(&[200.0, 320.0], 308.0), [150.0, 150.0]);
+        assert_eq!(widths(&[200.0; 40], 300.0)[0], 44.0);
+        let w = [200.0, 320.0];
+        assert_eq!([0.0, 99.0, 101.0, 363.0, 365.0, 900.0].map(|x| place(&w, x)), [0, 0, 1, 1, 2, 2]);
+        assert_eq!(place(&[], 10.0), 0);
+    }
 }

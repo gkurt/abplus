@@ -31,13 +31,13 @@ pub fn read(text: &[u8], name: &str) -> Result<Value, String> {
         return Err(format!("The file has a mistake: {why}"));
     }
     if tree.cut {
-        return Err("The file has more values than can be converted at once".into());
+        return Err("The file has too many values to convert".into());
     }
     let xml = tree.format == "XML";
     let mut r = Read { tree: &tree, text, xml, anchors: HashMap::new(), left: MOST };
     let top = if tree.nodes.first().is_some_and(|n| n.count() == 1) { 1 } else { 0 };
     if tree.nodes.len() <= top {
-        return Err("There is nothing in the file".into());
+        return Err("The file is empty".into());
     }
     let value = r.value(top)?;
     // The outermost tag of XML has a name too.
@@ -56,7 +56,7 @@ struct Read<'a> {
 
 impl Read<'_> {
     fn value(&mut self, at: usize) -> Result<Value, String> {
-        self.left = self.left.checked_sub(1).ok_or("The file has more values than can be converted at once")?;
+        self.left = self.left.checked_sub(1).ok_or("The file has too many values to convert")?;
         let n = self.tree.nodes[at];
         let said = String::from_utf8_lossy(self.tree.value(self.text, &n)).into_owned();
         let value = match n.kind() {
@@ -126,7 +126,7 @@ impl Read<'_> {
             NodeKind::Text => Value::Text(said),
             NodeKind::Alias => {
                 let v = self.anchors.get(said.trim_start_matches('*')).cloned().unwrap_or(Value::Null);
-                self.left = self.left.checked_sub(v.size()).ok_or("The file has more values than can be converted at once")?;
+                self.left = self.left.checked_sub(v.size()).ok_or("The file has too many values to convert")?;
                 v
             }
         };

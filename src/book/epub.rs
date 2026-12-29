@@ -196,7 +196,7 @@ pub fn read(bytes: &[u8]) -> Result<Epub, String> {
     }
     let files: Vec<_> = list.members.iter().filter(|m| m.kind == MemberKind::File).collect();
     if files.iter().try_fold(0u64, |sum, m| sum.checked_add(m.size)).is_none_or(|all| all > LARGEST) {
-        return Err("it is larger than 512 MB when unpacked, which is too much to keep in memory".into());
+        return Err("it is larger than 512 MB when unpacked, which is over the limit".into());
     }
     let find = |path: &str| files.iter().rev().find(|m| m.path == path).or_else(|| files.iter().find(|m| m.path.eq_ignore_ascii_case(path)));
     let load = |path: &str| -> Option<Vec<u8>> {
@@ -290,7 +290,7 @@ pub fn read(bytes: &[u8]) -> Result<Epub, String> {
         return Err("it has no pages".into());
     }
     if order.iter().any(|p| scrambled.get(p) == Some(&None)) {
-        return Err("it is protected, so only the app that it was bought for can open it".into());
+        return Err("it has copy protection".into());
     }
 
     let mut parts = Vec::with_capacity(files.len());

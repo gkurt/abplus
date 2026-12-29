@@ -844,7 +844,7 @@ impl Logs {
                 .icon(&END)
                 .variant(if follow { ButtonVariant::Neutral } else { ButtonVariant::Ghost })
                 .pressed(follow)
-                .help(if follow { "Stay here when more is written" } else { "Go to the end and stay there when more is written" })
+                .help(if follow { "Stop following new entries" } else { "Go to the end and follow new entries" })
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     on(s, id, |l| l.follow = !follow);
                     if !follow {
@@ -894,7 +894,7 @@ impl Logs {
         let label = |at: i64| text(c.label(at)).font(k.ty.text_xsmall).color(k.c.text_muted);
         col()
             .key("chart")
-            .label("When entries were written")
+            .label("Entries over time")
             .w_full()
             .px(12.0)
             .pb(6.0)
@@ -927,9 +927,9 @@ impl Body for Logs {
             out = out.child(self.chart(id, c, k));
         }
         if self.log.skipped > 0 {
-            out = out.child(notice("This log is very large, so only its last 1 GB is here. The Plain text viewer shows all of it.", k));
+            out = out.child(notice("This log is very large, so only the last 1 GB is shown. The Plain text viewer shows the whole file.", k));
         } else if self.log.entries.len() == MOST_ENTRIES {
-            out = out.child(notice("This log has more entries than fit here, so its end is missing. The Plain text viewer shows all of it.", k));
+            out = out.child(notice("This log has too many entries, so its end is not shown. The Plain text viewer shows the whole file.", k));
         }
         if self.len() == 0 {
             return out.child(message(if self.filtered() { "No entries match." } else { "This log is empty." }, k));

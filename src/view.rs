@@ -19,7 +19,7 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, archive, convert, edit, fileops, finder, keys, links, openin, preferences, side, tabs};
+use crate::{Dragged, State, archive, commands, convert, edit, fileops, finder, keys, links, openin, preferences, side, tabs};
 
 /// The height of the strip at the top of each panel.
 pub const BAR: f32 = 46.0;
@@ -48,15 +48,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let main = if solo && s.win(w).full && full {
         main
     } else {
-        tabs::with_strip(tabs::strip(s, w, width - side, with_side, if with_side { 0.0 } else { inset }, &k), main)
+        tabs::with_strip(tabs::strip(s, w, width - side, with_side, if with_side { 0.0 } else { inset }, &k, &mut layer), main)
     };
     let body = if with_side {
         SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
             .key("split")
-            .min_sizes(160.0, 300.0)
+            .min_sizes(200.0, 300.0)
             .label("Side panel width")
             .on_change(move |s: &mut State, ratio| {
-                s.settings.panel_width = (ratio * width).clamp(160.0, 600.0);
+                s.settings.panel_width = (ratio * width).clamp(200.0, 600.0);
                 s.save_settings();
             })
             .build(&k)
@@ -64,6 +64,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         main
     };
     layer.extend(finder::view(s, w, &k));
+    layer.extend(commands::view(s, w, &k));
     convert::dialog::view(s, w, &k, &mut layer);
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
@@ -137,7 +138,7 @@ fn panels(s: &State, w: WinId, area: [f32; 4], full: bool, k: &Kit, layer: &mut 
             }
             let target = tx.drop_point().and_then(|at| target_at(s, w, at)).unwrap_or(DockDropTarget::Empty);
             for (i, f) in files.iter().enumerate() {
-                if i == 0 { s.drop_file(w, f, target.clone()) } else { s.load_in_tab(w, f) }
+                if i == 0 { s.drop_file(w, f, target.clone()) } else { s.open_kept(w, f) }
             }
         })
 }
@@ -171,7 +172,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
     let body = match &p.open {
         None if p.settings => preferences::view(s, w, k),
         None if p.loading.is_some() => message("Opening…", k),
-        None => message("Pick a file in the side panel, or drop one here. Cmd-P finds one by name.", k),
+        None => message("Open a file from the side panel, or drop one here. Cmd-P finds a file by name.", k),
         Some(o) => match (&o.body, o.viewer) {
             (Some(b), _) => {
                 b.over(p, k, layer);
@@ -283,86 +284,31 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         bar = bar.children(find);
         None
     };
-    if let Some(o) = &p.open {
-        if o.choices.len() > 1 {
-            let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
-            bar = bar.child(
-                row().key("viewer").shrink_by(0.0).child(
-                    Select::new(format!("viewer-{id}"), &names)
-                        .current(Some(o.viewer.name()))
-                        .label("Viewer")
-                        .appearance(SelectAppearance::Inline)
-                        .open(p.picking)
-                        .on_toggle(move |s: &mut State| s.picking(id, None))
-                        .on_close(move |s: &mut State| s.picking(id, Some(false)))
-                        .on_choose(move |s: &mut State, name, _| {
-                            s.picking(id, Some(false));
-                            if let Some(v) = Viewer::parse(name) {
-                                s.pick_viewer(id, v);
-                            }
-                        })
-                        .build(k, layer),
-                ),
-            );
-        }
-        if o.viewer != Viewer::Compare {
-            bar = bar.children(openin::button(s, id, width, k, layer));
-        }
-    }
-    if p.open.is_some() {
-        let solo = tab.and_then(Tab::solo).is_some();
-        let full = full && s.win(w).full;
-        let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
-        let mut size = row().key("size").shrink_by(0.0).gap(2.0);
-        if p.open.as_ref().is_some_and(|o| edit::is_editor(o.viewer)) {
-            size = size.child(
-                Button::new("Save")
-                    .variant(rune_kit::ButtonVariant::Submit)
-                    .help("Save")
-                    .shortcut(keys::SAVE)
-                    .disabled(p.saving || !p.unsaved())
-                    .on_press(move |s: &mut State| s.save(id))
-                    .build(k)
-                    .key("save"),
-            );
-        }
-        if let Some(on) = p.open.as_ref().filter(|_| p.other().is_some()).map(|o| edit::is_editor(o.viewer)) {
-            size = size.child(
-                button(&edit::PENCIL, if on { "Stop editing" } else { "Edit" }, keys::EDIT)
-                    .pressed(on)
-                    .on_press(move |s: &mut State| s.toggle_edit(id))
-                    .build(k)
-                    .key("edit"),
-            );
-        }
-        if width >= 420.0 && p.open.as_ref().is_some_and(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare)) {
-            size = size.child(
-                button(&CONVERT, "Convert", keys::CONVERT)
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.use_pane(w, id);
-                        s.convert_open(w, tx);
+    if let Some(o) = &p.open
+        && o.choices.len() > 1
+    {
+        let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
+        bar = bar.child(
+            row().key("viewer").shrink_by(0.0).child(
+                Select::new(format!("viewer-{id}"), &names)
+                    .current(Some(o.viewer.name()))
+                    .label("Viewer")
+                    .appearance(SelectAppearance::Inline)
+                    .open(p.picking)
+                    .on_toggle(move |s: &mut State| s.picking(id, None))
+                    .on_close(move |s: &mut State| s.picking(id, Some(false)))
+                    .on_choose(move |s: &mut State, name, tx| {
+                        s.picking(id, Some(false));
+                        let Some(v) = Viewer::parse(name) else { return };
+                        if tx.mods().alt { s.view_apart(id, v) } else { s.pick_viewer(id, v) }
                     })
-                    .build(k)
-                    .key("convert"),
-            );
-        }
-        if !full {
-            size = size.child(
-                button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" }, keys::MAXIMIZE)
-                    .on_press(move |s: &mut State| s.toggle_solo(w, id))
-                    .build(k)
-                    .key("maximize"),
-            );
-        }
-        if width >= 420.0 {
-            size = size.child(
-                button(if full { &LEAVE_FULL } else { &FULL }, if full { "Exit full screen" } else { "Full screen" }, keys::FULL_SCREEN)
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_full(w, id, full, tx))
-                    .build(k)
-                    .key("full-screen"),
-            );
-        }
-        bar = bar.child(size);
+                    .build(k, layer),
+            ),
+        );
+    }
+    // The strip of tabs has these otherwise.
+    if full && s.win(w).full && p.open.is_some() {
+        bar = bar.children(actions(s, w, p, width, true, k, layer));
     }
     if several && tab.and_then(Tab::solo).is_none() {
         bar = bar.child(
@@ -377,15 +323,77 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     col().w_full().child(bar).children(below)
 }
 
+/// The room that `actions` needs in the strip of tabs.
+pub fn actions_width(s: &State, w: WinId, width: f32) -> f32 {
+    let Some(o) = s.pane(s.focused(w)).and_then(|p| p.open.as_ref()) else { return 0.0 };
+    let one = 32.0;
+    let edit = if edit::is_editor(o.viewer) { 58.0 + one } else { one };
+    edit + 2.0 * one + 52.0 + if width >= NARROW { one } else { 0.0 }
+}
+
+/// A strip of tabs narrower than this leaves some buttons out.
+const NARROW: f32 = 560.0;
+
+/// The buttons for the file in use. The ones that not every file has come first, so that the others stay in place.
+pub fn actions(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let (id, mut out) = (p.id, Vec::new());
+    let Some(o) = &p.open else { return out };
+    let solo = s.win(w).tab().and_then(Tab::solo).is_some();
+    let button = |i: &'static Icon, help: &str, keys: &str| IconButton::new(i).variant(IconButtonVariant::Ghost).help(help).shortcut(keys);
+    let editing = edit::is_editor(o.viewer);
+    if editing {
+        out.push(
+            Button::new("Save")
+                .variant(rune_kit::ButtonVariant::Submit)
+                .help("Save")
+                .shortcut(keys::SAVE)
+                .disabled(p.saving || !p.unsaved())
+                .on_press(move |s: &mut State| s.save(id))
+                .build(k)
+                .key("save"),
+        );
+    }
+    if p.other().is_some() {
+        out.push(
+            button(&edit::PENCIL, if editing { "Stop editing" } else { "Edit" }, keys::EDIT)
+                .pressed(editing)
+                .on_press(move |s: &mut State| s.toggle_edit(id))
+                .build(k)
+                .key("edit"),
+        );
+    }
+    if width >= NARROW && !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare) {
+        out.push(
+            button(&CONVERT, "Convert", keys::CONVERT).on_press(move |s: &mut State, tx: &mut Tx| s.convert_open(w, tx)).build(k).key("convert"),
+        );
+    }
+    if o.viewer != Viewer::Compare {
+        out.extend(openin::button(s, w, id, k, layer));
+    }
+    if !full {
+        out.push(
+            button(if solo { &RESTORE } else { &MAXIMIZE }, if solo { "Restore" } else { "Maximize" }, keys::MAXIMIZE_LETTER)
+                .on_press(move |s: &mut State| s.toggle_solo(w, id))
+                .build(k)
+                .key("maximize"),
+        );
+    }
+    out.push(
+        button(if full { &LEAVE_FULL } else { &FULL }, if full { "Exit full screen" } else { "Full screen" }, keys::FULL_SCREEN_LETTER)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_full(w, id, full, tx))
+            .build(k)
+            .key("full-screen"),
+    );
+    out
+}
+
 /// The name of what a panel shows, after the folders that it is in.
 fn title(w: WinId, p: &Pane, name: String, ink: rune::Color, k: &Kit) -> El {
     let font = k.ty.text_small_medium;
     let last = text(name.clone()).key("name").font(font).color(ink).min_w(0.0).truncate_middle();
     let Some(path) = p.path().filter(|x| p.with.is_none() && archive::origin(x).is_none()) else { return last.w_full() };
-    let go: Go = Rc::new(move |s, dir, _| {
-        s.peek(w, dir, true);
-        s.show_in_tree(w, dir);
-    });
+    let id = p.id;
+    let go: Go = Rc::new(move |s, dir, tx| if tx.mods().alt || tx.mods().cmd { s.open_kept(w, dir) } else { s.enter(w, id, dir) });
     let room = p.title_width - crumbs::wide(&name, font) - 8.0;
     let before = crumbs::before(&crumbs::steps(path), room, k.ty.text_small, side::Look::new(k), &go, None);
     let gap = if before.is_empty() { 0.0 } else { 3.0 };
@@ -420,7 +428,7 @@ static LEAVE_FULL: Icon = Icon {
 
 pub fn panel_button(w: WinId, k: &Kit) -> El {
     IconButton::new(&SIDEBAR)
-        .help("Show or hide files")
+        .help("Show or hide the side panel")
         .shortcut(keys::SIDE)
         .on_press(move |s: &mut State| s.toggle_panel(w))
         .build(k)

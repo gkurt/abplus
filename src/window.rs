@@ -7,6 +7,7 @@ use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPl
 use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
 
 use crate::State;
+use crate::commands::Palette;
 use crate::edit::Then;
 use crate::fileops::{Doing, FileMenu};
 use crate::files::{self, Files};
@@ -77,6 +78,7 @@ pub struct Win {
     /// Where a dragged tab or file would go in the strip of tabs.
     pub strip_drop: Option<usize>,
     pub finder: Option<Finder>,
+    pub palette: Option<Palette>,
     pub convert: Option<crate::convert::dialog::Convert>,
     pub menu: Option<FileMenu>,
     /// The side panel lists the Git repositories instead of files.
@@ -109,6 +111,7 @@ impl Win {
             full: false,
             strip_drop: None,
             finder: None,
+            palette: None,
             convert: None,
             menu: None,
             checkouts: false,
@@ -522,6 +525,36 @@ mod tests {
         // Editing keeps it, too.
         s.load_as(s.focused(w), &dir.join("dot.png"), 0, Some(crate::viewer::Viewer::Bytes));
         assert!(!s.win(w).tab().unwrap().passing);
+    }
+
+    #[test]
+    fn dropped_folders_open_where_they_are_dropped() {
+        let (mut s, w, _) = state(&[1]);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        s.set_root(w, dir.to_owned());
+        let first = s.focused(w);
+        s.drop_file(w, &dir.join("samples"), DockDropTarget::Leaf { pane: first, edge: DockEdge::Center });
+        let shown = |s: &State, id| s.pane(id).unwrap().path().cloned();
+        assert_eq!((s.focused(w), shown(&s, first)), (first, Some(dir.join("samples"))));
+        s.drop_file(w, &dir.join("src"), DockDropTarget::Leaf { pane: first, edge: DockEdge::Right });
+        assert_eq!((s.win(w).tab().unwrap().layout.pane_count(), shown(&s, s.focused(w))), (2, Some(dir.join("src"))));
+        assert_eq!(s.win(w).files.root, dir, "the tree stays");
+        // On the tree, a folder from outside becomes its folder.
+        s.drop_on_tree(w, &dir.join("src"));
+        assert_eq!(s.win(w).files.root, dir);
+        s.drop_on_tree(w, dir.parent().unwrap());
+        assert_eq!(s.win(w).files.root, dir.parent().unwrap());
+        assert_eq!(shown(&s, first), Some(dir.join("samples")));
+    }
+
+    #[test]
+    fn another_viewer_can_have_a_tab_of_its_own() {
+        let (mut s, w, _) = state(&[1]);
+        let id = s.focused(w);
+        s.load(w, &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/people.csv"));
+        s.view_apart(id, crate::viewer::Viewer::Hex);
+        assert_eq!((s.win(w).tabs.len(), s.focused(w) != id), (2, true));
+        assert!(s.settings.viewers.is_empty(), "the default viewer stays");
     }
 
     #[test]

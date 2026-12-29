@@ -32,9 +32,9 @@ pub fn find(a: &Path, b: &Path) -> Result<Found, String> {
         walk.both([a, b], Path::new(""), l, r)?;
     }
     walk.table.count();
-    let mut note = "Double-click a file to see what differs in it".to_owned();
+    let mut note = "Double-click a file to compare its contents".to_owned();
     if walk.git {
-        note += ". Folders of Git's own (.git) are left out";
+        note += ". .git folders are left out";
     }
     let what = What::Table(walk.table);
     Ok(Found { how: How::Folders, ways: vec![How::Folders], sheets: Vec::new(), sheet: 0, same, note, what, pending: walk.pending })

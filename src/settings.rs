@@ -35,6 +35,8 @@ pub struct Settings {
     pub open_in: BTreeMap<String, PathBuf>,
     /// Files and folders kept at the top of the side panel, in order.
     pub favorites: Vec<PathBuf>,
+    /// The owners whose repositories are folded in the side panel.
+    pub closed_owners: Vec<String>,
     /// The app that opened each extension before AB+ took it over.
     pub before: BTreeMap<String, PathBuf>,
 }
@@ -52,6 +54,7 @@ impl Default for Settings {
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
+            closed_owners: Vec::new(),
             before: BTreeMap::new(),
         }
     }
@@ -104,6 +107,9 @@ impl Settings {
         for f in &self.favorites {
             out += &format!("favorite={}\n", f.display());
         }
+        for o in &self.closed_owners {
+            out += &format!("closed_owner={o}\n");
+        }
         for (ext, app) in &self.before {
             out += &format!("before.{ext}={}\n", app.display());
         }
@@ -125,8 +131,9 @@ impl Settings {
                 "menu_bar" => s.menu_bar = value == "true",
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
-                "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(160.0, 600.0),
+                "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(200.0, 600.0),
                 "favorite" => s.favorites.push(value.into()),
+                "closed_owner" => s.closed_owners.push(value.into()),
                 "root" => s.root = Some(value.into()),
                 _ => {
                     if let Some(ext) = key.strip_prefix("before.") {
