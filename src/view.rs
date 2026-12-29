@@ -47,7 +47,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// `inset` is the room that the window's own buttons take at the start.
 fn toolbar(s: &State, inset: f32, k: &Kit) -> El {
     let Some(o) = &s.open else { return el() };
-    let mut bar = row().key("toolbar").w_full().h(44.0).pr(12.0).pl(inset.max(12.0)).gap(10.0).center_y().window_drag();
+    let mut bar = row().key("toolbar").w_full().h(44.0).pr(12.0).pl(inset + 12.0).gap(10.0).center_y().window_drag();
     bar = bar.child(text(summary(s, o)).key("summary").font(k.ty.text_small).color(k.c.text_muted).grow(1.0));
     if o.info.sheets.len() > 1 {
         let names = &o.info.sheets;
