@@ -7,17 +7,27 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch};
 use crate::State;
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
-use crate::window::WinId;
 use crate::view::{BAR, notice};
+use crate::window::WinId;
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
-    let bar = row().key("toolbar").w_full().h(BAR).px(12.0).gap(10.0).center_y()
+    let bar = row()
+        .key("toolbar")
+        .w_full()
+        .h(BAR)
+        .px(12.0)
+        .gap(10.0)
+        .center_y()
         .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
         .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
     let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(defaults(s, k)).child(looks(s, w, k));
-    col().key("settings-page").w_full().h_full().fill(k.c.page).child(bar).child(
-        col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page)),
-    )
+    col()
+        .key("settings-page")
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(bar)
+        .child(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page)))
 }
 
 fn heading(what: &str, k: &Kit) -> El {
@@ -71,20 +81,22 @@ fn defaults(s: &State, k: &Kit) -> El {
                 None => "No default app".into(),
             };
             let (ink, fill) = if ours(ext) { (k.c.text_base, k.c.surface_raised) } else { (k.c.text_muted, k.c.bg_base) };
-            chips = chips.child(row().key(*ext).px(8.0).py(3.0).radius(6.0).fill(fill).help(help).child(text(*ext).font(k.ty.text_xsmall).color(ink)));
+            chips =
+                chips.child(row().key(*ext).px(8.0).py(3.0).radius(6.0).fill(fill).help(help).child(text(*ext).font(k.ty.text_xsmall).color(ink)));
         }
         out = out.child(
-            col().key(format!("group-{i}")).w_full().gap(6.0)
+            col()
+                .key(format!("group-{i}"))
+                .w_full()
+                .gap(6.0)
                 .child(
-                    row().w_full().center_y().gap(8.0)
-                        .child(text(*name).font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
-                        .child(
-                            Button::new(if missing == 0 { "Set" } else { "Use AB+" })
-                                .disabled(s.changing || missing == 0)
-                                .on_press(move |s: &mut State| s.become_default(GROUPS[i].extensions.to_vec()))
-                                .build(k)
-                                .key(format!("default-{i}")),
-                        ),
+                    row().w_full().center_y().gap(8.0).child(text(*name).font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0)).child(
+                        Button::new(if missing == 0 { "Set" } else { "Use AB+" })
+                            .disabled(s.changing || missing == 0)
+                            .on_press(move |s: &mut State| s.become_default(GROUPS[i].extensions.to_vec()))
+                            .build(k)
+                            .key(format!("default-{i}")),
+                    ),
                 )
                 .child(chips),
         );
@@ -95,11 +107,16 @@ fn defaults(s: &State, k: &Kit) -> El {
 fn looks(s: &State, w: WinId, k: &Kit) -> El {
     const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
     let picked = THEMES.iter().position(|t| *t == s.settings.theme);
-    col().key("looks").w_full().gap(12.0)
+    col()
+        .key("looks")
+        .w_full()
+        .gap(12.0)
         .child(heading("Appearance and files", k))
         .child(
             row().w_full().center_y().child(text("Theme").font(k.ty.text_small).color(k.c.text_base).grow(1.0)).child(
-                SegmentedControl::new(&["System".to_owned(), "Light".to_owned(), "Dark".to_owned()], picked).label("Theme").fit()
+                SegmentedControl::new(&["System".to_owned(), "Light".to_owned(), "Dark".to_owned()], picked)
+                    .label("Theme")
+                    .fit()
                     .on_pick(|s: &mut State, i, _| {
                         s.settings.theme = THEMES[i];
                         s.save_settings();
@@ -108,7 +125,9 @@ fn looks(s: &State, w: WinId, k: &Kit) -> El {
             ),
         )
         .child(
-            Switch::new(s.settings.hidden).key("hidden").label("Show hidden files")
+            Switch::new(s.settings.hidden)
+                .key("hidden")
+                .label("Show hidden files")
                 .on_toggle(move |s: &mut State| {
                     s.settings.hidden = !s.settings.hidden;
                     s.save_settings();

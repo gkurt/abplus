@@ -83,8 +83,18 @@ fn svg_fonts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let mut fonts = SvgRasterOptions::new(0).fallback_family("Helvetica");
-        for name in ["Helvetica.ttc", "Times.ttc", "Courier.ttc", "Menlo.ttc", "Supplemental/Arial.ttf", "Supplemental/Arial Bold.ttf",
-            "Supplemental/Georgia.ttf", "Supplemental/Verdana.ttf", "Supplemental/Times New Roman.ttf", "Supplemental/Courier New.ttf"] {
+        for name in [
+            "Helvetica.ttc",
+            "Times.ttc",
+            "Courier.ttc",
+            "Menlo.ttc",
+            "Supplemental/Arial.ttf",
+            "Supplemental/Arial Bold.ttf",
+            "Supplemental/Georgia.ttf",
+            "Supplemental/Verdana.ttf",
+            "Supplemental/Times New Roman.ttf",
+            "Supplemental/Courier New.ttf",
+        ] {
             if let Ok(bytes) = fs::read(Path::new("/System/Library/Fonts").join(name)) {
                 fonts = fonts.font_bytes(bytes);
             }
@@ -128,13 +138,8 @@ pub fn file_name(path: &Path) -> String {
 
 /// The visible file `by` places from `path` in its folder, by name.
 pub fn neighbour(path: &Path, by: isize) -> Option<PathBuf> {
-    let mut files: Vec<PathBuf> = path
-        .parent()?
-        .read_dir()
-        .ok()?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.is_file() && !file_name(p).starts_with('.'))
-        .collect();
+    let mut files: Vec<PathBuf> =
+        path.parent()?.read_dir().ok()?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file() && !file_name(p).starts_with('.')).collect();
     files.sort_by(|a, b| rune_kit::natural_cmp(&file_name(a), &file_name(b)));
     let at = files.iter().position(|p| p == path)?;
     files.into_iter().nth(at.checked_add_signed(by)?)

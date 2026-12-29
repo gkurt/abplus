@@ -7,15 +7,54 @@ use rune_kit::syntax::{Paint, Syntax, SyntaxSession, lang_for_path};
 
 /// Files by name that the kit has no colours for, or leaves as plain text.
 const MORE: [(&str, &str); 48] = [
-    (".bash_profile", "bash"), (".bashrc", "bash"), (".profile", "bash"), (".zshrc", "bash"), (".zprofile", "bash"), (".zshenv", "bash"),
-    (".editorconfig", "ini"), (".gitconfig", "ini"), (".gitmodules", "ini"), (".npmrc", "ini"), (".env", "dotenv"), (".vimrc", "vim"),
-    (".gitignore", "bash"), (".dockerignore", "bash"), ("brewfile", "ruby"), ("cargo.lock", "toml"),
-    ("cmakelists.txt", "cmake"), ("containerfile", "dockerfile"), ("dockerfile", "dockerfile"), ("gemfile", "ruby"), ("gnumakefile", "makefile"),
-    ("jenkinsfile", "groovy"), ("justfile", "justfile"), ("makefile", "makefile"), ("podfile", "ruby"), ("poetry.lock", "toml"),
-    ("rakefile", "ruby"), ("uv.lock", "toml"), ("vagrantfile", "ruby"), ("yarn.lock", "yaml"), ("ini", "ini"), ("cfg", "ini"), ("conf", "ini"),
-    ("properties", "properties"), ("blood", "rust"), ("plist", "xml"), ("command", "bash"),
-    ("h", "cpp"), ("m", "objective-c"), ("metal", "cpp"), ("pl", "perl"), ("pm", "perl"), ("rst", "rst"), ("s", "asm"), ("xhtml", "html"),
-    ("geojson", "json"), ("ipynb", "json"), ("webmanifest", "json"),
+    (".bash_profile", "bash"),
+    (".bashrc", "bash"),
+    (".profile", "bash"),
+    (".zshrc", "bash"),
+    (".zprofile", "bash"),
+    (".zshenv", "bash"),
+    (".editorconfig", "ini"),
+    (".gitconfig", "ini"),
+    (".gitmodules", "ini"),
+    (".npmrc", "ini"),
+    (".env", "dotenv"),
+    (".vimrc", "vim"),
+    (".gitignore", "bash"),
+    (".dockerignore", "bash"),
+    ("brewfile", "ruby"),
+    ("cargo.lock", "toml"),
+    ("cmakelists.txt", "cmake"),
+    ("containerfile", "dockerfile"),
+    ("dockerfile", "dockerfile"),
+    ("gemfile", "ruby"),
+    ("gnumakefile", "makefile"),
+    ("jenkinsfile", "groovy"),
+    ("justfile", "justfile"),
+    ("makefile", "makefile"),
+    ("podfile", "ruby"),
+    ("poetry.lock", "toml"),
+    ("rakefile", "ruby"),
+    ("uv.lock", "toml"),
+    ("vagrantfile", "ruby"),
+    ("yarn.lock", "yaml"),
+    ("ini", "ini"),
+    ("cfg", "ini"),
+    ("conf", "ini"),
+    ("properties", "properties"),
+    ("blood", "rust"),
+    ("plist", "xml"),
+    ("command", "bash"),
+    ("h", "cpp"),
+    ("m", "objective-c"),
+    ("metal", "cpp"),
+    ("pl", "perl"),
+    ("pm", "perl"),
+    ("rst", "rst"),
+    ("s", "asm"),
+    ("xhtml", "html"),
+    ("geojson", "json"),
+    ("ipynb", "json"),
+    ("webmanifest", "json"),
 ];
 
 /// The language of a file, from its name.
@@ -72,8 +111,8 @@ pub fn title(lang: &str, name: &str) -> String {
         "vhdl" => "VHDL",
         "viml" => "Vim script",
         "xml" if name.ends_with(".svg") => "SVG",
-        "css" | "erb" | "glsl" | "hlsl" | "html" | "ini" | "json" | "json5" | "jsonl" | "jsx" | "mdx" | "php" | "scss" | "sql" | "toml" | "tsx" | "wgsl"
-        | "xml" | "yaml" => return lang.to_uppercase(),
+        "css" | "erb" | "glsl" | "hlsl" | "html" | "ini" | "json" | "json5" | "jsonl" | "jsx" | "mdx" | "php" | "scss" | "sql" | "toml" | "tsx"
+        | "wgsl" | "xml" | "yaml" => return lang.to_uppercase(),
         _ => {
             let mut letters = lang.chars();
             return letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect());
@@ -130,8 +169,14 @@ pub fn cells(c: char, at: usize) -> usize {
     match c {
         '\t' => 4 - at % 4,
         '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' => 0,
-        '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe6f}'
-        | '\u{ff00}'..='\u{ff60}' | '\u{1f300}'..='\u{1faff}' | '\u{20000}'..='\u{3ffff}' => 2,
+        '\u{1100}'..='\u{115f}'
+        | '\u{2e80}'..='\u{a4cf}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe6f}'
+        | '\u{ff00}'..='\u{ff60}'
+        | '\u{1f300}'..='\u{1faff}'
+        | '\u{20000}'..='\u{3ffff}' => 2,
         _ => 1,
     }
 }

@@ -30,7 +30,15 @@ pub enum Viewer {
 }
 
 pub const ALL: [Viewer; 10] = [
-    Viewer::Table, Viewer::Data, Viewer::Code, Viewer::Reader, Viewer::Web, Viewer::Picture, Viewer::Pages, Viewer::Media, Viewer::Text,
+    Viewer::Table,
+    Viewer::Data,
+    Viewer::Code,
+    Viewer::Reader,
+    Viewer::Web,
+    Viewer::Picture,
+    Viewer::Pages,
+    Viewer::Media,
+    Viewer::Text,
     Viewer::Hex,
 ];
 

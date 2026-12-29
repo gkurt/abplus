@@ -82,7 +82,10 @@ fn panels(s: &State, w: WinId, area: [f32; 4], k: &Kit, layer: &mut Vec<El>) -> 
     .on_drop(move |s: &mut State, what: &Dragged, target, _| s.drop_at(w, what, target))
     .build(k);
     // Files dragged in from another app follow the same zones.
-    el().key("drop").w_full().h_full().child(dock)
+    el().key("drop")
+        .w_full()
+        .h_full()
+        .child(dock)
         .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).hover = target_at(s, w, at))
         .on_drop_hover(move |s: &mut State, over, _| {
             if !over {
@@ -136,7 +139,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     bar = bar.child(
-        col().key("title").grow(1.0).min_w(90.0).gap(1.0)
+        col()
+            .key("title")
+            .grow(1.0)
+            .min_w(90.0)
+            .gap(1.0)
             .child(text(name).key("name").font(k.ty.text_small_medium).color(ink).w_full().truncate_middle())
             .child(text(summary(p)).key("summary").font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate()),
     );
@@ -147,7 +154,10 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
         if o.info.sheets.len() > 1 {
             find.push(
                 col().key("sheets").max_w(width * if narrow { 0.6 } else { 0.4 }).min_w(0.0).child(
-                    SegmentedControl::new(&o.info.sheets, Some(o.info.sheet)).label("Sheets").fit().scrolls(true)
+                    SegmentedControl::new(&o.info.sheets, Some(o.info.sheet))
+                        .label("Sheets")
+                        .fit()
+                        .scrolls(true)
                         .on_pick(move |s: &mut State, i, _| {
                             if let Some(path) = s.pane(id).and_then(|p| p.open.as_ref()).map(|o| o.path.clone()) {
                                 s.load_as(id, &path, i, Some(Viewer::Table));
@@ -166,7 +176,13 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
             find.push(
                 TextInput::new(&p.filter)
                     .placeholder(hint)
-                    .width(Some(if narrow { 160.0 } else if width < 820.0 { 130.0 } else { 220.0 }))
+                    .width(Some(if narrow {
+                        160.0
+                    } else if width < 820.0 {
+                        130.0
+                    } else {
+                        220.0
+                    }))
                     .on_edit_opt(move |s: &mut State| s.pane_mut(id).map(|p| &mut p.filter))
                     // The field keeps Return to itself, and viewers use it to go to the next match.
                     .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
@@ -178,9 +194,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
             );
         }
         if o.viewer == Viewer::Table && (o.info.format.starts_with("CSV") || o.info.format == "TSV") {
-            find.push(
-                Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"),
-            );
+            find.push(Button::new("Header row").pressed(o.info.header).on_press(move |s: &mut State| s.toggle_header(id)).build(k).key("header-row"));
         }
     }
     if let Some(b) = p.open.as_ref().and_then(|o| o.body.as_ref()) {
@@ -195,22 +209,24 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<E
     if let Some(o) = &p.open {
         if o.choices.len() > 1 {
             let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
-            bar = bar.child(row().key("viewer").shrink_by(0.0).child(
-                Select::new(format!("viewer-{id}"), &names)
-                    .current(Some(o.viewer.name()))
-                    .label("Viewer")
-                    .appearance(SelectAppearance::Inline)
-                    .open(p.picking)
-                    .on_toggle(move |s: &mut State| s.picking(id, None))
-                    .on_close(move |s: &mut State| s.picking(id, Some(false)))
-                    .on_choose(move |s: &mut State, name, _| {
-                        s.picking(id, Some(false));
-                        if let Some(v) = Viewer::parse(name) {
-                            s.pick_viewer(id, v);
-                        }
-                    })
-                    .build(k, layer),
-            ));
+            bar = bar.child(
+                row().key("viewer").shrink_by(0.0).child(
+                    Select::new(format!("viewer-{id}"), &names)
+                        .current(Some(o.viewer.name()))
+                        .label("Viewer")
+                        .appearance(SelectAppearance::Inline)
+                        .open(p.picking)
+                        .on_toggle(move |s: &mut State| s.picking(id, None))
+                        .on_close(move |s: &mut State| s.picking(id, Some(false)))
+                        .on_choose(move |s: &mut State, name, _| {
+                            s.picking(id, Some(false));
+                            if let Some(v) = Viewer::parse(name) {
+                                s.pick_viewer(id, v);
+                            }
+                        })
+                        .build(k, layer),
+                ),
+            );
         }
         bar = bar.children(openin::button(s, id, width, k, layer));
     }
@@ -268,9 +284,13 @@ fn summary(p: &Pane) -> String {
 }
 
 pub fn notice(message: &str, k: &Kit) -> El {
-    row().key("notice").w_full().px(12.0).py(8.0).fill(k.c.surface_raised).child(
-        text(message).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"),
-    )
+    row()
+        .key("notice")
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .fill(k.c.surface_raised)
+        .child(text(message).font(k.ty.text_small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).role("status"))
 }
 
 pub fn message(what: &str, k: &Kit) -> El {
@@ -279,7 +299,12 @@ pub fn message(what: &str, k: &Kit) -> El {
 
 fn welcome(s: &State, w: WinId, k: &Kit) -> El {
     let title = if s.win(w).hover.is_some() { "Drop to open" } else { "Drop a file here" };
-    let c = col().key("welcome").w_full().grow(1.0).center().gap(12.0)
+    let c = col()
+        .key("welcome")
+        .w_full()
+        .grow(1.0)
+        .center()
+        .gap(12.0)
         .child(text(title).font(type_::TITLE).color(k.c.text_base))
         .child(text("CSV, text, images and any other file").font(k.ty.body).color(k.c.text_muted))
         .child(Button::new("Open a file").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
@@ -340,9 +365,12 @@ fn table(s: &State, p: &Pane, o: &Open, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0);
-    let mut body = row().key("body").w_full().grow(1.0).min_h(0.0).child(
-        col().key("grid").grow(1.0).h_full().min_w(0.0).min_h(0.0).fill(k.c.bg_base).clip_rounded(0.0).child(grid),
-    );
+    let mut body = row()
+        .key("body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(col().key("grid").grow(1.0).h_full().min_w(0.0).min_h(0.0).fill(k.c.bg_base).clip_rounded(0.0).child(grid));
     if let Some(r) = p.picked.and_then(|i| o.row(i)) {
         body = body.child(record(o, &r, k));
     }
@@ -351,7 +379,11 @@ fn table(s: &State, p: &Pane, o: &Open, k: &Kit) -> El {
 
 /// Every field of the picked row, in full.
 fn record(o: &Open, r: &crate::core::Row, k: &Kit) -> El {
-    let mut list = col().key(format!("record-{}", r.source)).w_full().padding(14.0).gap(12.0)
+    let mut list = col()
+        .key(format!("record-{}", r.source))
+        .w_full()
+        .padding(14.0)
+        .gap(12.0)
         .child(text(format!("Row {}", thousands(r.source as usize + 1))).font(k.ty.body_medium).color(k.c.text_base));
     for (c, short) in r.cells.iter().enumerate().take(200) {
         let name = o.info.columns.get(c).map_or("", |c| c.name.as_str());
@@ -359,7 +391,10 @@ fn record(o: &Open, r: &crate::core::Row, k: &Kit) -> El {
         let full = if short.len() >= 590 { o.doc.cell(r.source, c) } else { short.clone() };
         let value = if full.is_empty() { text("Empty").color(k.c.text_faint) } else { text(full).color(k.c.text_base).selectable(true) };
         list = list.child(
-            col().key(format!("f{c}")).w_full().gap(2.0)
+            col()
+                .key(format!("f{c}"))
+                .w_full()
+                .gap(2.0)
                 .child(text(name).font(k.ty.text_xsmall).color(k.c.text_muted))
                 .child(value.font(k.ty.text_small).wrap_anywhere().w_full()),
         );
@@ -375,7 +410,11 @@ fn lines(id: PaneId, o: &Open, k: &Kit) -> El {
     let hex = o.viewer == Viewer::Hex;
     let (mono, ink, faint) = (k.ty.mono, k.c.text_base, k.c.text_faint);
     col().key("lines").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
-        col().key("rows").w_full().py(8.0).selection_group(true)
+        col()
+            .key("rows")
+            .w_full()
+            .py(8.0)
+            .selection_group(true)
             .virtual_rows(
                 o.shown,
                 LINE,
@@ -401,17 +440,25 @@ fn picture(o: &Open, k: &Kit) -> El {
     }
     // Small pictures keep their size, large ones shrink to fit.
     let [w, h] = image.size().unwrap_or([1, 1]).map(|v| v as f32);
-    col().key("picture").w_full().grow(1.0).min_h(0.0).padding(16.0).center().child(
-        el().key("pixels").w_full().h_full().max_w(w).max_h(h).pixels_fit(image.pixels(), SurfaceFit::Fit),
-    )
+    col()
+        .key("picture")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(16.0)
+        .center()
+        .child(el().key("pixels").w_full().h_full().max_w(w).max_h(h).pixels_fit(image.pixels(), SurfaceFit::Fit))
 }
 
 fn markdown(o: &Open, k: &Kit) -> El {
     let src = o.markdown.as_deref().unwrap_or_default();
     col().key("markdown").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
-        col().w_full().items_center().px(24.0).py(28.0).child(
-            col().w_full().max_w(720.0).selection_group(true).child(Markdown::new(src).scroll_wide(true).build(k)),
-        ),
+        col()
+            .w_full()
+            .items_center()
+            .px(24.0)
+            .py(28.0)
+            .child(col().w_full().max_w(720.0).selection_group(true).child(Markdown::new(src).scroll_wide(true).build(k))),
     )
 }
 

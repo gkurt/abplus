@@ -282,13 +282,8 @@ impl State {
 
     /// Tells the viewers which of them are on screen.
     pub fn update_shown(&mut self) {
-        let on: Vec<PaneId> = self
-            .windows
-            .iter()
-            .filter(|w| !w.settings_open)
-            .filter_map(Win::tab)
-            .flat_map(|t| t.layout.panes().into_iter().copied())
-            .collect();
+        let on: Vec<PaneId> =
+            self.windows.iter().filter(|w| !w.settings_open).filter_map(Win::tab).flat_map(|t| t.layout.panes().into_iter().copied()).collect();
         for p in &mut self.panes {
             let now = on.contains(&p.id);
             if let Some(body) = p.open.as_mut().filter(|o| o.on_screen != now).map(|o| {

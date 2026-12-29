@@ -50,7 +50,14 @@ struct Now {
 }
 
 unsafe extern "C" {
-    fn web_new(holder: *mut c_void, file: *const c_char, parts: *const RawPart, count: usize, wake: extern "C" fn(*mut c_void), context: *mut c_void) -> *mut c_void;
+    fn web_new(
+        holder: *mut c_void,
+        file: *const c_char,
+        parts: *const RawPart,
+        count: usize,
+        wake: extern "C" fn(*mut c_void),
+        context: *mut c_void,
+    ) -> *mut c_void;
     fn web_load(web: *mut c_void, scripts: bool, remote: bool);
     fn web_command(web: *mut c_void, key: c_char);
     fn web_back(web: *mut c_void);
@@ -75,7 +82,8 @@ impl Web {
         }
         let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
         let file = file.map(|f| CString::new(f.as_os_str().as_bytes())).transpose().ok()?;
-        let names: Vec<(CString, CString)> = parts.iter().map(|p| Some((CString::new(&*p.url).ok()?, CString::new(&*p.mime).ok()?))).collect::<Option<_>>()?;
+        let names: Vec<(CString, CString)> =
+            parts.iter().map(|p| Some((CString::new(&*p.url).ok()?, CString::new(&*p.mime).ok()?))).collect::<Option<_>>()?;
         let raw: Vec<RawPart> = parts
             .iter()
             .zip(&names)
@@ -83,7 +91,9 @@ impl Web {
             .collect();
         let waker = Box::into_raw(Box::new(waker));
         // SAFETY: the holder is a live view, and web.m copies the names and the parts before it returns.
-        let web = unsafe { web_new(holder.ns_view.as_ptr(), file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast()) };
+        let web = unsafe {
+            web_new(holder.ns_view.as_ptr(), file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast())
+        };
         Some(Web { raw: web, waker })
     }
 
@@ -144,7 +154,17 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         let in_place = read.parts.is_empty();
         let web = Web::new(&slot, in_place.then_some(&*path), &read.parts, waker);
         let page = Page {
-            web, slot, in_place, mail: read.mail, wants: read.wants, scripts: false, remote: false, quiet: false, needle: String::new(), searched: true, now: NOTHING,
+            web,
+            slot,
+            in_place,
+            mail: read.mail,
+            wants: read.wants,
+            scripts: false,
+            remote: false,
+            quiet: false,
+            needle: String::new(),
+            searched: true,
+            now: NOTHING,
             width: Cell::new(800.0),
         };
         page.load();
@@ -172,7 +192,13 @@ impl Body for Broken {
         if !why.ends_with('.') {
             why.push('.');
         }
-        col().key("broken").w_full().grow(1.0).center().px(24.0).child(text(why).font(k.ty.body).color(k.c.text_muted).wrap().max_w(440.0).align(Align::Center).role("status"))
+        col()
+            .key("broken")
+            .w_full()
+            .grow(1.0)
+            .center()
+            .px(24.0)
+            .child(text(why).font(k.ty.body).color(k.c.text_muted).wrap().max_w(440.0).align(Align::Center).role("status"))
     }
 }
 
@@ -239,15 +265,40 @@ impl Page {
             (true, false) => "Scripts are off.",
             (false, true) => "Content from other sites is off.",
         };
-        let mut out = row().key("strip").w_full().pl(12.0).pr(6.0).py(4.0).gap(6.0).center_y().fill(k.c.page)
+        let mut out = row()
+            .key("strip")
+            .w_full()
+            .pl(12.0)
+            .pr(6.0)
+            .py(4.0)
+            .gap(6.0)
+            .center_y()
+            .fill(k.c.page)
             .child(text(what).font(k.ty.text_small).color(k.c.text_base).grow(1.0).min_w(0.0).truncate().role("status"));
         if scripts {
-            out = out.child(Button::new("Run scripts").variant(ButtonVariant::Ghost).on_press(with(id, |p| p.allow(true, p.remote))).build(k).key("run-scripts"));
+            out = out.child(
+                Button::new("Run scripts").variant(ButtonVariant::Ghost).on_press(with(id, |p| p.allow(true, p.remote))).build(k).key("run-scripts"),
+            );
         }
         if remote {
-            out = out.child(Button::new("Load content").variant(ButtonVariant::Ghost).on_press(with(id, |p| p.allow(p.scripts, true))).build(k).key("load-content"));
+            out = out.child(
+                Button::new("Load content")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(with(id, |p| p.allow(p.scripts, true)))
+                    .build(k)
+                    .key("load-content"),
+            );
         }
-        Some(out.child(IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).help("Hide this").on_press(with(id, |p| p.quiet = true)).build(k).key("hide-strip")))
+        Some(
+            out.child(
+                IconButton::new(k.glyph.close)
+                    .variant(IconButtonVariant::Ghost)
+                    .help("Hide this")
+                    .on_press(with(id, |p| p.quiet = true))
+                    .build(k)
+                    .key("hide-strip"),
+            ),
+        )
     }
 }
 
@@ -275,7 +326,13 @@ impl Body for Page {
         // Under Rune's own drawing, so menus, tooltips, drop marks and drag previews show over it. In front, Rune would have
         // to hide the page whenever a menu is open.
         out.child(
-            el().key("page").label("Web page").w_full().grow(1.0).min_h(0.0).fill(rune::Color::WHITE).native_view_under(&self.slot)
+            el().key("page")
+                .label("Web page")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(rune::Color::WHITE)
+                .native_view_under(&self.slot)
                 // A click in the page doesn't reach the panel.
                 .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
                     if on {
@@ -306,7 +363,14 @@ impl Body for Page {
         }
         let zoom = (self.now.zoom * 100.0).round();
         if zoom != 100.0 {
-            out.push(Button::new(format!("{zoom}%")).variant(ButtonVariant::Ghost).help("Actual size (Cmd-0)").on_press(with(id, |p| p.command('0'))).build(k).key("zoom-reset"));
+            out.push(
+                Button::new(format!("{zoom}%"))
+                    .variant(ButtonVariant::Ghost)
+                    .help("Actual size (Cmd-0)")
+                    .on_press(with(id, |p| p.command('0')))
+                    .build(k)
+                    .key("zoom-reset"),
+            );
         }
         if width > 760.0 {
             out.push(button(&ZOOM_OUT, "Smaller (Cmd-minus)").on_press(with(id, |p| p.command('-'))).build(k).key("zoom-out"));
@@ -367,7 +431,14 @@ impl Body for Page {
 /// Who wrote the mail, to whom and about what.
 fn letterhead(m: &Mail, k: &Kit) -> El {
     let subject = if m.subject.is_empty() { "No subject" } else { &m.subject };
-    let mut out = col().key("letterhead").w_full().px(12.0).pt(4.0).pb(12.0).gap(3.0).fill(k.c.page)
+    let mut out = col()
+        .key("letterhead")
+        .w_full()
+        .px(12.0)
+        .pt(4.0)
+        .pb(12.0)
+        .gap(3.0)
+        .fill(k.c.page)
         .child(text(subject).font(k.ty.body_medium).color(k.c.text_base).w_full().wrap().max_lines(3).selectable(true).mb(4.0));
     let mut lines = m.fields.clone();
     if !m.attachments.is_empty() {
@@ -376,7 +447,10 @@ fn letterhead(m: &Mail, k: &Kit) -> El {
     }
     for (name, value) in lines {
         out = out.child(
-            row().key(name).w_full().gap(8.0)
+            row()
+                .key(name)
+                .w_full()
+                .gap(8.0)
                 .child(text(name).font(k.ty.text_small).color(k.c.text_muted).w(64.0))
                 .child(text(value).font(k.ty.text_small).color(k.c.text_base).grow(1.0).min_w(0.0).wrap_anywhere().max_lines(3).selectable(true)),
         );
@@ -384,12 +458,36 @@ fn letterhead(m: &Mail, k: &Kit) -> El {
     out
 }
 
-static BACK: Icon = Icon { name: "ab-web-back", view: 16.0, body: r#"<path d="M10 3.5L5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"# };
-static RELOAD: Icon = Icon { name: "ab-web-reload", view: 16.0, body: r#"<path d="M12.8 6.500A5 5 0 1 0 13 9M13 3.300v3.400H9.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"# };
-static ZOOM_IN: Icon = Icon { name: "ab-zoom-in", view: 16.0, body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M7 5.300v3.400M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"# };
-static ZOOM_OUT: Icon = Icon { name: "ab-zoom-out", view: 16.0, body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"# };
-static SCRIPTS: Icon = Icon { name: "ab-scripts", view: 16.0, body: r#"<path d="M5 4.500L1.8 8 5 11.500M11 4.500L14.2 8 11 11.500M9.2 3.500L6.8 12.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"# };
-static GLOBE: Icon = Icon { name: "ab-globe", view: 16.0, body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2.5 8h11M8 2.500c3.2 3.3 3.2 7.7 0 11M8 2.500c-3.2 3.3-3.2 7.7 0 11" stroke="currentColor" stroke-width="1.1" fill="none"/>"# };
+static BACK: Icon = Icon {
+    name: "ab-web-back",
+    view: 16.0,
+    body: r#"<path d="M10 3.5L5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static RELOAD: Icon = Icon {
+    name: "ab-web-reload",
+    view: 16.0,
+    body: r#"<path d="M12.8 6.500A5 5 0 1 0 13 9M13 3.300v3.400H9.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static ZOOM_IN: Icon = Icon {
+    name: "ab-zoom-in",
+    view: 16.0,
+    body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M7 5.300v3.400M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+static ZOOM_OUT: Icon = Icon {
+    name: "ab-zoom-out",
+    view: 16.0,
+    body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+static SCRIPTS: Icon = Icon {
+    name: "ab-scripts",
+    view: 16.0,
+    body: r#"<path d="M5 4.500L1.8 8 5 11.500M11 4.500L14.2 8 11 11.500M9.2 3.500L6.8 12.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static GLOBE: Icon = Icon {
+    name: "ab-globe",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2.5 8h11M8 2.500c3.2 3.3 3.2 7.7 0 11M8 2.500c-3.2 3.3-3.2 7.7 0 11" stroke="currentColor" stroke-width="1.1" fill="none"/>"#,
+};
 
 #[cfg(test)]
 mod tests {

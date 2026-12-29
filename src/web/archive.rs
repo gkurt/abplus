@@ -55,7 +55,12 @@ pub fn mhtml(file: &[u8]) -> Result<Vec<Part>, String> {
 }
 
 unsafe extern "C" {
-    fn web_archive(bytes: *const u8, length: usize, each: extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, *const u8, usize), to: *mut c_void);
+    fn web_archive(
+        bytes: *const u8,
+        length: usize,
+        each: extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, *const u8, usize),
+        to: *mut c_void,
+    );
 }
 
 type Resource = (String, String, Vec<u8>);
@@ -96,7 +101,11 @@ pub fn mail(file: &[u8]) -> Result<(Vec<Part>, Mail), String> {
     let mut found = Vec::new();
     match shown.map(|i| &leaves[i]) {
         Some(e) if e.mime() == "text/html" => found.push(("https://page/".into(), e.served_as(), e.data())),
-        Some(e) => found.push(("https://page/".into(), served_as("text/html", &e.param("content-type", "charset").unwrap_or("utf-8".into())), as_page(&e.data()))),
+        Some(e) => found.push((
+            "https://page/".into(),
+            served_as("text/html", &e.param("content-type", "charset").unwrap_or("utf-8".into())),
+            as_page(&e.data()),
+        )),
         None => found.push(("https://page/".into(), served_as("text/html", "utf-8"), as_page(b"This mail has no text."))),
     }
     let html = found[0].2.clone();
@@ -122,7 +131,8 @@ pub fn mail(file: &[u8]) -> Result<(Vec<Part>, Mail), String> {
 /// Plain text as a page that wraps, with links that can be clicked.
 fn as_page(text: &[u8]) -> Vec<u8> {
     let mut out = b"<!DOCTYPE html><meta name=color-scheme content='light dark'><style>body{font:14px/1.5 -apple-system,sans-serif;\
-        margin:20px 24px;white-space:pre-wrap;overflow-wrap:anywhere}</style><body>".to_vec();
+        margin:20px 24px;white-space:pre-wrap;overflow-wrap:anywhere}</style><body>"
+        .to_vec();
     let escape = |out: &mut Vec<u8>, b: u8| match b {
         b'<' => out.extend(b"&lt;"),
         b'>' => out.extend(b"&gt;"),
@@ -250,7 +260,10 @@ impl<'a> Entity<'a> {
             }
         }
         let mut out = Entity { headers, body, parts: Vec::new() };
-        if out.mime().starts_with("multipart/") && depth < MAX_DEPTH && let Some(edge) = out.param("content-type", "boundary").filter(|b| !b.is_empty()) {
+        if out.mime().starts_with("multipart/")
+            && depth < MAX_DEPTH
+            && let Some(edge) = out.param("content-type", "boundary").filter(|b| !b.is_empty())
+        {
             let edge = format!("--{edge}");
             let (mut at, mut from) = (0, None);
             while at < body.len() {
@@ -440,8 +453,8 @@ fn percent(text: &str) -> Vec<u8> {
 fn latin(bytes: &[u8]) -> String {
     // What Windows has where Latin-1 has control codes.
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜',
-        '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
+        '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
     ];
     bytes.iter().map(|b| if (0x80..0xa0).contains(b) { HIGH[usize::from(b - 0x80)] } else { *b as char }).collect()
 }
@@ -496,7 +509,11 @@ pub fn wants(page: &[u8]) -> (bool, bool) {
     for (at, b) in page.iter().enumerate() {
         let rest = &page[at..];
         scripts |= *b == b'<' && rest.starts_with(b"<script");
-        if !outside && (rest.starts_with(b"http://") || rest.starts_with(b"https://") || (rest.starts_with(b"//") && at > 0 && b"\"'(=".contains(&page[at - 1]))) {
+        if !outside
+            && (rest.starts_with(b"http://")
+                || rest.starts_with(b"https://")
+                || (rest.starts_with(b"//") && at > 0 && b"\"'(=".contains(&page[at - 1])))
+        {
             let before = page[at.saturating_sub(12)..at].trim_ascii_end();
             let before = before.strip_suffix(b"\"").or_else(|| before.strip_suffix(b"'")).unwrap_or(before).trim_ascii_end();
             outside = [&b"src="[..], b"srcset=", b"url(", b"background=", b"poster=", b"@import", b" data="].iter().any(|s| before.ends_with(s));
@@ -504,7 +521,8 @@ pub fn wants(page: &[u8]) -> (bool, bool) {
                 let from = page[..at].iter().rposition(|b| *b == b'<').unwrap_or(0);
                 let to = rest.iter().position(|b| *b == b'>').map_or(page.len(), |i| at + i);
                 let tag = &page[from..to];
-                outside |= tag.starts_with(b"<link") && [&b"stylesheet"[..], b"icon", b"preload"].iter().any(|r| tag.windows(r.len()).any(|w| w == *r));
+                outside |=
+                    tag.starts_with(b"<link") && [&b"stylesheet"[..], b"icon", b"preload"].iter().any(|r| tag.windows(r.len()).any(|w| w == *r));
             }
         }
         if scripts && outside {
@@ -543,7 +561,11 @@ mod tests {
     fn plain_mail_becomes_a_page() {
         let (parts, m) = mail(b"From: a@b.c\nSubject: =?iso-8859-1?Q?caf=E9_?= =?utf-8?B?4pyT?=\n\n1 < 2, see https://a.com/x?y=1&z=2.\n").unwrap();
         assert_eq!(m.subject, "café ✓");
-        assert!(text(&parts[0]).ends_with("1 &lt; 2, see <a href=\"https://a.com/x?y=1&amp;z=2\">https://a.com/x?y=1&amp;z=2</a>.\n"), "{}", text(&parts[0]));
+        assert!(
+            text(&parts[0]).ends_with("1 &lt; 2, see <a href=\"https://a.com/x?y=1&amp;z=2\">https://a.com/x?y=1&amp;z=2</a>.\n"),
+            "{}",
+            text(&parts[0])
+        );
         assert!(mail(b"hello\n\nworld").is_err());
     }
 

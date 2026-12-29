@@ -13,15 +13,42 @@ pub struct Fold {
 
 /// Languages with blocks that end in a word or with their indentation.
 const INDENTED: [&str; 32] = [
-    "ada", "applescript", "clojure", "cobol", "coffee", "common-lisp", "elixir", "elm", "erlang", "fish", "fortran-fixed-form", "fortran-free-form",
-    "fsharp", "gdscript", "haml", "haskell", "julia", "just", "lua", "make", "matlab", "nim", "ocaml", "pascal", "pug", "python", "ruby", "sass",
-    "shellscript", "sql", "stylus", "vb",
+    "ada",
+    "applescript",
+    "clojure",
+    "cobol",
+    "coffee",
+    "common-lisp",
+    "elixir",
+    "elm",
+    "erlang",
+    "fish",
+    "fortran-fixed-form",
+    "fortran-free-form",
+    "fsharp",
+    "gdscript",
+    "haml",
+    "haskell",
+    "julia",
+    "just",
+    "lua",
+    "make",
+    "matlab",
+    "nim",
+    "ocaml",
+    "pascal",
+    "pug",
+    "python",
+    "ruby",
+    "sass",
+    "shellscript",
+    "sql",
+    "stylus",
+    "vb",
 ];
-const TAGGED: [&str; 14] = [
-    "angular-html", "astro", "blade", "erb", "handlebars", "html", "jinja", "liquid", "mediawiki", "razor", "svelte", "twig", "vue", "xml",
-];
-const EMPTY_TAGS: [&str; 14] =
-    ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+const TAGGED: [&str; 14] =
+    ["angular-html", "astro", "blade", "erb", "handlebars", "html", "jinja", "liquid", "mediawiki", "razor", "svelte", "twig", "vue", "xml"];
+const EMPTY_TAGS: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 /// How far back to look for what a bracket or tag closes.
 const DEPTH: usize = 2000;
 

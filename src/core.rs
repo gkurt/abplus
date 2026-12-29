@@ -20,9 +20,7 @@ unsafe extern "C" {
     fn ev_tree_close(tree: u64);
     fn ev_tree_info(tree: u64, out: *mut u8, out_len: usize) -> u64;
     #[allow(clippy::too_many_arguments)]
-    fn ev_tree_take(
-        tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize,
-    );
+    fn ev_tree_take(tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize);
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -64,7 +62,7 @@ fn to_utf8(bytes: Vec<u8>) -> Vec<u8> {
         Some([0xfe, 0xff]) => u16::from_be_bytes,
         _ => return bytes,
     };
-    let units = bytes[2..].chunks_exact(2).map(|c| unit([c[0], c[1]]));
+    let units = bytes[2..].as_chunks::<2>().0.iter().map(|c| unit([c[0], c[1]]));
     char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>().into_bytes()
 }
 
@@ -210,9 +208,7 @@ impl Doc {
             Sort::Up(c) => (c, 1),
             Sort::Down(c) => (c, 2),
         };
-        let left = unsafe {
-            ev_arrange(*doc, self.file.as_ptr(), self.file.len(), needle.as_ptr(), needle.len(), by as u64, dir)
-        };
+        let left = unsafe { ev_arrange(*doc, self.file.as_ptr(), self.file.len(), needle.as_ptr(), needle.len(), by as u64, dir) };
         trapped()?;
         Ok(left as usize)
     }
@@ -516,8 +512,15 @@ mod tests {
     fn every_kind_is_recognised() {
         use Kind::*;
         for (name, kind) in [
-            ("dot.png", Image), ("text.svg", Image), ("page.pdf", Pdf), ("notes.md", Markdown), ("dot.tiff", ForeignImage),
-            ("dot.heic", ForeignImage), ("letter.docx", ForeignText), ("letter.rtf", ForeignText), ("raw.bin", Text),
+            ("dot.png", Image),
+            ("text.svg", Image),
+            ("page.pdf", Pdf),
+            ("notes.md", Markdown),
+            ("dot.tiff", ForeignImage),
+            ("dot.heic", ForeignImage),
+            ("letter.docx", ForeignText),
+            ("letter.rtf", ForeignText),
+            ("raw.bin", Text),
         ] {
             assert_eq!(sample(name, 0).1.kind, kind, "{name}");
         }

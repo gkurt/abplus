@@ -13,7 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rune::{Align, Drag, El, Icon, Key, KeyEvent, MediaInfo, Phase, Player, PlayerState, PointerEvent, Shape, SurfaceFit, ThumbnailPrecision, Thumbnails, Tx, Waker, col, el, icon, row, text};
+use rune::{
+    Align, Drag, El, Icon, Key, KeyEvent, MediaInfo, Phase, Player, PlayerState, PointerEvent, Shape, SurfaceFit, ThumbnailPrecision, Thumbnails, Tx,
+    Waker, col, el, icon, row, text,
+};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
@@ -21,10 +24,12 @@ use crate::pane::{Pane, PaneId};
 use crate::viewer::{Body, Make, Source};
 
 const VIDEO: [&str; 21] = [
-    "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "mkv", "webm", "ogv", "mpg", "mpeg", "m2v", "m2ts", "mts", "ts", "vob", "wmv", "asf", "flv", "mxf",
+    "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "mkv", "webm", "ogv", "mpg", "mpeg", "m2v", "m2ts", "mts", "ts", "vob", "wmv", "asf", "flv",
+    "mxf",
 ];
 const SOUND: [&str; 21] = [
-    "mp3", "m4a", "m4b", "m4r", "aac", "wav", "wave", "aif", "aiff", "aifc", "caf", "flac", "ac3", "au", "snd", "amr", "ogg", "oga", "opus", "mka", "wma",
+    "mp3", "m4a", "m4b", "m4r", "aac", "wav", "wave", "aif", "aiff", "aifc", "caf", "flac", "ac3", "au", "snd", "amr", "ogg", "oga", "opus", "mka",
+    "wma",
 ];
 
 /// Whether files that end in `ext` hold video or sound, playable or not.
@@ -101,8 +106,21 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         clip.set_waker(waker.clone());
         clip.preload();
         Box::new(Playing {
-            clip, path, name, codecs: found.codecs, info: found.info, waker, stop, peaks, wave: None, previews: None, hover: None, scrub: None,
-            ticking: None, seen: (0.0, PlayerState::Loading), width: Cell::new(800.0),
+            clip,
+            path,
+            name,
+            codecs: found.codecs,
+            info: found.info,
+            waker,
+            stop,
+            peaks,
+            wave: None,
+            previews: None,
+            hover: None,
+            scrub: None,
+            ticking: None,
+            seen: (0.0, PlayerState::Loading),
+            width: Cell::new(800.0),
         })
     }))
 }
@@ -130,7 +148,9 @@ fn examine(path: &Path, ext: &str, file: &[u8]) -> Result<Found, String> {
     let kind = container.map_or(format!(".{ext}"), |c| format!("{c} (.{ext})"));
     // The tracks are listed near the start of a Matroska file.
     let head = &file[..file.len().min(1 << 20)];
-    let codec = ["V_VP9", "V_VP8", "V_AV1", "V_MPEG4/ISO/AVC", "V_MPEGH/ISO/HEVC", "V_MPEG", "V_THEORA", "V_"].into_iter().find(|c| holds(head, c.as_bytes()));
+    let codec = ["V_VP9", "V_VP8", "V_AV1", "V_MPEG4/ISO/AVC", "V_MPEGH/ISO/HEVC", "V_MPEG", "V_THEORA", "V_"]
+        .into_iter()
+        .find(|c| holds(head, c.as_bytes()));
     if matches!(ext, "mkv" | "webm") && codec.is_none() || matches!(ext, "ogg" | "oga" | "opus" | "mka") {
         // Rune decodes these itself, from memory.
         if file.len() > 200 << 20 {
@@ -233,9 +253,14 @@ impl Body for Unplayable {
 }
 
 fn trouble(why: &str, k: &Kit) -> El {
-    col().key("trouble").w_full().grow(1.0).min_h(0.0).center().px(24.0).child(
-        text(why).font(k.ty.body).color(k.c.text_muted).wrap().max_w(440.0).align(Align::Center).role("status"),
-    )
+    col()
+        .key("trouble")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .center()
+        .px(24.0)
+        .child(text(why).font(k.ty.body).color(k.c.text_muted).wrap().max_w(440.0).align(Align::Center).role("status"))
 }
 
 struct Playing {
@@ -473,29 +498,62 @@ impl Playing {
     }
 
     fn video(&self, id: PaneId, k: &Kit) -> El {
-        let mut picture = el().key("picture").label(if self.clip.is_playing() { "Pause" } else { "Play" }).w_full().grow(1.0).min_h(0.0)
-            .fill(rune::Color::BLACK).center().video(&self.clip, SurfaceFit::Fit).on_press(with(id, Playing::toggle));
+        let mut picture = el()
+            .key("picture")
+            .label(if self.clip.is_playing() { "Pause" } else { "Play" })
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .fill(rune::Color::BLACK)
+            .center()
+            .video(&self.clip, SurfaceFit::Fit)
+            .on_press(with(id, Playing::toggle));
         // Until it first plays, and at the end, a large button says what a click does.
         let still = !self.clip.is_playing() && self.scrub.is_none();
         if still && (self.clip.time() < 0.001 || self.clip.state() == PlayerState::Ended) {
             picture = picture.child(
-                el().key("start").size(64.0, 64.0).radius(32.0).fill(rune::Color::srgba(0x0000_008c)).center().a11y_hidden()
+                el().key("start")
+                    .size(64.0, 64.0)
+                    .radius(32.0)
+                    .fill(rune::Color::srgba(0x0000_008c))
+                    .center()
+                    .a11y_hidden()
                     .child(icon(&PLAY, 28.0).color(rune::Color::WHITE)),
             );
         }
         col().key("video").w_full().grow(1.0).min_h(0.0).child(picture).child(
-            col().key("controls").w_full().px(12.0).pt(8.0).pb(10.0).gap(2.0).fill(k.c.page).child(self.scrub_bar(id, 22.0, k)).child(self.buttons(id, k)),
+            col()
+                .key("controls")
+                .w_full()
+                .px(12.0)
+                .pt(8.0)
+                .pb(10.0)
+                .gap(2.0)
+                .fill(k.c.page)
+                .child(self.scrub_bar(id, 22.0, k))
+                .child(self.buttons(id, k)),
         )
     }
 
     fn sound(&self, id: PaneId, k: &Kit) -> El {
         let tall = if self.wave.is_some() { 96.0 } else { 28.0 };
         col().key("sound").w_full().grow(1.0).min_h(0.0).center().px(24.0).fill(k.c.bg_base).child(
-            col().key("card").w_full().max_w(720.0).gap(14.0)
+            col()
+                .key("card")
+                .w_full()
+                .max_w(720.0)
+                .gap(14.0)
                 .child(
-                    col().w_full().gap(3.0)
+                    col()
+                        .w_full()
+                        .gap(3.0)
                         .child(text(&self.name).key("song").font(k.ty.body_medium).color(k.c.text_base).w_full().truncate_middle())
-                        .child(text(if self.codecs.is_empty() { "Sound" } else { &self.codecs }).key("codecs").font(k.ty.text_small).color(k.c.text_muted)),
+                        .child(
+                            text(if self.codecs.is_empty() { "Sound" } else { &self.codecs })
+                                .key("codecs")
+                                .font(k.ty.text_small)
+                                .color(k.c.text_muted),
+                        ),
                 )
                 .child(self.scrub_bar(id, tall, k))
                 .child(self.buttons(id, k)),
@@ -508,7 +566,9 @@ impl Playing {
         let playing = self.clip.is_playing();
         let mut out = row().key("buttons").w_full().h(32.0).gap(4.0).center_y().child(
             button(if playing { &PAUSE } else { &PLAY }, if playing { "Pause (Space)" } else { "Play (Space)" })
-                .on_press(with(id, Playing::toggle)).build(k).key("play"),
+                .on_press(with(id, Playing::toggle))
+                .build(k)
+                .key("play"),
         );
         if !self.clip.is_audio() && width > 420.0 {
             out = out
@@ -519,19 +579,35 @@ impl Playing {
         let exact = !self.clip.is_audio() && !playing && self.time() > 0.0;
         let at = self.scrub.or(self.clip.presented_time()).unwrap_or_else(|| self.time());
         let now = if exact { format!("{}.{:02}", clock(at.floor()), (at.fract() * 100.0) as u32) } else { clock(self.time().floor()) };
-        out = out.child(text(format!("{now} / {}", clock(self.seconds()))).key("time").font(k.ty.mono).color(k.c.text_muted).pl(6.0)).child(el().grow(1.0));
+        out = out
+            .child(text(format!("{now} / {}", clock(self.seconds()))).key("time").font(k.ty.mono).color(k.c.text_muted).pl(6.0))
+            .child(el().grow(1.0));
         let rate = self.clip.rate();
         if width > 340.0 {
             out = out.child(
-                Button::new(format!("{rate}×")).variant(ButtonVariant::Ghost).help("Speed. Shift-comma is slower, Shift-period is faster.")
+                Button::new(format!("{rate}×"))
+                    .variant(ButtonVariant::Ghost)
+                    .help("Speed. Shift-comma is slower, Shift-period is faster.")
                     .on_press(with(id, |p| if p.clip.rate() >= 2.0 { p.clip.set_rate(SPEEDS[0]) } else { p.change_speed(1) }))
-                    .build(k).key("speed"),
+                    .build(k)
+                    .key("speed"),
             );
         }
-        out = out.child(button(&LOOP, "Repeat (L)").pressed(self.clip.looping()).on_press(with(id, |p| p.clip.set_looping(!p.clip.looping()))).build(k).key("loop"));
+        out = out.child(
+            button(&LOOP, "Repeat (L)")
+                .pressed(self.clip.looping())
+                .on_press(with(id, |p| p.clip.set_looping(!p.clip.looping())))
+                .build(k)
+                .key("loop"),
+        );
         if self.clip.has_sound() != Some(false) {
             let silent = self.level() <= 0.0;
-            out = out.child(button(if silent { &MUTED } else { &SPEAKER }, if silent { "Unmute (M)" } else { "Mute (M)" }).on_press(with(id, Playing::mute)).build(k).key("mute"));
+            out = out.child(
+                button(if silent { &MUTED } else { &SPEAKER }, if silent { "Unmute (M)" } else { "Mute (M)" })
+                    .on_press(with(id, Playing::mute))
+                    .build(k)
+                    .key("mute"),
+            );
             if width > 480.0 {
                 out = out.child(self.volume_bar(id, k));
             }
@@ -542,7 +618,11 @@ impl Playing {
     fn volume_bar(&self, id: PaneId, k: &Kit) -> El {
         let level = self.level();
         let (rest, done) = (k.c.layer_03, k.c.text_base);
-        el().key("volume").role("slider").label("Volume").range_value(f64::from(level), 0.0, 1.0).size(76.0, 24.0)
+        el().key("volume")
+            .role("slider")
+            .label("Volume")
+            .range_value(f64::from(level), 0.0, 1.0)
+            .size(76.0, 24.0)
             .on_step(move |s: &mut State, steps, _| {
                 if let Some(p) = s.body_mut::<Playing>(id) {
                     p.set_volume((p.level() + steps as f32 * 0.1).clamp(0.0, 1.0));
@@ -564,49 +644,56 @@ impl Playing {
         let hover = self.hover.filter(|_| long > 0.0);
         let knob = self.knob();
         let wave = self.wave.clone();
-        let bar = el().key("scrub").role("slider").label("Position").w_full().h(tall)
-            .range_value(self.time(), 0.0, long.max(1e-6)).a11y_value(clock(self.time()))
-            .on_step(move |s: &mut State, steps, _| {
-                if let Some(p) = s.body_mut::<Playing>(id) {
-                    p.skip(steps as f64 * 5.0);
-                }
-            })
-            .on_pointer_move_local(move |s: &mut State, p: PointerEvent, _| {
-                if let Some(b) = s.body_mut::<Playing>(id) {
-                    b.hover(Some(along(p.x, p.w, b.knob())));
-                }
-            })
-            .on_hover_change(move |s: &mut State, inside, _| {
-                if let Some(p) = s.body_mut::<Playing>(id).filter(|_| !inside) {
-                    p.hover(None);
-                }
-            })
-            .on_drag(move |s: &mut State, d: &mut Drag, _| {
-                let Some(p) = s.body_mut::<Playing>(id) else { return };
-                if d.phase == Phase::Down {
-                    d.data = p.clip.time() as f32;
-                }
-                p.drag(d);
-            })
-            .shape_with(move |[w, h], _| {
-                let mut out = Shape::new();
-                let x = |part: f32| knob / 2.0 + part * (w - knob);
-                if let Some(peaks) = &wave {
-                    let bars = (w / 4.0).max(1.0) as usize;
-                    for (i, loud) in bars_of(peaks, bars).into_iter().enumerate() {
-                        let at = (i as f32 + 0.5) / bars as f32;
-                        let tall = (loud * (h - 4.0)).max(2.0);
-                        out = out.rect([x(at) - 1.0, (h - tall) / 2.0, 2.0, tall], if at <= part { done } else { faint });
+        let bar =
+            el().key("scrub")
+                .role("slider")
+                .label("Position")
+                .w_full()
+                .h(tall)
+                .range_value(self.time(), 0.0, long.max(1e-6))
+                .a11y_value(clock(self.time()))
+                .on_step(move |s: &mut State, steps, _| {
+                    if let Some(p) = s.body_mut::<Playing>(id) {
+                        p.skip(steps as f64 * 5.0);
                     }
-                    out = out.rect([x(part) - 0.5, 0.0, 1.0, h], done);
-                } else {
-                    out = slider(out, w, h, part, rest, done);
-                }
-                match hover {
-                    Some(at) => out.rect([x(at) - 0.5, if wave.is_some() { 0.0 } else { h / 2.0 - 5.0 }, 1.0, if wave.is_some() { h } else { 10.0 }], faint),
-                    None => out,
-                }
-            });
+                })
+                .on_pointer_move_local(move |s: &mut State, p: PointerEvent, _| {
+                    if let Some(b) = s.body_mut::<Playing>(id) {
+                        b.hover(Some(along(p.x, p.w, b.knob())));
+                    }
+                })
+                .on_hover_change(move |s: &mut State, inside, _| {
+                    if let Some(p) = s.body_mut::<Playing>(id).filter(|_| !inside) {
+                        p.hover(None);
+                    }
+                })
+                .on_drag(move |s: &mut State, d: &mut Drag, _| {
+                    let Some(p) = s.body_mut::<Playing>(id) else { return };
+                    if d.phase == Phase::Down {
+                        d.data = p.clip.time() as f32;
+                    }
+                    p.drag(d);
+                })
+                .shape_with(move |[w, h], _| {
+                    let mut out = Shape::new();
+                    let x = |part: f32| knob / 2.0 + part * (w - knob);
+                    if let Some(peaks) = &wave {
+                        let bars = (w / 4.0).max(1.0) as usize;
+                        for (i, loud) in bars_of(peaks, bars).into_iter().enumerate() {
+                            let at = (i as f32 + 0.5) / bars as f32;
+                            let tall = (loud * (h - 4.0)).max(2.0);
+                            out = out.rect([x(at) - 1.0, (h - tall) / 2.0, 2.0, tall], if at <= part { done } else { faint });
+                        }
+                        out = out.rect([x(part) - 0.5, 0.0, 1.0, h], done);
+                    } else {
+                        out = slider(out, w, h, part, rest, done);
+                    }
+                    match hover {
+                        Some(at) => out
+                            .rect([x(at) - 0.5, if wave.is_some() { 0.0 } else { h / 2.0 - 5.0 }, 1.0, if wave.is_some() { h } else { 10.0 }], faint),
+                        None => out,
+                    }
+                });
         let mut out = el().key("scrub-area").w_full().h(tall).child(bar);
         if let Some(at) = hover {
             out = out.child(self.preview(at, long, k));
@@ -621,8 +708,18 @@ impl Playing {
         let room = self.width.get() - if self.clip.is_audio() { 48.0 } else { 24.0 };
         let room = if self.clip.is_audio() { room.min(720.0) } else { room };
         let left = (KNOB / 2.0 + at * (room - KNOB) - w / 2.0).clamp(0.0, (room - w).max(0.0));
-        let mut card = col().key("preview").absolute(left, -h - 6.0).w(w).h(h).padding(4.0).gap(2.0).center().radius(8.0)
-            .fill(k.c.surface_raised).border(1.0, k.c.border_base).a11y_hidden();
+        let mut card = col()
+            .key("preview")
+            .absolute(left, -h - 6.0)
+            .w(w)
+            .h(h)
+            .padding(4.0)
+            .gap(2.0)
+            .center()
+            .radius(8.0)
+            .fill(k.c.surface_raised)
+            .border(1.0, k.c.border_base)
+            .a11y_hidden();
         if !self.clip.is_audio() {
             let frame = el().key("frame").size(PREVIEW.0, PREVIEW.1).radius(5.0).fill(rune::Color::BLACK);
             card = card.child(if let Some(p) = ready { frame.pixels_fit(p.pixels(), SurfaceFit::Fit) } else { frame });
@@ -644,9 +741,11 @@ fn along(x: f32, width: f32, knob: f32) -> f32 {
 
 fn slider(out: Shape, w: f32, h: f32, part: f32, rest: rune::Color, done: rune::Color) -> Shape {
     let (y, x) = (h / 2.0, KNOB / 2.0 + part * (w - KNOB));
-    out.rounded_rect([0.0, y - 2.0, w, 4.0], 2.0, rest)
-        .rounded_rect([0.0, y - 2.0, x, 4.0], 2.0, done)
-        .rounded_rect([x - KNOB / 2.0, y - KNOB / 2.0, KNOB, KNOB], KNOB / 2.0, done)
+    out.rounded_rect([0.0, y - 2.0, w, 4.0], 2.0, rest).rounded_rect([0.0, y - 2.0, x, 4.0], 2.0, done).rounded_rect(
+        [x - KNOB / 2.0, y - KNOB / 2.0, KNOB, KNOB],
+        KNOB / 2.0,
+        done,
+    )
 }
 
 /// The loudest of the peaks under each of `bars` bars.
@@ -666,13 +765,41 @@ fn clock(seconds: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-static PLAY: Icon = Icon { name: "ab-play", view: 16.0, body: r#"<path d="M5 3.2v9.6a.6.6 0 0 0 .92.5l7.4-4.8a.6.6 0 0 0 0-1L5.92 2.7A.6.6 0 0 0 5 3.2z" fill="currentColor"/>"# };
-static PAUSE: Icon = Icon { name: "ab-pause", view: 16.0, body: r#"<rect x="4" y="3" width="3" height="10" rx=".8" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx=".8" fill="currentColor"/>"# };
-static BACK: Icon = Icon { name: "ab-frame-back", view: 16.0, body: r#"<path d="M10.5 4L5.5 8l5 4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M4 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"# };
-static FORWARD: Icon = Icon { name: "ab-frame-forward", view: 16.0, body: r#"<path d="M5.5 4l5 4-5 4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M12 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"# };
-static LOOP: Icon = Icon { name: "ab-loop", view: 16.0, body: r#"<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M11 2.5l2 2-2 2M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5 13.5l-2-2 2-2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"# };
-static SPEAKER: Icon = Icon { name: "ab-speaker", view: 16.0, body: r#"<path d="M2.5 6.2v3.6h2.3L8 12.5v-9L4.8 6.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12 4.2a5.4 5.4 0 0 1 0 7.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/>"# };
-static MUTED: Icon = Icon { name: "ab-muted", view: 16.0, body: r#"<path d="M2.5 6.2v3.6h2.3L8 12.5v-9L4.8 6.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M10.5 6.3l3.4 3.4M13.9 6.3l-3.4 3.4" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/>"# };
+static PLAY: Icon = Icon {
+    name: "ab-play",
+    view: 16.0,
+    body: r#"<path d="M5 3.2v9.6a.6.6 0 0 0 .92.5l7.4-4.8a.6.6 0 0 0 0-1L5.92 2.7A.6.6 0 0 0 5 3.2z" fill="currentColor"/>"#,
+};
+static PAUSE: Icon = Icon {
+    name: "ab-pause",
+    view: 16.0,
+    body: r#"<rect x="4" y="3" width="3" height="10" rx=".8" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx=".8" fill="currentColor"/>"#,
+};
+static BACK: Icon = Icon {
+    name: "ab-frame-back",
+    view: 16.0,
+    body: r#"<path d="M10.5 4L5.5 8l5 4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M4 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
+static FORWARD: Icon = Icon {
+    name: "ab-frame-forward",
+    view: 16.0,
+    body: r#"<path d="M5.5 4l5 4-5 4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M12 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
+static LOOP: Icon = Icon {
+    name: "ab-loop",
+    view: 16.0,
+    body: r#"<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M11 2.5l2 2-2 2M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5 13.5l-2-2 2-2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static SPEAKER: Icon = Icon {
+    name: "ab-speaker",
+    view: 16.0,
+    body: r#"<path d="M2.5 6.2v3.6h2.3L8 12.5v-9L4.8 6.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12 4.2a5.4 5.4 0 0 1 0 7.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/>"#,
+};
+static MUTED: Icon = Icon {
+    name: "ab-muted",
+    view: 16.0,
+    body: r#"<path d="M2.5 6.2v3.6h2.3L8 12.5v-9L4.8 6.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M10.5 6.3l3.4 3.4M13.9 6.3l-3.4 3.4" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/>"#,
+};
 
 #[cfg(test)]
 mod tests {
@@ -703,7 +830,10 @@ mod tests {
     #[test]
     fn a_container_that_macos_cannot_read_is_named() {
         let why = look("clip.webm").err().unwrap();
-        assert_eq!(why, "macOS can't play WebM (.webm) files. This one has VP8 video. Hex shows its bytes, and “Open in” can hand it to a player such as IINA or VLC.");
+        assert_eq!(
+            why,
+            "macOS can't play WebM (.webm) files. This one has VP8 video. Hex shows its bytes, and “Open in” can hand it to a player such as IINA or VLC."
+        );
         // Cut off in the middle, which must not crash or hang.
         let cut = std::env::temp_dir().join(format!("abplus-cut-{}.mp4", std::process::id()));
         std::fs::write(&cut, &std::fs::read(sample("clip.mp4")).unwrap()[..900]).unwrap();

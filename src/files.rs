@@ -227,7 +227,8 @@ impl Files {
     fn rebuild(&mut self) {
         // While a filter is on, folders that lead to a match only look open.
         self.tree.clear_filter();
-        let mut open: HashSet<PathBuf> = self.entries.iter().filter(|e| e.dir && self.tree.is_expanded(&id(&e.path))).map(|e| e.path.clone()).collect();
+        let mut open: HashSet<PathBuf> =
+            self.entries.iter().filter(|e| e.dir && self.tree.is_expanded(&id(&e.path))).map(|e| e.path.clone()).collect();
         open.extend(self.joined.iter().filter(|(_, row)| open.contains(*row)).map(|(d, _)| d.clone()).collect::<Vec<_>>());
         let chosen = self.tree.cursor().map(PathBuf::from);
         self.tree.clear();

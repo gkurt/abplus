@@ -1,0 +1,32 @@
+name: CI
+
+# Not on every push: the app builds only on macOS, and those minutes cost ten times as much in a private repository.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install Blood
+        # The installer checks the archive against the release's checksums.
+        run: curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+      - run: ./checks.sh

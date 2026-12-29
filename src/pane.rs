@@ -12,8 +12,8 @@ use rune::{Image, PdfPreview, Pixels, TextEdit, Waker};
 use rune_kit::{SortDir, TableState};
 
 use crate::Done;
-use crate::viewer::{Body, Viewer};
 use crate::core::{Doc, Info, Row, Sort};
+use crate::viewer::{Body, Viewer};
 
 pub type PaneId = u64;
 
@@ -180,7 +180,10 @@ impl Pane {
     /// Waits for a worker.
     pub fn busy(&self) -> bool {
         let body = self.open.as_ref().and_then(|o| o.body.as_ref());
-        self.loading.is_some() || self.arranging || body.is_some_and(|b| b.busy()) || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)
+        self.loading.is_some()
+            || self.arranging
+            || body.is_some_and(|b| b.busy())
+            || self.open.as_ref().and_then(|o| o.pdf.as_ref()).is_some_and(Pdf::waiting)
     }
 
     pub fn wants_arranging(&self) -> bool {

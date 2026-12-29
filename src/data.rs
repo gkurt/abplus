@@ -36,21 +36,76 @@ const IN_DETAIL: usize = 20_000;
 pub fn reads(ext: &str) -> bool {
     matches!(
         ext,
-        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" | "geojson" | "topojson" | "ipynb" | "har" | "webmanifest" | "map" | "avsc" | "tfstate"
-            | "code-workspace" | "gltf" | "babelrc" | "eslintrc" | "prettierrc" | "swcrc"
-            | "yaml" | "yml" | "clang-format" | "clang-tidy"
+        "json"
+            | "jsonc"
+            | "json5"
+            | "jsonl"
+            | "ndjson"
+            | "geojson"
+            | "topojson"
+            | "ipynb"
+            | "har"
+            | "webmanifest"
+            | "map"
+            | "avsc"
+            | "tfstate"
+            | "code-workspace"
+            | "gltf"
+            | "babelrc"
+            | "eslintrc"
+            | "prettierrc"
+            | "swcrc"
+            | "yaml"
+            | "yml"
+            | "clang-format"
+            | "clang-tidy"
             | "toml"
-            | "ini" | "cfg" | "conf" | "cnf" | "config" | "properties" | "env" | "editorconfig" | "gitconfig" | "gitmodules" | "npmrc" | "desktop"
-            | "service" | "inf"
-            | "xml" | "plist" | "entitlements" | "xsd" | "xsl" | "xslt" | "rss" | "atom" | "kml" | "gpx" | "opml" | "csproj" | "xib" | "storyboard"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "cnf"
+            | "config"
+            | "properties"
+            | "env"
+            | "editorconfig"
+            | "gitconfig"
+            | "gitmodules"
+            | "npmrc"
+            | "desktop"
+            | "service"
+            | "inf"
+            | "xml"
+            | "plist"
+            | "entitlements"
+            | "xsd"
+            | "xsl"
+            | "xslt"
+            | "rss"
+            | "atom"
+            | "kml"
+            | "gpx"
+            | "opml"
+            | "csproj"
+            | "xib"
+            | "storyboard"
     )
 }
 
 /// As `reads`, for files that go by their whole name.
 pub fn reads_file(name: &str) -> bool {
     const LOCKS: [&str; 12] = [
-        "Cargo.lock", "poetry.lock", "uv.lock", "pdm.lock", "composer.lock", "flake.lock", "deno.lock", "bun.lock", "Pipfile.lock", "pubspec.lock",
-        "Podfile.lock", "Chart.lock",
+        "Cargo.lock",
+        "poetry.lock",
+        "uv.lock",
+        "pdm.lock",
+        "composer.lock",
+        "flake.lock",
+        "deno.lock",
+        "bun.lock",
+        "Pipfile.lock",
+        "pubspec.lock",
+        "Podfile.lock",
+        "Chart.lock",
     ];
     LOCKS.contains(&name) || name == "Pipfile" || name.starts_with(".env.") || reads(&extension(name))
 }
@@ -139,7 +194,8 @@ impl Data {
                 continue;
             }
             let key = String::from_utf8_lossy(self.key(n));
-            let plain = !key.is_empty() && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+            let plain =
+                !key.is_empty() && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
             if n.attribute() {
                 out += &format!("[\"@{key}\"]");
             } else if plain {
@@ -389,7 +445,12 @@ impl Mistake {
             .take(before + 3)
             .enumerate()
             .map(|(i, l)| {
-                let skip = String::from_utf8_lossy(&l[..l.len().min(column * 4 + 800)]).trim_start_matches('\u{feff}').chars().skip(cut).take(160).collect::<String>();
+                let skip = String::from_utf8_lossy(&l[..l.len().min(column * 4 + 800)])
+                    .trim_start_matches('\u{feff}')
+                    .chars()
+                    .skip(cut)
+                    .take(160)
+                    .collect::<String>();
                 (line + 1 - before + i, skip.replace(['\t', '\r'], " "))
             })
             .collect();
@@ -605,7 +666,13 @@ impl Body for TreeView {
         }
         out = out.child(
             col().key(self.key.clone()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).scroll_margin(ROW).child(
-                col().key("rows").role("tree").label("Keys and values").w_full().py(6.0).px(6.0)
+                col()
+                    .key("rows")
+                    .role("tree")
+                    .label("Keys and values")
+                    .w_full()
+                    .py(6.0)
+                    .px(6.0)
                     .virtual_rows_key_with(
                         self.rows.len(),
                         ROW,
@@ -665,7 +732,9 @@ impl Body for TreeView {
                 .build(k)
         };
         vec![
-            row().key("folding").gap(2.0)
+            row()
+                .key("folding")
+                .gap(2.0)
                 .child(button(&UNFOLD, "Expand all", true).key("expand-all"))
                 .child(button(&FOLD, "Collapse all", false).key("collapse-all")),
         ]
@@ -865,8 +934,17 @@ impl TreeView {
         let picked = self.picked == Some(node);
         let folds = n.count() > 0;
         let open = self.is_open(node);
-        let mut out = row().w_full().h(ROW).pl(4.0 + depth as f32 * INDENT).pr(8.0).gap(8.0).center_y().radius(4.0)
-            .role("treeitem").level(depth as u32 + 1).focusable(false);
+        let mut out = row()
+            .w_full()
+            .h(ROW)
+            .pl(4.0 + depth as f32 * INDENT)
+            .pr(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(4.0)
+            .role("treeitem")
+            .level(depth as u32 + 1)
+            .focusable(false);
         out = if picked { out.fill(ink.picked) } else { out.hover_fill(ink.hover) };
         for level in 0..depth {
             let x = 4.0 + level as f32 * INDENT + 7.0;
@@ -884,8 +962,16 @@ impl TreeView {
             format!("document {}", n.key_at + 1)
         } else if n.in_list() {
             n.key_at.to_string()
-        } else { excerpt(self.data.key(n), &self.needle, 60) };
-        let key = if n.attribute() { format!("@{key}") } else if key.is_empty() { "\"\"".into() } else { key };
+        } else {
+            excerpt(self.data.key(n), &self.needle, 60)
+        };
+        let key = if n.attribute() {
+            format!("@{key}")
+        } else if key.is_empty() {
+            "\"\"".into()
+        } else {
+            key
+        };
         // A file that is a single value has no key.
         if node != self.data.top {
             let colour = if n.in_list() { ink.faint } else { ink.key };
@@ -954,7 +1040,10 @@ impl TreeView {
         let nodes = self.data.nodes();
         let parts = self.data.children(node).take(8).filter(|&i| !nodes[i].holds() && nodes[i].kind() != NodeKind::Null).take(3);
         let none = Needle::new("");
-        parts.map(|i| format!("{}: {}", excerpt(self.data.key(&nodes[i]), &none, 24), excerpt(self.data.value(&nodes[i]), &none, 40))).collect::<Vec<_>>().join("  ")
+        parts
+            .map(|i| format!("{}: {}", excerpt(self.data.key(&nodes[i]), &none, 24), excerpt(self.data.value(&nodes[i]), &none, 40)))
+            .collect::<Vec<_>>()
+            .join("  ")
     }
 
     /// The picked row in full.
@@ -973,7 +1062,11 @@ impl TreeView {
                 .key(format!("copy-{what}"))
         };
         let place = if self.place.is_empty() { "The whole file" } else { &self.place };
-        let head = row().key("detail-head").w_full().gap(6.0).center_y()
+        let head = row()
+            .key("detail-head")
+            .w_full()
+            .gap(6.0)
+            .center_y()
             .child(text(place).key("path").font(k.ty.mono).color(k.c.text_muted).selectable(true).truncate_middle().grow(1.0).min_w(0.0))
             .children((!self.place.is_empty()).then(|| copy("path", "Copy path")))
             .child(copy("value", if n.holds() { "Copy as JSON" } else { "Copy value" }));
@@ -1001,7 +1094,15 @@ impl TreeView {
             let more = format!("The first {} of {} bytes. Copy value takes all of it.", thousands(IN_DETAIL), thousands(bytes.len()));
             list = list.child(text(more).key("more").font(k.ty.text_xsmall).color(k.c.text_muted));
         }
-        col().key("detail").w_full().px(12.0).pt(8.0).pb(10.0).gap(8.0).fill(k.c.page).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+        col()
+            .key("detail")
+            .w_full()
+            .px(12.0)
+            .pt(8.0)
+            .pb(10.0)
+            .gap(8.0)
+            .fill(k.c.page)
+            .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
             .child(head)
             .child(col().key(format!("detail-{node}")).w_full().max_h(180.0).scroll(ScrollSpec::default()).child(list))
     }
@@ -1023,7 +1124,15 @@ impl TreeView {
             );
             if here {
                 let caret = format!("{}^", " ".repeat(m.offset()));
-                code = code.child(row().key("caret").w_full().px(12.0).gap(12.0).child(el().w(digits)).child(text(caret).font(k.ty.mono).color(k.c.danger.icon).nowrap()));
+                code = code.child(
+                    row()
+                        .key("caret")
+                        .w_full()
+                        .px(12.0)
+                        .gap(12.0)
+                        .child(el().w(digits))
+                        .child(text(caret).font(k.ty.mono).color(k.c.danger.icon).nowrap()),
+                );
             }
         }
         let mut buttons = row().key("instead").gap(8.0);
@@ -1037,11 +1146,25 @@ impl TreeView {
         }
         col().key("mistake").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
             col().w_full().items_center().px(24.0).py(32.0).child(
-                col().w_full().max_w(720.0).gap(12.0)
-                    .child(text(format!("{} can't be read as {format}", file_name(&self.path))).key("what").font(k.ty.body_medium).color(k.c.text_base).wrap())
+                col()
+                    .w_full()
+                    .max_w(720.0)
+                    .gap(12.0)
+                    .child(
+                        text(format!("{} can't be read as {format}", file_name(&self.path)))
+                            .key("what")
+                            .font(k.ty.body_medium)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
                     .child(
                         text(format!("Line {}, column {}: {}", thousands(m.line), thousands(m.column), m.why))
-                            .key("why").font(k.ty.text_small).color(k.c.text_base).wrap().selectable(true).role("status"),
+                            .key("why")
+                            .font(k.ty.text_small)
+                            .color(k.c.text_base)
+                            .wrap()
+                            .selectable(true)
+                            .role("status"),
                     )
                     .child(code)
                     .child(buttons),
@@ -1050,17 +1173,11 @@ impl TreeView {
     }
 }
 
-static UNFOLD: Icon = Icon {
-    name: "ab-unfold",
-    view: 16.0,
-    body: r#"<path d="M4.5 6L8 2.5L11.5 6M4.5 10L8 13.5L11.5 10" stroke="currentColor" fill="none"/>"#,
-};
+static UNFOLD: Icon =
+    Icon { name: "ab-unfold", view: 16.0, body: r#"<path d="M4.5 6L8 2.5L11.5 6M4.5 10L8 13.5L11.5 10" stroke="currentColor" fill="none"/>"# };
 
-static FOLD: Icon = Icon {
-    name: "ab-fold",
-    view: 16.0,
-    body: r#"<path d="M4.5 2.5L8 6L11.5 2.5M4.5 13.5L8 10L11.5 13.5" stroke="currentColor" fill="none"/>"#,
-};
+static FOLD: Icon =
+    Icon { name: "ab-fold", view: 16.0, body: r#"<path d="M4.5 2.5L8 6L11.5 2.5M4.5 13.5L8 10L11.5 13.5" stroke="currentColor" fill="none"/>"# };
 
 #[cfg(test)]
 mod tests {
@@ -1177,8 +1294,16 @@ mod tests {
     fn every_sample_is_read() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         for (name, rows) in [
-            ("deploy.yaml", 2), ("settings.toml", 4), ("app.ini", 3), ("sample.env", 3), ("feed.xml", 1), ("info.plist", 8), ("info-text.plist", 8),
-            ("list.json", 2), ("log.jsonl", 2), ("object.json", 2),
+            ("deploy.yaml", 2),
+            ("settings.toml", 4),
+            ("app.ini", 3),
+            ("sample.env", 3),
+            ("feed.xml", 1),
+            ("info.plist", 8),
+            ("info-text.plist", 8),
+            ("list.json", 2),
+            ("log.jsonl", 2),
+            ("object.json", 2),
         ] {
             let doc = Doc::open(Bytes::read(&dir.join(name)).unwrap(), name, 0, Mode::Text).unwrap();
             let d = Data::new(doc, name).unwrap();
@@ -1199,7 +1324,18 @@ mod tests {
             }
             d.copy(0);
         };
-        for name in ["deploy.yaml", "settings.toml", "app.ini", "sample.env", "app.properties", "feed.xml", "info.plist", "info-text.plist", "broken.json", "list.json"] {
+        for name in [
+            "deploy.yaml",
+            "settings.toml",
+            "app.ini",
+            "sample.env",
+            "app.properties",
+            "feed.xml",
+            "info.plist",
+            "info-text.plist",
+            "broken.json",
+            "list.json",
+        ] {
             let whole = std::fs::read(dir.join(name)).unwrap();
             for i in 0..whole.len() {
                 read(whole[..i].to_vec(), name);

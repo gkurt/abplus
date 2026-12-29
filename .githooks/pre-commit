@@ -1,0 +1,14 @@
+#!/bin/sh
+# Formats the staged Rust files. A file with unstaged changes too is refused, so nothing unseen gets in.
+set -eu
+PATH="$HOME/.cargo/bin:$PATH"
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')
+[ -n "$staged" ] || exit 0
+both=$(printf '%s\n' "$staged" | while read -r f; do git diff --quiet -- "$f" || echo "$f"; done)
+if [ -n "$both" ]; then
+  echo "Stage or stash the other changes in these files first:" >&2
+  echo "$both" >&2
+  exit 1
+fi
+cargo fmt
+printf '%s\n' "$staged" | tr '\n' '\0' | xargs -0 git add --

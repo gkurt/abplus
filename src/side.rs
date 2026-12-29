@@ -13,7 +13,7 @@ use crate::icons;
 use crate::load::file_name;
 use crate::view::{notice, panel_button};
 use crate::window::WinId;
-use crate::{Dragged, Done, State};
+use crate::{Done, Dragged, State};
 
 const ROW: f32 = 28.0;
 const ICON: f32 = 16.0;
@@ -41,7 +41,15 @@ impl Look {
     fn new(k: &Kit) -> Look {
         let (muted, accent) = (Color::srgb(0x84848a), Color::srgb(0x009fff));
         let (ink, hover, chosen) = if k.dark { (0xadadb1, 0.10, 0.18) } else { (0x5c5c61, 0.08, 0.14) };
-        Look { dark: k.dark, ink: Color::srgb(ink), muted, guide: muted.alpha(0.25), hover: accent.alpha(hover), chosen: accent.alpha(chosen), accent }
+        Look {
+            dark: k.dark,
+            ink: Color::srgb(ink),
+            muted,
+            guide: muted.alpha(0.25),
+            hover: accent.alpha(hover),
+            chosen: accent.alpha(chosen),
+            accent,
+        }
     }
 
     fn art(&self, art: &'static icons::Art) -> El {
@@ -52,8 +60,17 @@ impl Look {
 /// `inset` is the room that the window's own buttons take. What floats goes in `layer`.
 pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let (files, look) = (&s.win(w).files, Look::new(k));
-    let head = row().key("side-head").w_full().h(crate::tabs::STRIP).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
-    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(place(s, w, look, k, layer));
+    let head =
+        row().key("side-head").w_full().h(crate::tabs::STRIP).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
+    let mut out = col()
+        .key("side")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .fill(k.c.bg_base)
+        .child(head)
+        .child(favorites(s, w, look, k))
+        .child(place(s, w, look, k, layer));
     if let Some(e) = &files.error {
         out = out.child(notice(e, k));
     }
@@ -64,10 +81,22 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
 /// The folder that the tree shows, with a menu of the ones around it.
 fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.win(w).files;
-    let button = row().key("root-name").h(ROW).min_w(0.0).shrink().px(PAD).gap(4.0).center_y().radius(6.0).hover(look.hover)
+    let button = row()
+        .key("root-name")
+        .h(ROW)
+        .min_w(0.0)
+        .shrink()
+        .px(PAD)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover(look.hover)
         .child(text(place_name(&files.root)).key("name").font(k.ty.text_small_medium).color(k.c.text_base).min_w(0.0).truncate_middle())
         .child(icon(&icons::CHEVRON, 10.0).color(look.muted));
-    let mut menu = Menu::new("places").label("Folders").trigger(button).open(files.places)
+    let mut menu = Menu::new("places")
+        .label("Folders")
+        .trigger(button)
+        .open(files.places)
         .on_toggle(move |s: &mut State| s.win_mut(w).files.places ^= true)
         .on_close(move |s: &mut State| s.win_mut(w).files.places = false);
     let mut dirs: Vec<PathBuf> = files.root.ancestors().map(Path::to_owned).collect();
@@ -76,12 +105,13 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     for dir in dirs {
         let here = dir == files.root;
-        menu = menu.item(MenuItem::new(place_name(&dir)).key(id(&dir)).lead(look.art(&icons::FOLDER)).checked(here).on_select(move |s: &mut State| {
-            s.win_mut(w).files.places = false;
-            if !here {
-                s.set_root(w, dir.clone());
-            }
-        }));
+        menu =
+            menu.item(MenuItem::new(place_name(&dir)).key(id(&dir)).lead(look.art(&icons::FOLDER)).checked(here).on_select(move |s: &mut State| {
+                s.win_mut(w).files.places = false;
+                if !here {
+                    s.set_root(w, dir.clone());
+                }
+            }));
     }
     menu = menu.separator().item(MenuItem::new("Choose Folder…").shortcut("⇧⌘O").on_select_tx(move |s: &mut State, tx: &mut Tx| {
         s.win_mut(w).files.places = false;
@@ -90,8 +120,12 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut out = row().key("place").w_full().px(PAD).py(2.0).gap(4.0).center_y().child(menu.build(k, layer)).child(el().grow(1.0));
     if let Some(up) = files.root.parent().map(ToOwned::to_owned) {
         out = out.child(
-            IconButton::new(&UP).variant(IconButtonVariant::Ghost).help("Enclosing folder")
-                .on_press(move |s: &mut State| s.set_root(w, up.clone())).build(k).key("up"),
+            IconButton::new(&UP)
+                .variant(IconButtonVariant::Ghost)
+                .help("Enclosing folder")
+                .on_press(move |s: &mut State| s.set_root(w, up.clone()))
+                .build(k)
+                .key("up"),
         );
     }
     out
@@ -103,8 +137,18 @@ fn place_name(dir: &Path) -> String {
 
 fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let (files, list) = (&s.win(w).files, &s.settings.favorites);
-    let head = row().key("favorites-head").w_full().h(26.0).px(PAD).gap(4.0).center_y().radius(6.0).hover_group()
-        .label("Favorites").role("button").expanded(!files.folded)
+    let head = row()
+        .key("favorites-head")
+        .w_full()
+        .h(26.0)
+        .px(PAD)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover_group()
+        .label("Favorites")
+        .role("button")
+        .expanded(!files.folded)
         .child(text("Favorites").font(k.ty.text_xsmall_medium).color(look.muted))
         .child(chevron(!files.folded, 10.0, look).group_opacity(if files.folded { 1.0 } else { 0.0 }, 1.0))
         .on_press(move |s: &mut State| s.win_mut(w).files.folded ^= true);
@@ -115,7 +159,14 @@ fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     }
     out = out.child(drop_zone(head, w, |_| 0));
     if list.is_empty() {
-        let hint = row().key("favorites-none").w_full().min_h(ROW).px(PAD).py(5.0).center_y().radius(6.0)
+        let hint = row()
+            .key("favorites-none")
+            .w_full()
+            .min_h(ROW)
+            .px(PAD)
+            .py(5.0)
+            .center_y()
+            .radius(6.0)
             .child(text("Drag a file or folder here to keep it").font(k.ty.text_xsmall).color(look.muted).wrap().w_full());
         return out.child(drop_zone(lit(hint), w, |_| 0));
     }
@@ -126,8 +177,13 @@ fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     }
     let height = (list.len() as f32).min(MOST) * ROW;
     out.child(
-        col().key("favorites-list").w_full().h(height).scroll(ScrollSpec::default())
-            .child(drop_zone(rows, w, |y| (y / ROW).round().max(0.0) as usize)).scroll_bar(k),
+        col()
+            .key("favorites-list")
+            .w_full()
+            .h(height)
+            .scroll(ScrollSpec::default())
+            .child(drop_zone(rows, w, |y| (y / ROW).round().max(0.0) as usize))
+            .scroll_bar(k),
     )
 }
 
@@ -168,13 +224,20 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let files = &s.win(w).files;
     let (count, kit) = (files.tree.visible_len(), k.clone());
     let mut out = aria_tree(col().key("files"), Some("Files"), false, files.tree.cursor())
-        .w_full().grow(1.0).min_h(60.0).hover_group_shared("files")
+        .w_full()
+        .grow(1.0)
+        .min_h(60.0)
+        .hover_group_shared("files")
         .on_key(move |s: &mut State, ev, tx| tree_key(s, w, ev, tx));
     if count == 0 && files.is_listed(&files.root) && files.error.is_none() {
         let what = if files.tree.is_filtering() { "No loaded file has this in its name" } else { "This folder is empty" };
         out = out.child(text(what).key("none").font(k.ty.text_xsmall).color(look.muted).wrap().px(PAD * 2.0).py(6.0));
     }
-    let rows = col().key("rows").w_full().px(PAD).pb(PAD)
+    let rows = col()
+        .key("rows")
+        .w_full()
+        .px(PAD)
+        .pb(PAD)
         .virtual_rows(
             count,
             ROW,
@@ -183,7 +246,12 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
         )
         .virtual_rows_version(files.tree.visible_version());
     out.child(
-        col().key("viewport").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default())
+        col()
+            .key("viewport")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
             .on_layout_tx(move |s: &mut State, r, tx| s.win_mut(w).files.tree.update_viewport(r[3], ROW, tx))
             .child(rows)
             .scroll_bar(k),
@@ -253,8 +321,17 @@ fn star(path: &Path, on: bool, look: Look) -> El {
     let what = if on { "Remove from Favorites" } else { "Add to Favorites" };
     let to = path.to_owned();
     let glyph = if on { &rune_kit::glyphs::STAR_FILLED } else { &rune_kit::glyphs::STAR };
-    row().key("star").size(22.0, 22.0).center().radius(5.0).hover(look.hover).group_opacity(0.0, 1.0).focusable(false)
-        .label(what).role("button").help(what)
+    row()
+        .key("star")
+        .size(22.0, 22.0)
+        .center()
+        .radius(5.0)
+        .hover(look.hover)
+        .group_opacity(0.0, 1.0)
+        .focusable(false)
+        .label(what)
+        .role("button")
+        .help(what)
         .child(icon(glyph, 14.0).color(look.muted))
         .on_press(move |s: &mut State| s.star(&to))
 }
@@ -262,11 +339,11 @@ fn star(path: &Path, on: bool, look: Look) -> El {
 /// What rows in both lists do: they can be dragged, and have a menu.
 fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, favorite: bool) -> El {
     let (drag, menu) = (path.to_owned(), path.to_owned());
-    e.on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone()))))
-        .drag_preview_label(name)
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _| {
+    e.on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone())))).drag_preview_label(name).on_secondary_press(
+        move |s: &mut State, at: PointerPress, _| {
             s.win_mut(w).files.menu = Some(RowMenu { path: menu.clone(), kind, favorite, at });
-        })
+        },
+    )
 }
 
 fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
@@ -278,12 +355,14 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
         })
     };
     let starred = s.settings.favorites.contains(&m.path);
-    let mut menu = context_menu("row-menu", el(), Some(m.at)).label("File actions").focus_return("files").on_close(move |s: &mut State| s.win_mut(w).files.menu = None);
+    let mut menu = context_menu("row-menu", el(), Some(m.at))
+        .label("File actions")
+        .focus_return("files")
+        .on_close(move |s: &mut State| s.win_mut(w).files.menu = None);
     menu = match m.kind {
-        Kind::File => menu
-            .item(item("Open", |s, w, p, _| s.open_row(w, p, false)))
-            .item(item("Open in New Tab", |s, w, p, _| s.load_in_tab(w, p)))
-            .separator(),
+        Kind::File => {
+            menu.item(item("Open", |s, w, p, _| s.open_row(w, p, false))).item(item("Open in New Tab", |s, w, p, _| s.load_in_tab(w, p))).separator()
+        }
         Kind::Folder => menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned()))).separator(),
         Kind::Missing => menu,
     };
@@ -304,10 +383,24 @@ fn row_menu(s: &State, w: WinId, m: &RowMenu, k: &Kit) -> Vec<El> {
 
 fn foot(s: &State, w: WinId, k: &Kit) -> El {
     let win = s.win(w);
-    let gear = IconButton::new(&GEAR).variant(IconButtonVariant::Ghost).help("Settings").pressed(win.settings_open).on_press(move |s: &mut State| s.toggle_settings(w));
-    row().key("side-foot").w_full().padding(PAD).gap(PAD).center_y()
+    let gear = IconButton::new(&GEAR)
+        .variant(IconButtonVariant::Ghost)
+        .help("Settings")
+        .pressed(win.settings_open)
+        .on_press(move |s: &mut State| s.toggle_settings(w));
+    row()
+        .key("side-foot")
+        .w_full()
+        .padding(PAD)
+        .gap(PAD)
+        .center_y()
         .child(
-            TextInput::new(&win.files.filter).placeholder("Filter files").leading_icon(&rune_kit::glyphs::SEARCH).leading_icon_size(14.0).clear_button().width(None)
+            TextInput::new(&win.files.filter)
+                .placeholder("Filter files")
+                .leading_icon(&rune_kit::glyphs::SEARCH)
+                .leading_icon_size(14.0)
+                .clear_button()
+                .width(None)
                 .on_edit(move |s: &mut State| &mut s.win_mut(w).files.filter)
                 .on_change(move |s: &mut State, tx| s.filter_files(w, tx))
                 .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| {
@@ -318,7 +411,10 @@ fn foot(s: &State, w: WinId, k: &Kit) -> El {
                     }
                     clear
                 })
-                .build(k).grow(1.0).min_w(0.0).key("file-filter"),
+                .build(k)
+                .grow(1.0)
+                .min_w(0.0)
+                .key("file-filter"),
         )
         .child(gear.build(k).key("settings"))
 }
@@ -331,7 +427,9 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
         TreeKey::Ignored => return false,
         TreeKey::Open(id) => s.open_row(w, Path::new(&id), ev.mods.cmd),
         TreeKey::Handled => {
-            if let Some((id, false)) = before && files.tree.is_expanded(&id) {
+            if let Some((id, false)) = before
+                && files.tree.is_expanded(&id)
+            {
                 s.unfold(w, Path::new(&id));
             }
         }
@@ -395,8 +493,11 @@ impl State {
     }
 }
 
-static UP: Icon =
-    Icon { name: "ab-up", view: 16.0, body: r#"<path d="M8 13V3.5M3.75 7.5L8 3.25L12.25 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"# };
+static UP: Icon = Icon {
+    name: "ab-up",
+    view: 16.0,
+    body: r#"<path d="M8 13V3.5M3.75 7.5L8 3.25L12.25 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 
 static GEAR: Icon = Icon {
     name: "ab-gear",

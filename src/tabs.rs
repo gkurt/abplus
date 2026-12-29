@@ -32,11 +32,17 @@ pub fn strip(s: &State, w: WinId, width: f32, inset: f32, k: &Kit) -> El {
         let at = ((x + (each + GAP) / 2.0) / (each + GAP)).max(0.0) as usize;
         at.min(s.win(w).tabs.len())
     };
-    let tabs = tabs
-        .child(mark(end, k))
-        .child(IconButton::new(&PLUS).help("New tab").on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
+    let tabs =
+        tabs.child(mark(end, k)).child(IconButton::new(&PLUS).help("New tab").on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
     // The room after the tabs takes drops too.
-    let lane = row().key("lane").grow(1.0).min_w(0.0).h_full().center_y().clip_rounded(0.0).child(tabs)
+    let lane = row()
+        .key("lane")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .center_y()
+        .clip_rounded(0.0)
+        .child(tabs)
         .accepts_payload(|_: &State, p| p.is::<Dragged>())
         .on_payload_hover(move |s: &mut State, h, _| {
             let at = h.point().filter(|_| h.phase() != PayloadHoverPhase::Leave).map(|p| place(s, p.x));
@@ -78,7 +84,17 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
     let active = s.win(w).active == id;
     let name = title(s, t);
     let ink = if active { k.c.text_base } else { k.c.text_muted };
-    let mut chip = row().key(format!("tab-{id}")).role("tab").label(name.clone()).w(width).h(TAB_H).pl(10.0).pr(4.0).gap(4.0).center_y().radius(7.0)
+    let mut chip = row()
+        .key(format!("tab-{id}"))
+        .role("tab")
+        .label(name.clone())
+        .w(width)
+        .h(TAB_H)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(4.0)
+        .center_y()
+        .radius(7.0)
         .hover_group()
         .child(text(name.clone()).font(k.ty.text_small).color(ink).grow(1.0).min_w(0.0).truncate_middle());
     if width > 70.0 || active {
@@ -105,11 +121,7 @@ fn dragged_out(s: &mut State, tab: TabId, how: PayloadDragOutcome, tx: &mut Tx) 
     }
 }
 
-static PLUS: rune::Icon = rune::Icon {
-    name: "ab-plus",
-    view: 16.0,
-    body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"#,
-};
+static PLUS: rune::Icon = rune::Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
 
 /// The strip above what the window shows.
 pub fn with_strip(strip: El, body: El) -> El {

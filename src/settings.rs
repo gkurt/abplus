@@ -37,7 +37,17 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Theme::System, hidden: false, panel: true, panel_width: 240.0, root: None, viewers: BTreeMap::new(), open_in: BTreeMap::new(), favorites: Vec::new(), before: BTreeMap::new() }
+        Settings {
+            theme: Theme::System,
+            hidden: false,
+            panel: true,
+            panel_width: 240.0,
+            root: None,
+            viewers: BTreeMap::new(),
+            open_in: BTreeMap::new(),
+            favorites: Vec::new(),
+            before: BTreeMap::new(),
+        }
     }
 }
 
@@ -134,11 +144,7 @@ pub const GROUPS: &[Group] = &[
         in_all: true,
     },
     Group { name: "Documents", extensions: &["pdf", "md", "txt", "log", "docx", "odt", "rtf"], in_all: true },
-    Group {
-        name: "Pictures",
-        extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"],
-        in_all: true,
-    },
+    Group { name: "Pictures", extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"], in_all: true },
     Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },
     Group { name: "Archives", extensions: &["zip", "tar", "tgz", "gz", "zst", "xz"], in_all: true },
     Group {
@@ -166,7 +172,10 @@ pub fn defaults() -> Defaults {
         let c = CString::new(ext).ok()?;
         let mut out = [0 as c_char; 2048];
         // SAFETY: `ab_default_app` writes a terminated string of at most `len` bytes.
-        unsafe { ab_default_app(c.as_ptr(), out.as_mut_ptr(), out.len()).then(|| PathBuf::from(CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned())) }
+        unsafe {
+            ab_default_app(c.as_ptr(), out.as_mut_ptr(), out.len())
+                .then(|| PathBuf::from(CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned()))
+        }
     };
     GROUPS.iter().flat_map(|g| g.extensions).filter_map(|e| Some((e.to_string(), one(e)?))).collect()
 }
@@ -243,7 +252,8 @@ mod tests {
 
     #[test]
     fn settings_survive_a_round_trip() {
-        let mut s = Settings { theme: Theme::Dark, hidden: true, panel: false, panel_width: 300.0, root: Some("/tmp/a=b".into()), ..Default::default() };
+        let mut s =
+            Settings { theme: Theme::Dark, hidden: true, panel: false, panel_width: 300.0, root: Some("/tmp/a=b".into()), ..Default::default() };
         s.before.insert("csv".into(), "/Applications/Some App.app".into());
         s.viewers.insert("json".into(), Viewer::Code);
         s.viewers.insert(String::new(), Viewer::Text);

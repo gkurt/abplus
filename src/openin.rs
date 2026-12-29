@@ -99,7 +99,8 @@ const DATABASES: &[&str] = &[
     "org.jkiss.dbeaver.core.product",
     "io.beekeeperstudio.desktop",
 ];
-const DOCUMENTS: &[&str] = &["com.microsoft.Word", "com.apple.iWork.Pages", "com.apple.Pages", "org.libreoffice", "asc.onlyoffice.ONLYOFFICE", "com.apple.TextEdit"];
+const DOCUMENTS: &[&str] =
+    &["com.microsoft.Word", "com.apple.iWork.Pages", "com.apple.Pages", "org.libreoffice", "asc.onlyoffice.ONLYOFFICE", "com.apple.TextEdit"];
 const SLIDES: &[&str] = &["com.apple.iWork.Keynote", "com.apple.Keynote", "com.microsoft.Powerpoint", "org.libreoffice"];
 const ARCHIVES: &[&str] = &["com.apple.archiveutility", "com.aone.keka", "cx.c3.theunarchiver", "com.macitbetter.betterzip"];
 
@@ -159,8 +160,11 @@ fn popular(name: &str, text: bool) -> Vec<&'static [&'static str]> {
         "sqlite" | "sqlite3" | "db" | "db3" | "duckdb" => vec![DATABASES],
         "sql" => vec![EDITORS, DATABASES],
         "zip" | "tar" | "tgz" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" => vec![ARCHIVES],
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "icns" | "heic" | "heif" | "avif" | "tiff" | "tif" | "psd" | "jxl" => vec![PICTURES, BROWSERS],
-        "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi" | "mpg" | "mpeg" | "mp3" | "m4a" | "wav" | "aac" | "flac" | "aiff" | "aif" | "ogg" | "opus" | "caf" => vec![PLAYERS],
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "icns" | "heic" | "heif" | "avif" | "tiff" | "tif" | "psd" | "jxl" => {
+            vec![PICTURES, BROWSERS]
+        }
+        "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi" | "mpg" | "mpeg" | "mp3" | "m4a" | "wav" | "aac" | "flac" | "aiff" | "aif" | "ogg"
+        | "opus" | "caf" => vec![PLAYERS],
         // MPEG transport streams share their extension with TypeScript.
         "ts" | "mts" if !text => vec![PLAYERS],
         _ if text => vec![EDITORS],
@@ -198,7 +202,13 @@ fn parse(text: &str) -> Vec<Raw> {
 /// Whether an app is where people keep their apps, and not a part of another app or a copy in a build folder.
 fn is_installed(path: &Path) -> bool {
     let nested = path.parent().is_some_and(|p| p.ancestors().any(|a| a.extension() == Some(OsStr::new("app"))));
-    let places = ["/Applications", "/System/Applications", "/System/Cryptexes", "/System/Volumes/Preboot/Cryptexes", "/System/Library/CoreServices/Applications"];
+    let places = [
+        "/Applications",
+        "/System/Applications",
+        "/System/Cryptexes",
+        "/System/Volumes/Preboot/Cryptexes",
+        "/System/Library/CoreServices/Applications",
+    ];
     !nested && (places.iter().any(|p| path.starts_with(p)) || path.starts_with(crate::files::home().join("Applications")))
 }
 
@@ -277,7 +287,15 @@ unsafe extern "C" {
     fn ab_apps(file: *const c_char, ids: *const *const c_char, id_count: usize, paths: *const *const c_char, path_count: usize) -> *mut c_char;
     fn ab_app_icon(app: *const c_char, rgba: *mut u8, side: usize) -> bool;
     #[allow(clippy::too_many_arguments)]
-    fn ab_open_in(app: *const c_char, path: *const c_char, folder: bool, args: *const *const c_char, count: usize, done: extern "C" fn(*mut c_void, *const c_char), context: *mut c_void);
+    fn ab_open_in(
+        app: *const c_char,
+        path: *const c_char,
+        folder: bool,
+        args: *const *const c_char,
+        count: usize,
+        done: extern "C" fn(*mut c_void, *const c_char),
+        context: *mut c_void,
+    );
     fn ab_reveal(path: *const c_char);
     fn free(p: *mut c_void);
 }
@@ -546,7 +564,9 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
     for t in &found.terminals {
         let (id, path) = (t.raw.id.clone(), t.raw.path.clone());
         menu = menu.item(
-            MenuItem::new(&t.raw.name).key(path.to_string_lossy()).lead(picture(&t.icon))
+            MenuItem::new(&t.raw.name)
+                .key(path.to_string_lossy())
+                .lead(picture(&t.icon))
                 .on_select(move |s: &mut State| terminal_with(s, pane, &id, path.clone())),
         );
     }
@@ -555,7 +575,8 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
         .item(MenuItem::new("Reveal in Finder").key("finder").lead(picture(&found.finder)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
         .item(MenuItem::new("Other…").key("other").lead(el().size(ICON, ICON)).on_select_tx(move |s: &mut State, tx| choose(s, pane, tx)))
         .item(
-            MenuItem::new("Copy Path").key("copy-path")
+            MenuItem::new("Copy Path")
+                .key("copy-path")
                 .lead(el().size(ICON, ICON).center().child(icon(k.glyph.copy, 14.0).color(k.c.icon_muted)))
                 .on_select_tx(move |s: &mut State, tx| {
                     if let Some(o) = open(s, pane) {
@@ -563,7 +584,12 @@ pub fn button(s: &State, pane: PaneId, width: f32, k: &Kit, layer: &mut Vec<El>)
                     }
                 }),
         );
-    let arrow = IconButton::new(k.glyph.chevron_down).variant(IconButtonVariant::Ghost).width(20.0).help("Open in another app").build(k).key(format!("open-in-arrow-{pane}"));
+    let arrow = IconButton::new(k.glyph.chevron_down)
+        .variant(IconButtonVariant::Ghost)
+        .width(20.0)
+        .help("Open in another app")
+        .build(k)
+        .key(format!("open-in-arrow-{pane}"));
     let arrow = menu.trigger(arrow).build(k, layer);
     // Two buttons on the face of one.
     let face = ButtonSkin::for_variant(k, ButtonVariant::Neutral);
@@ -665,7 +691,13 @@ mod tests {
             let text = ["csv", "tsv", "json", "jsonl", "md", "rs", "svg", "yaml", "html"].contains(&&*extension(&file_name(&f)));
             let started = std::time::Instant::now();
             let (apps, terminals) = look_up(&f, text, None);
-            println!("{} ({:?}): {:?}\n    in {:?}", file_name(&f), started.elapsed(), apps.iter().map(|a| format!("{}{}", a.name, if a.flag == 'd' { "*" } else { "" })).collect::<Vec<_>>(), names(&terminals));
+            println!(
+                "{} ({:?}): {:?}\n    in {:?}",
+                file_name(&f),
+                started.elapsed(),
+                apps.iter().map(|a| format!("{}{}", a.name, if a.flag == 'd' { "*" } else { "" })).collect::<Vec<_>>(),
+                names(&terminals)
+            );
             assert!(terminals.iter().any(|t| t.id == "com.apple.Terminal"));
         }
         assert_eq!(app_icon(Path::new(FINDER)).size(), (32, 32));

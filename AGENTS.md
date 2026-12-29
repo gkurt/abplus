@@ -1,0 +1,78 @@
+# AGENTS.md
+
+This file provides guidance to AI agents when working with code in this repository.
+
+## Commands
+
+```bash
+./checks.sh         # Everything: format check, lints, Blood tests, Rust tests
+./checks.sh fix     # The same, after formatting and applying lint fixes
+./bundle.sh         # Builds dist/AB+.app
+(cd core && blood test)
+cargo test --release
+```
+
+Before finishing, run `./checks.sh fix`. The formatter and linters own all mechanical style rules. Fix the code; don't
+disable rules. `git config core.hooksPath .githooks` turns on the pre-commit hook, once for each clone.
+
+To see the app without a window, build with `--features tooling` and pass Rune's flags before `--`:
+
+```bash
+cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
+```
+
+`--script steps.json --frames 200` clicks and types. Rows of the file tree have the file's full path as their key.
+
+## Project Structure
+
+- `core/`: the Blood library that reads files. `abi.blood` holds the C functions, `open.blood` recognises formats.
+- `src/core.rs`: binds that library, which `build.rs` compiles.
+- `src/main.rs`: `State`, which every window shares, and the menus.
+- `src/window.rs`, `src/tabs.rs`, `src/pane.rs`: windows, tabs, and one open file.
+- `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
+- `src/code.rs`, `src/data.rs`, `src/web.rs`, `src/media.rs`: those viewers. `src/view.rs` draws the rest.
+- `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
+- `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `src/*.m`: Objective-C for what only macOS's own frameworks can do.
+- `samples/`: a small file for each format. Tests read them, so don't reformat them.
+
+## Architecture
+
+A worker reads a file through the core and picks a viewer (`load.rs`). The result reaches the window's thread as a `Done`
+message. Tables and lines stay in the core, and the window asks for the rows it shows.
+
+- Blood is a static library behind a C ABI because its Rune bindings were Linux only.
+- Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.
+- Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
+- Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.
+
+## Testing on someone's Mac
+
+- `ABP_SETTINGS=file` keeps a test run away from the real settings.
+- Never press the default-app buttons in a test: they change the Mac's real defaults.
+
+## Coding Conventions
+
+- Prefer colocation.
+- Avoid verbose code comments; write self-explanatory code. Comments are acceptable for:
+  - Explaining complex logic, workarounds, or decisions
+  - Documenting public APIs (functions, classes, modules)
+  - TODO/FIXME notes
+  - When the user specifically asks for comments
+- Prefer early returns and guard clauses over nested conditionals.
+- Check for existing utilities before creating new ones. Avoid duplication.
+- Remove dead and commented-out code; don't preserve old APIs unless asked.
+- Line endings are LF, on every OS.
+- When moving or relocating code, don't leave a re-export behind for backwards compatibility. Update every importer to point at the new location and delete the old definition, so there is a single source of truth.
+- UI text is in simple English and says what happened.
+
+## Commits
+
+Commit after each milestone: once a coherent step works and `./checks.sh` passes, commit it before starting the next one.
+Don't save everything for a single commit at the end.
+
+Prefer committing on the currently checked out branch, unless specified otherwise.
+
+## Documentation
+
+When changing what users see, update README.md and AGENTS.md in the same change. Documentation must not go stale.

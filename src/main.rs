@@ -41,16 +41,44 @@ use crate::window::{TabId, Win, WinId};
 
 /// What a worker has finished.
 pub enum Done {
-    Loaded { pane: PaneId, ticket: u64, path: PathBuf, result: Result<Loaded, String> },
-    Arranged { pane: PaneId, ticket: u64, shown: Result<usize, String> },
-    Page { pane: PaneId, version: u64, index: usize, page: Option<PageImage> },
-    Listed { win: WinId, dir: PathBuf, hidden: bool, result: Result<Vec<(String, bool)>, String> },
+    Loaded {
+        pane: PaneId,
+        ticket: u64,
+        path: PathBuf,
+        result: Result<Loaded, String>,
+    },
+    Arranged {
+        pane: PaneId,
+        ticket: u64,
+        shown: Result<usize, String>,
+    },
+    Page {
+        pane: PaneId,
+        version: u64,
+        index: usize,
+        page: Option<PageImage>,
+    },
+    Listed {
+        win: WinId,
+        dir: PathBuf,
+        hidden: bool,
+        result: Result<Vec<(String, bool)>, String>,
+    },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
     Defaults(Defaults),
-    DefaultsSet { failed: Vec<(String, String)>, now: Defaults },
-    Apps { key: String, found: openin::Found },
-    OpenedIn { pane: PaneId, result: Result<(), String> },
+    DefaultsSet {
+        failed: Vec<(String, String)>,
+        now: Defaults,
+    },
+    Apps {
+        key: String,
+        found: openin::Found,
+    },
+    OpenedIn {
+        pane: PaneId,
+        result: Result<(), String>,
+    },
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -330,7 +358,9 @@ impl State {
             }
             Done::Listed { win, dir, hidden, result } => {
                 self.listing -= 1;
-                if hidden == self.settings.hidden && let Some(next) = self.win_mut(win).files.arrived(dir, result) {
+                if hidden == self.settings.hidden
+                    && let Some(next) = self.win_mut(win).files.arrived(dir, result)
+                {
                     self.list(win, next);
                 }
             }
@@ -367,11 +397,25 @@ impl State {
         let version = next_version();
         let body = l.make.map(|m| m(waker.clone()));
         // Laying out more than this at once would be slow, so it is shown as text.
-        let markdown = (l.viewer == Viewer::Reader && l.doc.file().len() < 1 << 20)
-            .then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
+        let markdown = (l.viewer == Viewer::Reader && l.doc.file().len() < 1 << 20).then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
         let shown = l.info.total;
         let pdf = l.pdf.map(|p| Pdf::new(p, version, send, waker, id));
-        let open = Open { path, doc: l.doc, info: l.info, shown, image, pdf, size: l.size, markdown, viewer: l.viewer, choices: l.choices, body, on_screen: false, blocks: RefCell::default(), version };
+        let open = Open {
+            path,
+            doc: l.doc,
+            info: l.info,
+            shown,
+            image,
+            pdf,
+            size: l.size,
+            markdown,
+            viewer: l.viewer,
+            choices: l.choices,
+            body,
+            on_screen: false,
+            blocks: RefCell::default(),
+            version,
+        };
         pane.table = view::table_state(&open);
         pane.open = Some(open);
         pane.filter = TextEdit::new("");
@@ -620,9 +664,11 @@ fn main() {
         setup: Some(|s: &mut State, waker: Waker| {
             // The first window can close before the others, and its own waker does nothing then.
             let waker: Waker = match APP.get().cloned() {
-                Some(app) => Arc::new(move || app.update(|s, _| {
-                    s.absorb();
-                })),
+                Some(app) => Arc::new(move || {
+                    app.update(|s, _| {
+                        s.absorb();
+                    })
+                }),
                 None => waker,
             };
             s.images = ImageCache::new(waker.clone());
@@ -643,56 +689,56 @@ fn main() {
     let app = App::new(spec);
     let _ = APP.set(app.handle());
     app.on_open_files(|s, files, _| {
-            for f in files {
-                s.load_in_tab(s.front, f);
-            }
-            s.raise(s.front);
-        })
-        .on_focus(on_focus)
-        // The app goes on while another window is open.
-        .keep_running()
-        .on_close(window::on_close)
-        .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
-        .on_placement(window::on_placement)
-        .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {
-            let w = here(s, tx);
-            s.toggle_settings(w);
-        }))
-        .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, None, tx)))
-        .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
-        .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
-            let w = here(s, tx);
-            s.choose(w, tx);
-        }))
-        .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
-            let w = here(s, tx);
-            s.choose_folder(w, tx);
-        }))
-        .menu_item(menu("File", "Open in Last App", "cmd+shift+e", |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Open Folder in Terminal", "cmd+ctrl+t", |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
-        .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
-            let w = here(s, tx);
-            s.step(w, 1);
-        }))
-        .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
-            let w = here(s, tx);
-            s.step(w, -1);
-        }))
-        .menu_item(menu("File", "Close Tab", "cmd+w", |s, tx| {
-            let w = here(s, tx);
-            s.close_tab(w, s.win(w).active);
-        }))
-        .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| {
-            let w = here(s, tx);
-            s.close_pane(s.focused(w));
-        }))
-        .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, _| s.toggle_panel()))
-        .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
-        .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
-        .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
-            let tab = s.win(here(s, tx)).active;
-            s.open_window(Some(tab), None, tx);
-        }))
-        .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
-        .run();
+        for f in files {
+            s.load_in_tab(s.front, f);
+        }
+        s.raise(s.front);
+    })
+    .on_focus(on_focus)
+    // The app goes on while another window is open.
+    .keep_running()
+    .on_close(window::on_close)
+    .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
+    .on_placement(window::on_placement)
+    .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {
+        let w = here(s, tx);
+        s.toggle_settings(w);
+    }))
+    .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, None, tx)))
+    .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
+    .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
+        let w = here(s, tx);
+        s.choose(w, tx);
+    }))
+    .menu_item(menu("File", "Open Folder…", "cmd+shift+o", |s, tx| {
+        let w = here(s, tx);
+        s.choose_folder(w, tx);
+    }))
+    .menu_item(menu("File", "Open in Last App", "cmd+shift+e", |s, tx| openin::open_last(s, s.focused(here(s, tx)))))
+    .menu_item(menu("File", "Open Folder in Terminal", "cmd+ctrl+t", |s, tx| openin::open_terminal(s, s.focused(here(s, tx)))))
+    .menu_item(menu("File", "Next File in Folder", "cmd+]", |s, tx| {
+        let w = here(s, tx);
+        s.step(w, 1);
+    }))
+    .menu_item(menu("File", "Previous File in Folder", "cmd+[", |s, tx| {
+        let w = here(s, tx);
+        s.step(w, -1);
+    }))
+    .menu_item(menu("File", "Close Tab", "cmd+w", |s, tx| {
+        let w = here(s, tx);
+        s.close_tab(w, s.win(w).active);
+    }))
+    .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| {
+        let w = here(s, tx);
+        s.close_pane(s.focused(w));
+    }))
+    .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, _| s.toggle_panel()))
+    .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
+    .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
+    .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
+        let tab = s.win(here(s, tx)).active;
+        s.open_window(Some(tab), None, tx);
+    }))
+    .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
+    .run();
 }

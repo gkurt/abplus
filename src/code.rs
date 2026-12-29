@@ -87,7 +87,13 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             colour_rest(s, text.clone(), colours.clone(), lang, send.clone(), waker.clone());
         }
         let mut code = Code {
-            text, title, note, widest, long, colours, working,
+            text,
+            title,
+            note,
+            widest,
+            long,
+            colours,
+            working,
             folds: found.into(),
             closed: BTreeSet::new(),
             rows: Rc::new([]),
@@ -101,7 +107,9 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             search: 0,
             searching: false,
             go: None,
-            send, receive, waker,
+            send,
+            receive,
+            waker,
         };
         code.list();
         Box::new(code)
@@ -312,7 +320,10 @@ impl Code {
                 TextHighlight::new(range, look.faint_mark).pad(0.0).radius(2.0)
             }
         });
-        let mut code = words(&self.text.all[r.start as usize..r.end as usize]).key("code").font(look.mono).color(look.ink)
+        let mut code = words(&self.text.all[r.start as usize..r.end as usize])
+            .key("code")
+            .font(look.mono)
+            .color(look.ink)
             .color_spans_shared(spans)
             .text_highlights(marks)
             .selectable(true);
@@ -335,22 +346,33 @@ impl Code {
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut State| on(s, id, |c| c.toggle(line)));
         }
-        let mut out = row().w_full().pr(12.0).items_start()
-            .child(row().key("gutter").w(look.gutter).shrink_by(0.0).pl(8.0).sticky_left(0.0).fill(look.page).unselectable().child(number).child(arrow))
+        let mut out = row()
+            .w_full()
+            .pr(12.0)
+            .items_start()
+            .child(
+                row().key("gutter").w(look.gutter).shrink_by(0.0).pl(8.0).sticky_left(0.0).fill(look.page).unselectable().child(number).child(arrow),
+            )
             .child(code);
         let last = self.rows.get(i + 1).is_none_or(|n| n.line != r.line);
         if closed && last {
             let line = r.line;
             let hidden = self.fold(line).map_or(0, |f| f.last - f.line);
             out = out.child(
-                row().key("more").h(LINE).ml(6.0).px(6.0).shrink_by(0.0).center_y().unselectable().child(
-                    row().px(6.0).h(14.0).radius(4.0).fill(look.chip).center().child(words("…").font(look.mono).color(look.ink)),
-                )
-                .role("button")
-                .label(format!("Show {} hidden", count(hidden as usize, "line")))
-                .help(format!("Show {} hidden", count(hidden as usize, "line")))
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| on(s, id, |c| c.toggle(line))),
+                row()
+                    .key("more")
+                    .h(LINE)
+                    .ml(6.0)
+                    .px(6.0)
+                    .shrink_by(0.0)
+                    .center_y()
+                    .unselectable()
+                    .child(row().px(6.0).h(14.0).radius(4.0).fill(look.chip).center().child(words("…").font(look.mono).color(look.ink)))
+                    .role("button")
+                    .label(format!("Show {} hidden", count(hidden as usize, "line")))
+                    .help(format!("Show {} hidden", count(hidden as usize, "line")))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut State| on(s, id, |c| c.toggle(line))),
             );
         }
         out
@@ -407,7 +429,10 @@ impl Body for Code {
         };
         let (keys, rows) = (self.rows.clone(), self.rows.clone());
         let columns = if self.wrap { self.columns() } else { usize::MAX };
-        let mut list = col().key("rows").py(8.0).selection_group(true)
+        let mut list = col()
+            .key("rows")
+            .py(8.0)
+            .selection_group(true)
             .virtual_rows(
                 self.rows.len(),
                 LINE,
@@ -429,10 +454,17 @@ impl Body for Code {
         let mut place = place.key("lines").w_full().grow(1.0).min_h(0.0).scroll_margin_sides([40.0, 40.0, 40.0, self.gutter() + 20.0]).child(list);
         place = place.on_layout(move |s: &mut State, r| on(s, id, |c| c.sized(r[2], c.advance)));
         // Laid out only for its width: a hundred characters.
-        let ruler = words("0".repeat(100)).key("ruler").font(k.ty.mono).absolute(0.0, 0.0).opacity(0.0).unselectable()
+        let ruler = words("0".repeat(100))
+            .key("ruler")
+            .font(k.ty.mono)
+            .absolute(0.0, 0.0)
+            .opacity(0.0)
+            .unselectable()
             .on_layout(move |s: &mut State, r| on(s, id, |c| c.sized(c.width, r[2] / 100.0)));
         out = out.child(place).child(ruler);
-        if let Some((go, m)) = self.go.zip(self.matches.get(self.at)) && let Some(row) = self.row_at(m.0) {
+        if let Some((go, m)) = self.go.zip(self.matches.get(self.at))
+            && let Some(row) = self.row_at(m.0)
+        {
             // Only handlers can scroll, and this one runs as soon as it is drawn.
             out = out.child(el().key(format!("go-{go}")).size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
                 tx.scroll_center_highlight_unless_visible_in_instant(format!("panel-{id}"), row.clone(), "match");
@@ -452,7 +484,8 @@ impl Body for Code {
                 "No matches".into()
             } else {
                 format!("{} of {}{}", thousands(self.at + 1), thousands(n), if n == MAX_MATCHES { "+" } else { "" })
-            } + "  ·  " + &out;
+            } + "  ·  "
+                + &out;
         }
         out
     }
@@ -538,8 +571,10 @@ impl Code {
     }
 }
 
-static RIGHT: Icon = Icon { name: "ab-fold-right", view: 16.0, body: r#"<path d="M6 4L10 8L6 12" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
-static DOWN: Icon = Icon { name: "ab-fold-down", view: 16.0, body: r#"<path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
+static RIGHT: Icon =
+    Icon { name: "ab-fold-right", view: 16.0, body: r#"<path d="M6 4L10 8L6 12" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
+static DOWN: Icon =
+    Icon { name: "ab-fold-down", view: 16.0, body: r#"<path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" fill="none"/>"# };
 static FOLD_ALL: Icon = Icon {
     name: "ab-fold-all",
     view: 16.0,
@@ -572,9 +607,28 @@ mod tests {
         let long = (0..text.count()).any(|i| text.range(i).len() > LONG);
         let (send, receive) = channel();
         let mut code = Code {
-            text, folds, colours, long, send, receive,
-            title: text::title(lang, name), note: String::new(), widest: 0, working: false, closed: BTreeSet::new(), rows: Rc::new([]), version: 0,
-            wrap: false, width: 1000.0, advance: 7.2, needle: String::new(), matches: Vec::new(), at: 0, search: 0, searching: false, go: None,
+            text,
+            folds,
+            colours,
+            long,
+            send,
+            receive,
+            title: text::title(lang, name),
+            note: String::new(),
+            widest: 0,
+            working: false,
+            closed: BTreeSet::new(),
+            rows: Rc::new([]),
+            version: 0,
+            wrap: false,
+            width: 1000.0,
+            advance: 7.2,
+            needle: String::new(),
+            matches: Vec::new(),
+            at: 0,
+            search: 0,
+            searching: false,
+            go: None,
             waker: Arc::new(|| {}),
         };
         code.list();
@@ -592,9 +646,26 @@ mod tests {
     #[test]
     fn languages_come_from_names() {
         for (name, title) in [
-            ("a.rs", "Rust"), ("Makefile", "Makefile"), ("Dockerfile", "Dockerfile"), ("dockerfile.dev", "Dockerfile"), (".zshrc", "Shell"),
-            ("a.TSX", "TSX"), ("page.html", "HTML"), ("k.yml", "YAML"), ("Cargo.lock", "TOML"), ("a.cpp", "C++"), ("text.svg", "SVG"),
-            (".gitignore", "Ignore list"), ("main.blood", "Blood"), ("setup.cfg", "INI"), ("a.py", "Python"), ("a.sh", "Shell"), ("a.cs", "C#"), ("a.h", "C header"), ("a.pl", "Perl"), ("a.m", "Objective-C"),
+            ("a.rs", "Rust"),
+            ("Makefile", "Makefile"),
+            ("Dockerfile", "Dockerfile"),
+            ("dockerfile.dev", "Dockerfile"),
+            (".zshrc", "Shell"),
+            ("a.TSX", "TSX"),
+            ("page.html", "HTML"),
+            ("k.yml", "YAML"),
+            ("Cargo.lock", "TOML"),
+            ("a.cpp", "C++"),
+            ("text.svg", "SVG"),
+            (".gitignore", "Ignore list"),
+            ("main.blood", "Blood"),
+            ("setup.cfg", "INI"),
+            ("a.py", "Python"),
+            ("a.sh", "Shell"),
+            ("a.cs", "C#"),
+            ("a.h", "C header"),
+            ("a.pl", "Perl"),
+            ("a.m", "Objective-C"),
         ] {
             assert_eq!(text::language(name).map(|l| text::title(l, name)).as_deref(), Some(title), "{name}");
         }
@@ -696,7 +767,11 @@ mod tests {
     #[ignore = "timing"]
     fn speed() {
         let rust = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
-        for (name, src) in [("a.rs", rust.repeat(400)), ("min.js", "function a(b,c){return b+\"x\"+c[1]};".repeat(100_000)), ("a.py", "def f(a):\n    return 'x'\n".repeat(200_000))] {
+        for (name, src) in [
+            ("a.rs", rust.repeat(400)),
+            ("min.js", "function a(b,c){return b+\"x\"+c[1]};".repeat(100_000)),
+            ("a.py", "def f(a):\n    return 'x'\n".repeat(200_000)),
+        ] {
             let t = Instant::now();
             let mut c = read(name, &src);
             let all = t.elapsed();
@@ -708,7 +783,12 @@ mod tests {
             let list = t.elapsed();
             let t = Instant::now();
             let n = find(&c.text.all, "return").len();
-            println!("{name}: {} bytes, {} lines, all {all:?}, folds {fold:?}, list {list:?}, find {:?} ({n})", src.len(), c.text.count(), t.elapsed());
+            println!(
+                "{name}: {} bytes, {} lines, all {all:?}, folds {fold:?}, list {list:?}, find {:?} ({n})",
+                src.len(),
+                c.text.count(),
+                t.elapsed()
+            );
         }
     }
 }
