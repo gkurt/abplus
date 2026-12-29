@@ -46,7 +46,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
-  `hex.rs` bytes, and `grid.rs` cells, which `sheet.rs` holds.
+  `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
+- `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
+  `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
@@ -100,6 +102,11 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   itself, and only for owners on github.com whose repositories are in the open list.
 - `view::actions` has the buttons for the selected file. They are in the strip of tabs, and in the panel's toolbar when full screen hides the
   strip.
+- The picture editor is a web view with scripts of our own, so nothing of a file may reach it but the picture itself. Its policy is in
+  `edit/picture.m`. It talks to the app with requests to `abplus-edit://picture/app/…`, which `Inbox::hear` checks.
+- The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
+  original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
+- Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.
 - Rune sends Cmd-Z, Cmd-C and Cmd-V to a view only through the Edit menu, which needs the app in front.
 - `files::list` says which folders are empty from their link count, and never opens them. Don't look into the folders of the home folder,

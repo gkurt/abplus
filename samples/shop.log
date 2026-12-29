@@ -1,0 +1,108 @@
+2026-12-29 14:00:02,423 DEBUG [shop.cache] hit key=cart:7489 ttl=491
+2026-12-29 14:00:03,938 WARN  [shop.http] Slow answer path="/orders/7579" ms=3150 user=7579
+2026-12-29 14:00:26,443 INFO  [shop.http] GET https://shop.example.com/orders/1964 status=200 ms=31 user=1964
+2026-12-29 14:00:33,055 INFO  [shop.http] GET https://shop.example.com/orders/3828 status=200 ms=16 user=3828
+2026-12-29 14:00:35,786 INFO  [shop.http] GET https://shop.example.com/orders/1420 status=200 ms=85 user=1420
+2026-12-29 14:00:50,575 INFO  [shop.http] GET https://shop.example.com/orders/4169 status=200 ms=24 user=4169
+2026-12-29 14:00:53,913 INFO  [shop.http] GET https://shop.example.com/orders/7101 status=200 ms=14 user=7101
+2026-12-29 14:01:10,679 DEBUG [shop.cache] hit key=cart:7355 ttl=519
+2026-12-29 14:01:13,255 DEBUG [shop.cache] hit key=cart:5587 ttl=92
+2026-12-29 14:01:39,290 INFO  [shop.http] GET https://shop.example.com/orders/9972 status=200 ms=41 user=9972
+2026-12-29 14:01:39,355 DEBUG [shop.cache] hit key=cart:6107 ttl=521
+2026-12-29 14:01:41,309 INFO  [shop.http] GET https://shop.example.com/orders/5721 status=200 ms=58 user=5721
+2026-12-29 14:01:46,712 DEBUG [shop.cache] hit key=cart:5254 ttl=45
+2026-12-29 14:01:47,473 INFO  [shop.http] GET https://shop.example.com/orders/5594 status=200 ms=69 user=5594
+2026-12-29 14:01:54,357 INFO  [shop.http] GET https://shop.example.com/orders/6617 status=200 ms=21 user=6617
+2026-12-29 14:02:47,517 DEBUG [shop.cache] hit key=cart:7763 ttl=208
+2026-12-29 14:02:56,588 INFO  [shop.http] GET https://shop.example.com/orders/4009 status=200 ms=48 user=4009
+2026-12-29 14:03:01,741 INFO  [shop.http] GET https://shop.example.com/orders/4255 status=200 ms=44 user=4255
+2026-12-29 14:03:02,700 WARN  [shop.http] Slow answer path="/orders/4749" ms=2036 user=4749
+2026-12-29 14:03:15,739 INFO  [shop.http] GET https://shop.example.com/orders/4889 status=200 ms=18 user=4889
+2026-12-29 14:03:19,358 DEBUG [shop.cache] hit key=cart:8520 ttl=27
+2026-12-29 14:03:19,752 INFO  [shop.http] GET https://shop.example.com/orders/5680 status=200 ms=89 user=5680
+2026-12-29 14:03:48,692 ERROR [shop.db] Can't save order 5734: connection lost
+Traceback (most recent call last):
+  File "/srv/shop/db.py", line 88, in save
+    self.conn.execute(sql, row)
+  File "/srv/shop/pool.py", line 31, in execute
+    raise ConnectionError(self.host)
+ConnectionError: db-2.internal
+2026-12-29 14:03:52,185 DEBUG [shop.cache] hit key=cart:7724 ttl=80
+2026-12-29 14:03:55,311 DEBUG [shop.cache] hit key=cart:8276 ttl=300
+2026-12-29 14:03:56,631 INFO  [shop.http] GET https://shop.example.com/orders/3603 status=200 ms=45 user=3603
+2026-12-29 14:04:04,292 INFO  [shop.http] GET https://shop.example.com/orders/8451 status=200 ms=24 user=8451
+2026-12-29 14:04:08,381 INFO  [shop.http] GET https://shop.example.com/orders/5756 status=200 ms=76 user=5756
+2026-12-29 14:04:09,301 INFO  [shop.http] GET https://shop.example.com/orders/7946 status=200 ms=29 user=7946
+2026-12-29 14:04:10,386 WARN  [shop.http] Slow answer path="/orders/3763" ms=3339 user=3763
+2026-12-29 14:04:20,552 DEBUG [shop.cache] hit key=cart:1669 ttl=560
+2026-12-29 14:04:26,624 DEBUG [shop.cache] hit key=cart:1582 ttl=126
+2026-12-29 14:04:42,832 DEBUG [shop.cache] hit key=cart:7706 ttl=206
+2026-12-29 14:04:48,679 DEBUG [shop.cache] hit key=cart:7727 ttl=504
+2026-12-29 14:04:49,017 INFO  [shop.http] GET https://shop.example.com/orders/5072 status=200 ms=85 user=5072
+2026-12-29 14:05:08,826 INFO  [shop.http] GET https://shop.example.com/orders/9168 status=200 ms=27 user=9168
+2026-12-29 14:05:09,115 DEBUG [shop.cache] hit key=cart:4971 ttl=539
+2026-12-29 14:05:11,215 DEBUG [shop.cache] hit key=cart:5287 ttl=146
+2026-12-29 14:05:14,752 INFO  [shop.http] GET https://shop.example.com/orders/6153 status=200 ms=75 user=6153
+2026-12-29 14:05:15,871 INFO  [shop.http] GET https://shop.example.com/orders/1663 status=200 ms=66 user=1663
+2026-12-29 14:05:20,282 INFO  [shop.http] GET https://shop.example.com/orders/3710 status=200 ms=46 user=3710
+2026-12-29 14:05:23,443 INFO  [shop.http] GET https://shop.example.com/orders/6161 status=200 ms=56 user=6161
+2026-12-29 14:05:30,201 INFO  [shop.http] GET https://shop.example.com/orders/5395 status=200 ms=46 user=5395
+2026-12-29 14:05:53,253 INFO  [shop.http] GET https://shop.example.com/orders/2218 status=200 ms=38 user=2218
+2026-12-29 14:06:22,631 INFO  [shop.http] GET https://shop.example.com/orders/1729 status=200 ms=53 user=1729
+2026-12-29 14:06:43,262 DEBUG [shop.cache] hit key=cart:5414 ttl=62
+2026-12-29 14:07:01,630 INFO  [shop.http] GET https://shop.example.com/orders/8611 status=200 ms=75 user=8611
+2026-12-29 14:07:07,381 INFO  [shop.http] GET https://shop.example.com/orders/7397 status=200 ms=30 user=7397
+2026-12-29 14:07:21,777 DEBUG [shop.cache] hit key=cart:3568 ttl=14
+2026-12-29 14:07:30,251 DEBUG [shop.cache] hit key=cart:7484 ttl=391
+2026-12-29 14:07:49,176 INFO  [shop.http] GET https://shop.example.com/orders/4304 status=200 ms=23 user=4304
+2026-12-29 14:07:59,194 DEBUG [shop.cache] hit key=cart:8725 ttl=540
+2026-12-29 14:08:04,407 WARN  [shop.http] Slow answer path="/orders/2850" ms=2902 user=2850
+2026-12-29 14:08:11,812 DEBUG [shop.cache] hit key=cart:3273 ttl=43
+2026-12-29 14:08:15,865 INFO  [shop.http] GET https://shop.example.com/orders/9568 status=200 ms=4 user=9568
+2026-12-29 14:08:19,036 DEBUG [shop.cache] hit key=cart:2224 ttl=88
+2026-12-29 14:08:47,976 INFO  [shop.http] GET https://shop.example.com/orders/4364 status=200 ms=42 user=4364
+2026-12-29 14:08:52,405 INFO  [shop.http] GET https://shop.example.com/orders/7554 status=200 ms=15 user=7554
+2026-12-29 14:08:53,128 INFO  [shop.http] GET https://shop.example.com/orders/6994 status=200 ms=68 user=6994
+2026-12-29 14:10:03,226 INFO  [shop.http] GET https://shop.example.com/orders/8278 status=200 ms=11 user=8278
+2026-12-29 14:10:12,140 INFO  [shop.http] GET https://shop.example.com/orders/5952 status=200 ms=64 user=5952
+2026-12-29 14:10:17,081 INFO  [shop.http] GET https://shop.example.com/orders/3742 status=200 ms=50 user=3742
+2026-12-29 14:10:35,745 DEBUG [shop.cache] hit key=cart:3446 ttl=335
+2026-12-29 14:10:41,880 DEBUG [shop.cache] hit key=cart:9877 ttl=5
+2026-12-29 14:10:53,037 ERROR [shop.db] Can't save order 6108: connection lost
+Traceback (most recent call last):
+  File "/srv/shop/db.py", line 88, in save
+    self.conn.execute(sql, row)
+  File "/srv/shop/pool.py", line 31, in execute
+    raise ConnectionError(self.host)
+ConnectionError: db-2.internal
+2026-12-29 14:10:54,197 DEBUG [shop.cache] hit key=cart:8933 ttl=539
+2026-12-29 14:10:54,906 DEBUG [shop.cache] hit key=cart:5807 ttl=366
+2026-12-29 14:10:57,249 DEBUG [shop.cache] hit key=cart:1027 ttl=55
+2026-12-29 14:11:05,712 DEBUG [shop.cache] hit key=cart:8651 ttl=582
+2026-12-29 14:11:08,995 INFO  [shop.http] GET https://shop.example.com/orders/8221 status=200 ms=81 user=8221
+2026-12-29 14:11:17,644 INFO  [shop.http] GET https://shop.example.com/orders/5123 status=200 ms=79 user=5123
+2026-12-29 14:11:21,691 INFO  [shop.http] GET https://shop.example.com/orders/3183 status=200 ms=58 user=3183
+2026-12-29 14:11:22,467 DEBUG [shop.cache] hit key=cart:3910 ttl=293
+2026-12-29 14:11:43,364 INFO  [shop.http] GET https://shop.example.com/orders/6741 status=200 ms=89 user=6741
+2026-12-29 14:11:52,092 WARN  [shop.http] Slow answer path="/orders/7595" ms=3544 user=7595
+2026-12-29 14:12:16,858 DEBUG [shop.cache] hit key=cart:7093 ttl=335
+2026-12-29 14:12:18,585 INFO  [shop.http] GET https://shop.example.com/orders/1329 status=200 ms=70 user=1329
+2026-12-29 14:12:45,438 INFO  [shop.http] GET https://shop.example.com/orders/6882 status=200 ms=15 user=6882
+2026-12-29 14:12:46,991 INFO  [shop.http] GET https://shop.example.com/orders/9114 status=200 ms=87 user=9114
+2026-12-29 14:12:54,668 INFO  [shop.http] GET https://shop.example.com/orders/2914 status=200 ms=25 user=2914
+2026-12-29 14:13:04,156 INFO  [shop.http] GET https://shop.example.com/orders/4640 status=200 ms=82 user=4640
+2026-12-29 14:13:18,061 INFO  [shop.http] GET https://shop.example.com/orders/7653 status=200 ms=79 user=7653
+2026-12-29 14:13:20,500 INFO  [shop.http] GET https://shop.example.com/orders/4622 status=200 ms=42 user=4622
+2026-12-29 14:13:24,625 INFO  [shop.http] GET https://shop.example.com/orders/9801 status=200 ms=83 user=9801
+2026-12-29 14:13:31,415 INFO  [shop.http] GET https://shop.example.com/orders/7557 status=200 ms=67 user=7557
+2026-12-29 14:13:36,023 INFO  [shop.http] GET https://shop.example.com/orders/5649 status=200 ms=59 user=5649
+2026-12-29 14:13:40,795 ERROR [shop.db] Can't save order 4012: connection lost
+Traceback (most recent call last):
+  File "/srv/shop/db.py", line 88, in save
+    self.conn.execute(sql, row)
+  File "/srv/shop/pool.py", line 31, in execute
+    raise ConnectionError(self.host)
+ConnectionError: db-2.internal
+2026-12-29 14:14:01,286 INFO  [shop.http] GET https://shop.example.com/orders/6968 status=200 ms=54 user=6968
+2026-12-29 14:14:28,441 INFO  [shop.http] GET https://shop.example.com/orders/3556 status=200 ms=68 user=3556
+2026-12-29 14:14:29,072 INFO  [shop.http] GET https://shop.example.com/orders/6691 status=200 ms=80 user=6691

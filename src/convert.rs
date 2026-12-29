@@ -12,7 +12,7 @@ mod page;
 pub mod paper;
 mod table;
 pub mod tree;
-mod webp;
+pub mod webp;
 
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int};
 use std::os::unix::ffi::OsStrExt;

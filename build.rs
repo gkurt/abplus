@@ -32,6 +32,7 @@ fn main() {
     build_objc(&out, "web", &["AppKit", "Network", "PDFKit", "WebKit"]);
     build_objc(&out, "model", &["AppKit", "ModelIO", "QuartzCore", "SceneKit"]);
     build_objc(&out, "convert", &["AppKit", "AVFoundation", "AudioToolbox", "CoreText", "ImageIO", "PDFKit", "UniformTypeIdentifiers"]);
+    build_objc(&out, "edit/picture", &["AppKit", "ImageIO", "UniformTypeIdentifiers", "WebKit"]);
     for library in ["compression", "sqlite3", "z"] {
         println!("cargo:rustc-link-lib={library}");
     }
@@ -42,6 +43,7 @@ fn main() {
 /// Compiles `src/{name}.m` and links it with the frameworks it uses.
 fn build_objc(out: &Path, name: &str, frameworks: &[&str]) {
     let source = format!("src/{name}.m");
+    let name = name.replace('/', "-");
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed=src/meshopt.h");
     let (object, library) = (out.join(format!("{name}.o")), out.join(format!("lib{name}.a")));

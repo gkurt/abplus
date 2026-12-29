@@ -142,7 +142,7 @@ abp --convert types page.html                # what it can become
 
 ## Editing
 
-Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code or a table in CSV or TSV. Press it again to go back to
+Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code, a table in CSV or TSV or a picture. Press it again to go back to
 looking. Nothing moves when you do: text, code and bytes look the same in both, at the same place and with the same folds. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
 
 **Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
@@ -158,6 +158,29 @@ looking. Nothing moves when you do: text, code and bytes look the same in both, 
 
 Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
 file and its permissions stay, too. Tables can have up to 200 MB.
+
+**Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can be drawn on, cropped, rotated, flipped and resized. The tools are those of
+[drawzee](https://github.com/gkurt/drawzee): pens, a highlighter, arrows, shapes, text, counters, stamps, blur, a spotlight, a magnifier,
+other pictures and an eraser. Hold a button with a corner mark for the tools behind it. What is drawn can be moved and changed until the
+picture is rotated, flipped or resized, which makes it part of the picture. Undo brings it back.
+
+| Keys | |
+| --- | --- |
+| V, P, H, A, R, O, T, M, E | Select, pen, highlighter, arrow, rectangle, ellipse, text, blur, eraser. Tooltips show the others |
+| X, then Return or Esc | Crop, or not |
+| Cmd-L, Cmd-R | Rotate left or right |
+| Shift-H, Shift-V | Flip horizontally or vertically |
+| I | Resize |
+| 1 to 7, `[` and `]` | The colours, a smaller and a larger line |
+| Pinch, or Cmd with the wheel; Cmd-plus and Cmd-minus | Zoom |
+| 0, Cmd-0 | The whole picture, its actual size |
+| Two fingers, the wheel, or Space and a drag | Move the view |
+
+Saving keeps the format, the colour profile, the resolution, transparency and facts such as the date and the place. Pixels that were not
+drawn on keep their exact values in PNG, TIFF, BMP and opaque WebP files. JPEG and HEIC are compressed again, except when a photo is
+only rotated or flipped, which changes no pixels. WebP is written without loss, so the file can get larger, and a GIF has up to 256
+colours. Drawing on a photo leaves out its HDR and depth data. Pictures of up to 64 megapixels can be edited. Animations, files with
+many pages, RAW, Photoshop, AVIF, CMYK and HDR pictures can't, but a copy as PNG can.
 
 **Bytes** of any file up to 64 MB can be edited with "Edit bytes" in the list of viewers, or with the pencil in the **Hex** viewer. Type hex
 digits, or click the characters on the right (or press Tab) and type text. Typing changes bytes in place. Turn on "Insert" to add and remove
@@ -421,3 +444,6 @@ The app is signed for development, not notarized, so macOS warns about it on oth
 
 The file icons and the look of the file tree come from [Pierre's trees](https://trees.software), under the Apache License 2.0. See
 `icon/PIERRE-LICENSE.md` for the licence and what was changed.
+
+The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), under the MIT License. `src/draw/page/LICENSES.txt` has its
+licence, and those of the libraries and the font that come with it.
