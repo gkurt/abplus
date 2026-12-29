@@ -1,0 +1,885 @@
+/// Word files as HTML that flows: a sheet for each section, as wide as its page. Pages themselves are not worked out, so
+/// headers come once above a section and footers and notes once below it.
+namespace viewcore
+
+/// Settings, of a paragraph or its text, are elements that are asked in order, the nearest first.
+pub struct WordStyles {
+    priv part: u64
+    priv by_id: Map<str, u64>
+    priv paragraph: str
+    priv table: str
+}
+
+pub struct Numbering {
+    priv part: u64
+    /// `num` and `abstractNum` elements by id.
+    priv nums: Map<str, u64>
+    priv bases: Map<str, u64>
+    /// The numbers reached at each level, by the id of the list they count in.
+    priv counts: Map<str, Vec<u64>>
+    priv started: Set<str>
+}
+
+pub struct Word {
+    priv main: u64
+    priv styles: WordStyles
+    priv numbers: Numbering
+    priv look: Look
+    priv footnotes: Option<u64>
+    priv endnotes: Option<u64>
+    /// Notes met so far, as the note's part and element.
+    priv notes: Vec<At>
+    /// The width of the text, in points.
+    priv room: f64
+    /// How many text boxes this is in.
+    priv boxes: u64
+}
+
+/// Word counts lengths in twentieths of a point.
+priv const TWIP: f64 = 20.0
+
+pub fn open_word(file: [u8]) -> Out fails { OfficeError } {
+    let p = Pkg.open(file)?
+    let o = Out.new()
+    let main = p.load(p.main("word/document.xml"))?
+    let theme = p.try_load(p.linked(main, "theme"))
+    // Without these parts the main one is read for them, which finds nothing.
+    let styles = WordStyles.read(p, p.try_load(p.linked(main, "styles")) ?? main)
+    let numbers = Numbering.read(p, p.try_load(p.linked(main, "numbering")) ?? main)
+    let (footnotes, endnotes) = (p.try_load(p.linked(main, "footnotes")), p.try_load(p.linked(main, "endnotes")))
+    let more: Vec<str> = []
+    p.parts[main].rels.for_each({ (_id: str, r: Rel) -> () =>
+        if !r.outside && (r.kind == "header" || r.kind == "footer" || r.kind == "chart") { more.push(r.target.clone()) }
+    })
+    for m in more { let _ = p.try_load(m) }
+    let d = Word { main, styles: move styles, numbers: move numbers, look: Look.read(p, theme), footnotes, endnotes, notes: [], room: 468.0, boxes: 0 }
+    let x = p.parts[main].xml
+    let body = x.kid(x.root(), "body")
+    if body == 0 { fail OfficeError.Bad("it has no text part") }
+
+    // A section's settings come at its end: in its last paragraph, or at the end of the document.
+    let blocks = x.kids(body)
+    let from = 0u64
+    for i in 0..blocks.len() {
+        let mark = if x.is(blocks[i], "sectPr") { blocks[i] } else { x.path(blocks[i], ["pPr", "sectPr"]) }
+        let last = i + 1 == blocks.len()
+        if mark == 0 && !last { continue }
+        section(p, mut d, mut o, blocks.view_of()[from..i + 1], mark, last)
+        from = i + 1
+        if o.full() && !last { o.note = "Only the first part is shown, the document is very long."; break }
+    }
+    if blocks.len() == 0 { section(p, mut d, mut o, blocks, 0, true) }
+    o.end_page("", "", false)
+    o
+}
+
+pub fn WordStyles.read(p: Pkg, part: u64) -> WordStyles {
+    let s = WordStyles { part, by_id: Map.new(), paragraph: "", table: "" }
+    let x = p.parts[part].xml
+    for e in x.kids(x.root()) {
+        if !x.is(e, "style") { continue }
+        let id = x.attr(e, "styleId")
+        if is_true(x.attr(e, "default")) {
+            if x.attr(e, "type") == "paragraph" { s.paragraph = id.clone() }
+            if x.attr(e, "type") == "table" { s.table = id.clone() }
+        }
+        s.by_id.insert(id, e)
+    }
+    s
+}
+
+/// The style and those it is based on, the nearest first.
+priv fn style_chain(p: Pkg, d: Word, id: str) -> Vec<At> {
+    let out: Vec<At> = []
+    let s = d.styles
+    let x = p.parts[s.part].xml
+    let now = id.clone()
+    while out.len() < 20 {
+        let .Some(e) = s.by_id.lookup(now) else { break }
+        out.push(At { part: s.part, el: e })
+        now = val(x, e, "basedOn")
+    }
+    out
+}
+
+/// The `w:val` of the child called `name`.
+priv fn val(x: Xml, e: u64, name: str) -> str { let c = x.kid(e, name); if c == 0 { "" } else { x.attr(c, "val") } }
+
+priv fn defaults(p: Pkg, d: Word, which: str) -> At {
+    let s = d.styles
+    let x = p.parts[s.part].xml
+    At { part: s.part, el: x.path(x.root(), ["docDefaults", "${which}Default", which.clone()]) }
+}
+
+/// The `name` child of each element that has one.
+priv fn each_kid(p: Pkg, from: [At], name: str) -> Vec<At> {
+    let out: Vec<At> = []
+    for a in from {
+        let e = p.parts[a.part].xml.kid(a.el, name)
+        if e != 0 { out.push(At { part: a.part, el: e }) }
+    }
+    out
+}
+
+/// The first `name` child, and whether there is one.
+priv fn nearest(p: Pkg, from: [At], name: str) -> At { first_with(p, from, [name.clone()]) }
+
+priv fn nearest_val(p: Pkg, from: [At], name: str) -> str {
+    let a = nearest(p, from, name)
+    if a.el == 0 { "" } else { p.parts[a.part].xml.attr(a.el, "val") }
+}
+
+/// An attribute of the `name` children. Each may have only some of them.
+priv fn nearest_attr(p: Pkg, from: [At], name: str, attr: str) -> str {
+    for a in from {
+        let x = p.parts[a.part].xml
+        let e = x.kid(a.el, name)
+        if x.raw(e, attr) is .Some(_) { return x.attr(e, attr) }
+    }
+    ""
+}
+
+priv fn twips(s: str) -> Option<f64> {
+    if s == "" { return .None }
+    let .Some(n) = amount(std.bytes.of_str(s)) else { return .None }
+    let points = if s.ends_with("pt") { n } else if s.ends_with("cm") { n * 28.35 } else if s.ends_with("mm") { n * 2.835 } else if s.ends_with("in") { n * 72.0 } else { n / TWIP }
+    .Some(std.f64.clamp(points, -2000.0, 5000.0))
+}
+
+/// A switch in the nearest place that has it.
+priv fn switched(p: Pkg, from: [At], name: str) -> bool {
+    let a = nearest(p, from, name)
+    a.el != 0 && is_on(p.parts[a.part].xml.attr(a.el, "val"))
+}
+
+// Sections ---------------------------------------------------------------------------------------
+
+priv fn section(p: Pkg, mut d: Word, mut o: Out, blocks: [u64], pr: u64, last: bool) {
+    let x = p.parts[d.main].xml
+    let (size, edge) = (x.kid(pr, "pgSz"), x.kid(pr, "pgMar"))
+    let wide = std.f64.clamp(twips(x.attr(size, "w")) ?? 612.0, 72.0, 3000.0)
+    let left = std.f64.clamp(twips(x.attr(edge, "left")) ?? 72.0, 0.0, wide * 0.4)
+    let right = std.f64.clamp(twips(x.attr(edge, "right")) ?? 72.0, 0.0, wide * 0.4)
+    let top = std.f64.clamp(magnitude(twips(x.attr(edge, "top")) ?? 72.0), 0.0, 300.0)
+    let bottom = std.f64.clamp(magnitude(twips(x.attr(edge, "bottom")) ?? 72.0), 0.0, 300.0)
+    let tall = std.f64.clamp(twips(x.attr(size, "h")) ?? 792.0, 72.0, 3000.0)
+    d.room = wide - left - right
+    if o.width == 0.0 { o.width = wide; o.height = tall }
+    // On a narrow panel the margins give way first.
+    o.put("<div class='sheet ${o.class("width:${dec(wide)}pt;padding:${dec(top)}pt min(${dec(right)}pt,8vw) ${dec(bottom)}pt min(${dec(left)}pt,8vw);")}'>")
+    running(p, mut d, mut o, pr, "headerReference", "head")
+    let columns = std.f64.clamp(x.num(x.kid(pr, "cols"), "num") ?? 1.0, 1.0, 8.0)
+    if columns > 1.0 { o.open("div", "columns:${dec(columns)};column-gap:${dec(std.f64.clamp(twips(x.attr(x.kid(pr, "cols"), "space")) ?? 36.0, 0.0, 200.0))}pt;") }
+    for b in blocks { block(p, mut d, mut o, At { part: d.main, el: b }, []) }
+    if columns > 1.0 { o.put("</div>") }
+    if last { notes(p, mut d, mut o) }
+    running(p, mut d, mut o, pr, "footerReference", "foot")
+    o.put("</div>")
+}
+
+/// The header or footer that all pages have, or the one of the first page.
+priv fn running(p: Pkg, mut d: Word, mut o: Out, pr: u64, name: str, class: str) {
+    let x = p.parts[d.main].xml
+    let found = ""
+    let kind = if is_on_kid(x, pr, "titlePg") { "first" } else { "default" }
+    for want in [kind, "default"] {
+        for r in x.kids(pr) {
+            if found == "" && x.is(r, name) && x.attr(r, "type") == want { found = p.target(d.main, x.attr(r, "r:id")) ?? "" }
+        }
+        let .Some(part) = part_at(p, found) else { found = ""; continue }
+        let y = p.parts[part].xml
+        // One without text or pictures would only leave a gap.
+        if y.deep(y.root(), "t") == 0 && y.deep(y.root(), "drawing") == 0 && y.deep(y.root(), "pict") == 0 { found = ""; continue }
+        o.put("<div class=${class}>")
+        for b in y.kids(y.root()) { block(p, mut d, mut o, At { part, el: b }, []) }
+        o.put("</div>")
+        return
+    }
+}
+
+priv fn is_on_kid(x: Xml, e: u64, name: str) -> bool { let c = x.kid(e, name); c != 0 && is_on(x.attr(c, "val")) }
+
+/// The footnotes and endnotes that the text pointed to.
+priv fn notes(p: Pkg, mut d: Word, mut o: Out) {
+    if d.notes.len() == 0 { return }
+    o.put("<div class=notes>")
+    let i = 0u64
+    // A note can point to another one.
+    while i < d.notes.len() && i < 20_000 && !o.full() {
+        let n = d.notes[i]
+        i += 1
+        o.put("<div class=note id=n${i}><a href='#r${i}' class=b>${i}</a><div>")
+        for b in p.parts[n.part].xml.kids(n.el) { block(p, mut d, mut o, At { part: n.part, el: b }, []) }
+        o.put("</div></div>")
+    }
+    o.put("</div>")
+}
+
+// Blocks -----------------------------------------------------------------------------------------
+
+/// A paragraph, a table, or something that holds them. `around` are the settings of the table it is in.
+priv fn block(p: Pkg, mut d: Word, mut o: Out, at: At, around: [At]) {
+    if o.full() { return }
+    let x = p.parts[at.part].xml
+    match std.text.from_utf8_lossy(x.name(at.el)) {
+        "p" => paragraph(p, mut d, mut o, at, around)
+        "tbl" => word_table(p, mut d, mut o, at)
+        "sdt" => { for b in x.kids(x.kid(at.el, "sdtContent")) { block(p, mut d, mut o, At { part: at.part, el: b }, around) } }
+        "ins" | "moveTo" | "customXml" | "smartTag" => { for b in x.kids(at.el) { block(p, mut d, mut o, At { part: at.part, el: b }, around) } }
+        "oMathPara" => { o.put("<div class='p math'>"); o.text(math_text(x, at.el)); o.put("</div>") }
+        "altChunk" => o.put("<div class=box>A document inside this one, which isn't shown</div>")
+        _ => {}
+    }
+}
+
+/// The settings of a paragraph, the nearest first: its own, its list's, its style's, the table's, the document's.
+priv fn paragraph_settings(p: Pkg, d: Word, pr: At, styles: [At], list: At, around: [At]) -> Vec<At> {
+    let out: Vec<At> = [pr]
+    if list.el != 0 && p.parts[pr.part].xml.kid(pr.el, "numPr") != 0 { for a in each_kid(p, [list], "pPr") { out.push(a) } }
+    let own = each_kid(p, styles, "pPr")
+    for a in own { out.push(a) }
+    if list.el != 0 && p.parts[pr.part].xml.kid(pr.el, "numPr") == 0 { for a in each_kid(p, [list], "pPr") { out.push(a) } }
+    for a in each_kid(p, around, "pPr") { out.push(a) }
+    let base = defaults(p, d, "pPr")
+    if base.el != 0 { out.push(base) }
+    out
+}
+
+priv fn paragraph(p: Pkg, mut d: Word, mut o: Out, at: At, around: [At]) {
+    let x = p.parts[at.part].xml
+    let pr = x.kid(at.el, "pPr")
+    let id = val(x, pr, "pStyle")
+    if id == "" { id = d.styles.paragraph.clone() }
+    let styles = style_chain(p, d, id)
+    let numbered = nearest(p, with_first(At { part: at.part, el: pr }, each_kid(p, styles, "pPr")), "numPr")
+    let (num, level) = list_place(p, numbered, d, id)
+    let list = if num == "" { NO_AT } else { list_level(p, d, num, level) }
+    let set = paragraph_settings(p, d, At { part: at.part, el: pr }, styles, list, around)
+    let base = with_last(each_kid(p, styles, "rPr"), each_kid(p, around, "rPr"), defaults(p, d, "rPr"))
+
+    let heading = if d.boxes > 0 { 0 } else { heading_level(p, d, set, styles) }
+    let tag = if heading > 0 { "h${heading}" } else { "div" }
+    let css = paragraph_css(p, d, set, base)
+    // Paragraphs of one style can say that nothing goes between them.
+    let next = x.next(at.el)
+    if switched(p, set, "contextualSpacing") && next != 0 && x.is(next, "p") && val(x, x.kid(next, "pPr"), "pStyle") == val(x, pr, "pStyle") { css.push("margin-bottom:0;") }
+    let own_mark = x.kid(pr, "rPr")
+    if own_mark != 0 && x.first(at.el) == pr && x.next(pr) == 0 {
+        // An empty line is as high as its mark.
+        if twice_points(p, with_first(At { part: at.part, el: own_mark }, base)) is .Some(n) { css.push("font-size:${dec(n)}pt;") }
+    }
+    if switched(p, set, "pageBreakBefore") { o.put("<hr class=page>") }
+    if heading > 0 { o.open(tag, css) } else { o.put("<div class='p ${o.class(css)}'>") }
+    if list.el != 0 { list_mark(p, mut d, mut o, num, level, list, set, with_first(At { part: at.part, el: own_mark }, base)) }
+    let before = o.html.len()
+    let field = Field { depth: 0, code: false }
+    inline(p, mut d, mut o, at.part, at.el, base, mut field, set)
+    if o.html.len() == before { o.put("<br>") }
+    o.put("</${tag}>")
+}
+
+priv fn with_last(a: [At], b: [At], c: At) -> Vec<At> {
+    let out: Vec<At> = []
+    for v in a { out.push(v) }
+    for v in b { out.push(v) }
+    if c.el != 0 { out.push(c) }
+    out
+}
+
+priv fn heading_level(p: Pkg, d: Word, set: [At], styles: [At]) -> u64 {
+    let v = nearest_val(p, set, "outlineLvl")
+    if v != "" { let n = whole(v); if n < 6 { return n + 1 } else { return 0 } }
+    for s in styles {
+        let name = std.text.ascii_lower_str(val(p.parts[s.part].xml, s.el, "name"))
+        if name == "title" { return 1 }
+        if name.starts_with("heading ") && name.len() == 9 { let n = whole(name[8..].clone()); if n >= 1 && n <= 9 { return std.num.min(n, 6) } }
+    }
+    0
+}
+
+/// `w:sz` counts half points.
+priv fn twice_points(p: Pkg, from: [At]) -> Option<f64> {
+    let v = nearest_val(p, from, "sz")
+    if v == "" { return .None }
+    let .Some(n) = amount(std.bytes.of_str(v)) else { return .None }
+    .Some(std.f64.clamp(n / 2.0, 1.0, 1600.0))
+}
+
+priv fn paragraph_css(p: Pkg, d: Word, set: [At], base: [At]) -> str {
+    let css = ""
+    let size = twice_points(p, base) ?? 10.0
+    css.push("font-size:${dec(size)}pt;")
+    let rtl = switched(p, set, "bidi")
+    if rtl { css.push("direction:rtl;") }
+    match nearest_val(p, set, "jc") {
+        "center" => css.push("text-align:center;"), "right" | "end" => css.push("text-align:end;")
+        "both" | "distribute" | "lowKashida" => css.push("text-align:justify;"), _ => {}
+    }
+    let left = twips(either(nearest_attr(p, set, "ind", "start"), nearest_attr(p, set, "ind", "left"))) ?? 0.0
+    let right = twips(either(nearest_attr(p, set, "ind", "end"), nearest_attr(p, set, "ind", "right"))) ?? 0.0
+    if left != 0.0 { css.push("margin-inline-start:${dec(std.f64.min(left, d.room * 0.8))}pt;") }
+    if right != 0.0 { css.push("margin-inline-end:${dec(std.f64.min(right, d.room * 0.8))}pt;") }
+    let first = first_indent(p, set)
+    if first != 0.0 { css.push("text-indent:${dec(first)}pt;") }
+    for (name, side) in [("before", "top"), ("after", "bottom")] {
+        let auto = nearest_attr(p, set, "spacing", "${name}Autospacing")
+        let v = if is_true(auto) { 14.0 } else { twips(nearest_attr(p, set, "spacing", name)) ?? 0.0 }
+        if v > 0.0 { css.push("margin-${side}:${dec(v)}pt;") }
+    }
+    if amount(std.bytes.of_str(nearest_attr(p, set, "spacing", "line"))) is .Some(n) {
+        let rule = nearest_attr(p, set, "spacing", "lineRule")
+        if rule == "exact" { css.push("line-height:${dec(std.f64.clamp(n / TWIP, 1.0, 1500.0))}pt;") }
+        // Word counts in lines as high as the font asks for, about 1.2 times its size.
+        else if rule == "atLeast" { css.push("line-height:max(1.2em,${dec(std.f64.clamp(n / TWIP, 0.0, 1500.0))}pt);") }
+        else { css.push("line-height:${dec(std.f64.clamp(n / 240.0, 0.1, 20.0) * 1.2)};") }
+    }
+    let shade = shade_of(p, nearest(p, set, "shd"))
+    if shade != "" { css.push("background:${shade};") }
+    let lines = nearest(p, set, "pBdr")
+    if lines.el != 0 {
+        let y = p.parts[lines.part].xml
+        for side in ["top", "bottom", "left", "right"] {
+            let e = y.kid(lines.el, side)
+            let line = border_of(y, e)
+            if line == "" { continue }
+            css.push("border-${side}:${line};padding-${side}:${dec(std.f64.clamp(y.num(e, "space") ?? 0.0, 0.0, 31.0))}pt;")
+        }
+    }
+    css
+}
+
+priv fn either(a: str, b: str) -> str { if a != "" { a.clone() } else { b.clone() } }
+
+priv fn first_indent(p: Pkg, set: [At]) -> f64 {
+    for a in set {
+        let x = p.parts[a.part].xml
+        let e = x.kid(a.el, "ind")
+        if twips(x.attr(e, "hanging")) is .Some(n) { return -n }
+        if twips(x.attr(e, "firstLine")) is .Some(n) { return n }
+    }
+    0.0
+}
+
+priv fn word_colour(v: str) -> str {
+    if v == "auto" || v == "" { return "" }
+    if hex_colour(v) is .Some(c) { c.css() } else { "" }
+}
+
+priv fn shade_of(p: Pkg, at: At) -> str {
+    if at.el == 0 { return "" }
+    let x = p.parts[at.part].xml
+    let kind = x.attr(at.el, "val")
+    if kind == "solid" { return either(word_colour(x.attr(at.el, "color")), "#000") }
+    word_colour(x.attr(at.el, "fill"))
+}
+
+/// `""` when it doesn't say, `0` when there is no line.
+priv fn border_of(x: Xml, e: u64) -> str {
+    if e == 0 { return "" }
+    let kind = x.attr(e, "val")
+    if kind == "nil" || kind == "none" { return "0" }
+    let width = std.f64.clamp((x.num(e, "sz") ?? 4.0) / 8.0, 0.5, 12.0)
+    let how = match kind { "dotted" => "dotted", "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => "dashed", "double" => "double", _ => "solid" }
+    "${dec(if how == "double" { std.f64.max(width * 3.0, 2.25) } else { width })}pt ${how} ${either(word_colour(x.attr(e, "color")), "#000")}"
+}
+
+// Lists ------------------------------------------------------------------------------------------
+
+pub fn Numbering.read(p: Pkg, part: u64) -> Numbering {
+    let n = Numbering { part, nums: Map.new(), bases: Map.new(), counts: Map.new(), started: Set.new() }
+    let x = p.parts[part].xml
+    for e in x.kids(x.root()) {
+        if x.is(e, "num") { n.nums.insert(x.attr(e, "numId"), e) }
+        if x.is(e, "abstractNum") { n.bases.insert(x.attr(e, "abstractNumId"), e) }
+    }
+    n
+}
+
+/// The list that a paragraph is in and its level. A style can name the list and leave the level to the list.
+priv fn list_place(p: Pkg, at: At, d: Word, style: str) -> (str, u64) {
+    if at.el == 0 { return ("", 0) }
+    let x = p.parts[at.part].xml
+    let num = val(x, at.el, "numId")
+    // A paragraph can change only the level.
+    if num == "" { for a in each_kid(p, each_kid(p, style_chain(p, d, style), "pPr"), "numPr") { if num == "" { num = val(p.parts[a.part].xml, a.el, "numId") } } }
+    if num == "0" || num == "" { return ("", 0) }
+    let level = val(x, at.el, "ilvl")
+    if level != "" { return (num, std.num.min(whole(level), 8)) }
+    let y = p.parts[d.numbers.part].xml
+    for l in y.kids(list_base(p, d.numbers, num)) { if y.is(l, "lvl") && val(y, l, "pStyle") == style { return (num, std.num.min(whole(y.attr(l, "ilvl")), 8)) } }
+    (num, 0)
+}
+
+/// The `abstractNum` of a list.
+priv fn list_base(p: Pkg, n: Numbering, num: str) -> u64 {
+    let x = p.parts[n.part].xml
+    let .Some(e) = n.nums.lookup(num) else { return 0 }
+    n.bases.lookup(val(x, e, "abstractNumId")) ?? 0
+}
+
+priv fn list_level(p: Pkg, d: Word, num: str, level: u64) -> At {
+    let n = d.numbers
+    let x = p.parts[n.part].xml
+    let .Some(e) = n.nums.lookup(num) else { return NO_AT }
+    for o in x.kids(e) { if x.is(o, "lvlOverride") && whole(x.attr(o, "ilvl")) == level && x.kid(o, "lvl") != 0 { return At { part: n.part, el: x.kid(o, "lvl") } } }
+    let base = list_base(p, n, num)
+    for l in x.kids(base) { if x.is(l, "lvl") && whole(x.attr(l, "ilvl")) == level { return At { part: n.part, el: l } } }
+    // Some lists only name a style, which names the list to use.
+    let link = val(x, base, "numStyleLink")
+    if link != "" {
+        for other in x.kids(x.root()) {
+            if !x.is(other, "abstractNum") || val(x, other, "styleLink") != link { continue }
+            for l in x.kids(other) { if x.is(l, "lvl") && whole(x.attr(l, "ilvl")) == level { return At { part: n.part, el: l } } }
+        }
+    }
+    NO_AT
+}
+
+/// Counts the paragraph and writes its number or its bullet.
+priv fn list_mark(p: Pkg, mut d: Word, mut o: Out, num: str, level: u64, list: At, set: [At], base: [At]) {
+    let x = p.parts[list.part].xml
+    let how = val(x, list.el, "numFmt")
+    let shape = val(x, list.el, "lvlText")
+    let mark = ""
+    if how == "bullet" { mark = if shape == "" { "" } else { bullet(shape) } } else {
+        let starts: Vec<u64> = []
+        let hows: Vec<str> = []
+        for i in 0..=level {
+            let l = list_level(p, d, num, i)
+            let y = p.parts[l.part].xml
+            starts.push(if l.el == 0 { 1 } else { whole(either(val(y, l.el, "start"), "1")) })
+            hows.push(val(y, l.el, "numFmt"))
+        }
+        let y = p.parts[d.numbers.part].xml
+        let e = d.numbers.nums.lookup(num) ?? 0
+        let id = val(y, e, "abstractNumId")
+        let counts = d.numbers.counts.lookup(id) ?? []
+        // A list that says where to start does so once.
+        if d.numbers.started.insert(num.clone()) {
+            for v in y.kids(e) {
+                let start = val(y, v, "startOverride")
+                let l = whole(y.attr(v, "ilvl"))
+                if start == "" || l != level { continue }
+                counts.truncate(std.num.min(counts.len(), l))
+                while counts.len() < l { counts.push(starts[counts.len()]) }
+                if whole(start) > 0 { counts.push(whole(start) - 1) }
+            }
+        }
+        while counts.len() < level { counts.push(starts[counts.len()]) }
+        if counts.len() == level { counts.push(starts[level]) } else { counts[level] = std.num.min(counts[level], 4_000_000_000) + 1 }
+        counts.truncate(level + 1)
+        let i = 0u64
+        while i < shape.len() {
+            if shape.byte(i) == '%' && i + 1 < shape.len() && shape.byte(i + 1) >= '1' && shape.byte(i + 1) <= '9' {
+                let l = (shape.byte(i + 1) - '1').to_u64()
+                if l < counts.len() { mark.push(numeral(counts[l], hows[l])) }
+                i += 2
+                continue
+            }
+            let from = i
+            i += 1
+            while i < shape.len() && !shape.is_char_boundary(i) { i += 1 }
+            mark.push(shape[from..i])
+        }
+        d.numbers.counts.insert(id, move counts)
+    }
+    if mark == "" { return }
+    let looks: Vec<At> = each_kid(p, [list], "rPr")
+    for b in base { looks.push(b) }
+    let css = word_run_css(p, d, looks)
+    if how == "bullet" { css = css.replace("font-family:'Symbol'", "font-family:''").replace("font-family:'Wingdings'", "font-family:''") }
+    let hang = -first_indent(p, set)
+    let after = val(x, list.el, "suff")
+    css.push(if after == "nothing" { "" } else if after == "space" || hang <= 0.0 { "margin-inline-end:.35em;" } else { "min-width:${dec(hang)}pt;" })
+    o.put("<span class='b ${o.class(css)}'>")
+    o.text(mark)
+    o.put("</span>")
+}
+
+// Text -------------------------------------------------------------------------------------------
+
+/// Fields come as marks in the text: a start, a code that isn't shown, and what it gave.
+@derive(Copy)
+pub struct Field { depth: u64, code: bool }
+
+priv fn inline(p: Pkg, mut d: Word, mut o: Out, part: u64, e: u64, base: [At], mut f: Field, set: [At]) {
+    let x = p.parts[part].xml
+    for c in x.kids(e) {
+        if o.full() { return }
+        match std.text.from_utf8_lossy(x.name(c)) {
+            "r" => run(p, mut d, mut o, part, c, base, mut f, set)
+            "hyperlink" => {
+                let to = p.address(part, x.attr(c, "r:id"))
+                let place = x.attr(c, "anchor")
+                let open = to != "" || place != ""
+                if open {
+                    o.put("<a href='")
+                    if to != "" { o.text(to) } else { o.put("#b"); o.text(place) }
+                    o.put("'>")
+                }
+                inline(p, mut d, mut o, part, c, base, mut f, set)
+                if open { o.put("</a>") }
+            }
+            "bookmarkStart" => { let n = x.attr(c, "name"); if n != "" && n != "_GoBack" { o.put("<a id='b"); o.text(n); o.put("'></a>") } }
+            "ins" | "moveTo" | "smartTag" | "fldSimple" | "customXml" | "dir" | "bdo" => inline(p, mut d, mut o, part, c, base, mut f, set)
+            "sdt" => inline(p, mut d, mut o, part, x.kid(c, "sdtContent"), base, mut f, set)
+            "oMath" | "oMathPara" => { o.put("<span class=math>"); o.text(math_text(x, c)); o.put("</span>") }
+            _ => {}
+        }
+    }
+}
+
+priv fn run(p: Pkg, mut d: Word, mut o: Out, part: u64, e: u64, base: [At], mut f: Field, set: [At]) {
+    let x = p.parts[part].xml
+    let pr = x.kid(e, "rPr")
+    let looks: Vec<At> = [At { part, el: pr }]
+    let named = val(x, pr, "rStyle")
+    if named != "" { for a in each_kid(p, style_chain(p, d, named), "rPr") { looks.push(a) } }
+    for b in base { looks.push(b) }
+    if switched(p, looks, "vanish") { return }
+    let css = word_run_css(p, d, looks)
+    let open = false
+    for c in x.kids(e) {
+        let name = std.text.from_utf8_lossy(x.name(c))
+        if name == "fldChar" {
+            match x.attr(c, "fldCharType") {
+                "begin" => { f.depth += 1; f.code = true }
+                "separate" => f.code = false
+                _ => { if f.depth > 0 { f.depth -= 1 }; f.code = false }
+            }
+            continue
+        }
+        if f.code || name == "rPr" || name == "instrText" || name == "delText" { continue }
+        if !open { o.open("span", css); open = true }
+        match name {
+            "t" => o.text(x.text(c))
+            "tab" | "ptab" => tab(p, mut o, set)
+            "br" | "cr" => { if x.attr(c, "type") == "page" { o.put("<span class=page></span>") } else { o.put("<br>") } }
+            "noBreakHyphen" => o.put("&#8209;")
+            "softHyphen" => o.put("&shy;")
+            "sym" => {
+                let code = std.num.parse_u64_radix(x.attr(c, "char"), 16) ?? 0
+                if code > 0 && code < 0xffff && !(code >= 0xd800 && code < 0xe000) { o.text(bullet(std.text.from_scalar((if code < 0x100 { code + 0xf000 } else { code }).to_u32()))) }
+            }
+            "footnoteReference" | "endnoteReference" => {
+                let from = if name == "footnoteReference" { d.footnotes } else { d.endnotes }
+                let .Some(n) = from else { continue }
+                let y = p.parts[n].xml
+                for note in y.kids(y.root()) {
+                    if y.attr(note, "id") != x.attr(c, "id") { continue }
+                    d.notes.push(At { part: n, el: note })
+                    let i = d.notes.len()
+                    o.put("<a class=ref id=r${i} href='#n${i}'>${i}</a>")
+                    break
+                }
+            }
+            "drawing" => { for a in x.kids(c) { drawing(p, mut d, mut o, part, a) } }
+            "pict" | "object" => old_picture(p, mut d, mut o, part, c)
+            _ => {}
+        }
+    }
+    if open { o.put("</span>") }
+}
+
+/// A tab. One to a stop at the right pushes the rest of the line over there, as in a table of contents.
+priv fn tab(p: Pkg, mut o: Out, set: [At]) {
+    let stops = nearest(p, set, "tabs")
+    if stops.el != 0 {
+        let x = p.parts[stops.part].xml
+        for t in x.kids(stops.el) {
+            if x.attr(t, "val") != "right" && x.attr(t, "val") != "end" { continue }
+            o.put("<span class='to-end${match x.attr(t, "leader") { "dot" | "middleDot" => " dots", "" | "none" => "", _ => " line" }}'></span>")
+            return
+        }
+    }
+    o.put("\t")
+}
+
+priv fn word_run_css(p: Pkg, d: Word, looks: [At]) -> str {
+    let css = ""
+    let raised = nearest_val(p, looks, "vertAlign")
+    let size = twice_points(p, looks) ?? 10.0
+    match raised {
+        "superscript" => css.push("font-size:${dec(size * 0.66)}pt;vertical-align:super;line-height:0;")
+        "subscript" => css.push("font-size:${dec(size * 0.66)}pt;vertical-align:sub;line-height:0;")
+        _ => css.push("font-size:${dec(size)}pt;")
+    }
+    let font = ""
+    for a in looks {
+        if font != "" { break }
+        let x = p.parts[a.part].xml
+        let e = x.kid(a.el, "rFonts")
+        let theme = x.attr(e, "asciiTheme")
+        font = if theme.starts_with("major") { d.look.major.clone() } else if theme.starts_with("minor") { d.look.minor.clone() } else { either(x.attr(e, "ascii"), x.attr(e, "hAnsi")) }
+    }
+    css.push(font_css(if font == "" { "Times New Roman" } else { font }))
+    if switched(p, looks, "b") { css.push("font-weight:700;") }
+    if switched(p, looks, "i") { css.push("font-style:italic;") }
+    let colour = word_colour(nearest_val(p, looks, "color"))
+    if colour != "" { css.push("color:${colour};") }
+    let under = nearest_val(p, looks, "u")
+    let struck = switched(p, looks, "strike") || switched(p, looks, "dstrike")
+    let marks = "${if under != "" && under != "none" { " underline" } else { "" }}${if struck { " line-through" } else { "" }}"
+    if marks != "" { css.push("text-decoration:${marks[1..]}${match under { "double" => " double", "dotted" => " dotted", "dash" => " dashed", "wave" => " wavy", _ => "" }};") }
+    if switched(p, looks, "caps") { css.push("text-transform:uppercase;") }
+    if switched(p, looks, "smallCaps") { css.push("font-variant:small-caps;") }
+    let light = nearest_val(p, looks, "highlight")
+    let back = if light != "" && light != "none" { if named_colour(light) is .Some(c) { c.css() } else { "" } } else { shade_of(p, nearest(p, looks, "shd")) }
+    if back != "" { css.push("background:${back};") }
+    if twips(nearest_attr(p, looks, "spacing", "val")) is .Some(n) { if n != 0.0 { css.push("letter-spacing:${dec(std.f64.clamp(n, -20.0, 200.0))}pt;") } }
+    css
+}
+
+// Pictures ---------------------------------------------------------------------------------------
+
+/// An `inline` or `anchor`: a picture, a chart, or a box with text.
+priv fn drawing(p: Pkg, mut d: Word, mut o: Out, part: u64, e: u64) {
+    let x = p.parts[part].xml
+    let ext = x.kid(e, "extent")
+    if ext == 0 { return }
+    let wide = std.f64.clamp((x.num(ext, "cx") ?? 0.0) / EMU, 1.0, 3000.0)
+    let tall = std.f64.clamp((x.num(ext, "cy") ?? 0.0) / EMU, 1.0, 3000.0)
+    let css = "width:${dec(wide)}pt;"
+    let floats = x.is(e, "anchor")
+    if floats {
+        let across = x.kid(e, "positionH")
+        let side = x.text(x.kid(across, "align"))
+        let from = (amount(std.bytes.of_str(x.text(x.kid(across, "posOffset")))) ?? 0.0) / EMU
+        let right = side == "right" || side == "outside" || (side == "" && from + wide / 2.0 > d.room / 2.0)
+        if x.kid(e, "wrapSquare") != 0 || x.kid(e, "wrapTight") != 0 || x.kid(e, "wrapThrough") != 0 {
+            css.push(if right { "float:right;margin:0 0 6pt 10pt;" } else { "float:left;margin:0 10pt 6pt 0;" })
+        } else if x.kid(e, "wrapNone") != 0 && is_true(x.attr(e, "behindDoc")) && x.attr(x.kid(e, "positionV"), "relativeFrom") == "paragraph" {
+            // Only what is meant to be behind the text may be there: pages aren't worked out, so the rest could hide some.
+            let down = (amount(std.bytes.of_str(x.text(x.path(e, ["positionV", "posOffset"])))) ?? 0.0) / EMU
+            css.push("position:absolute;z-index:-1;margin-top:${dec(std.f64.clamp(down, -500.0, 1000.0))}pt;")
+            css.push(if side == "right" { "right:0;" } else if side == "center" { "left:50%;transform:translateX(-50%);" } else { "left:${dec(std.f64.clamp(from, -200.0, 2000.0))}pt;" })
+        } else { css.push(if side == "center" { "display:block;margin:0 auto;" } else if right && side != "" { "display:block;margin-left:auto;" } else { "display:block;" }) }
+    }
+    let data = x.path(e, ["graphic", "graphicData"])
+    let said = x.attr(x.kid(e, "docPr"), "descr")
+    let chart = x.kid(data, "chart")
+    if chart != 0 {
+        if part_at(p, p.target(part, x.attr(chart, "r:id")) ?? "") is .Some(c) {
+            css.push("aspect-ratio:${dec(wide)}/${dec(tall)};")
+            o.put("<span class='art ${o.class(css)}'>")
+            draw_chart(p, d.look, mut o, c, wide, tall)
+            o.put("</span>")
+            return
+        }
+    }
+    let pic = x.deep(data, "pic")
+    if pic != 0 {
+        css.push("aspect-ratio:${dec(wide)}/${dec(tall)};")
+        o.put("<span class='art ${o.class(css)}'>")
+        svg_start(mut o, wide, tall, "")
+        let geometry = x.attr(x.path(pic, ["spPr", "prstGeom"]), "prst")
+        let none: Map<str, f64> = Map.new()
+        picture_fill(p, mut o, At { part, el: x.kid(pic, "blipFill") }, outline(geometry, wide, tall, none).d, wide, tall, said)
+        o.put("</svg></span>")
+        return
+    }
+    let body = x.deep(data, "txbxContent")
+    if body != 0 {
+        let look = x.deep(data, "spPr")
+        let back = flat_colour(p, d.look, part, look)
+        let line = flat_colour(p, d.look, part, x.kid(look, "ln"))
+        css.push("min-height:${dec(tall)}pt;${if back != "" { "background:${back};" } else { "" }}${if line != "" { "border:.75pt solid ${line};" } else { "" }}")
+        text_box(p, mut d, mut o, part, body, css)
+        return
+    }
+    o.put("<span class='art box ${o.class("${css}height:${dec(tall)}pt;")}'>Drawing")
+    if said != "" { o.put(": "); o.text(said) }
+    o.put("</span>")
+}
+
+/// Text of its own in the middle of a paragraph.
+priv fn text_box(p: Pkg, mut d: Word, mut o: Out, part: u64, body: u64, css: str) {
+    if d.boxes > 8 { return }
+    o.put("<span class='art text ${o.class(css)}'>")
+    // A heading in here would end the one it may be in.
+    d.boxes += 1
+    for b in p.parts[part].xml.kids(body) { block(p, mut d, mut o, At { part, el: b }, []) }
+    d.boxes -= 1
+    o.put("</span>")
+}
+
+/// Pictures the way Word wrote them before 2007, and those that stand for an embedded file.
+priv fn old_picture(p: Pkg, mut d: Word, mut o: Out, part: u64, e: u64) {
+    let x = p.parts[part].xml
+    let image = x.deep(e, "imagedata")
+    if image == 0 {
+        let body = x.deep(e, "txbxContent")
+        if body != 0 { text_box(p, mut d, mut o, part, body, "") }
+        return
+    }
+    let (wide, tall) = (0.0f64, 0.0f64)
+    for bit in x.attr(x.deep(e, "shape"), "style").split(";") {
+        let half = bit.split(":")
+        if half.len() != 2 { continue }
+        if half[0].trim() == "width" { wide = twips(half[1].trim()) ?? 0.0 }
+        if half[0].trim() == "height" { tall = twips(half[1].trim()) ?? 0.0 }
+    }
+    let name = if p.target(part, x.attr(image, "r:id")) is .Some(path) { o.picture(p, path) } else { "!Missing picture" }
+    let css = if wide > 0.0 && tall > 0.0 { "width:${dec(wide)}pt;aspect-ratio:${dec(wide)}/${dec(tall)};" } else { "" }
+    if name.starts_with("!") {
+        o.put("<span class='art box ${o.class(css)}'>")
+        o.text(name[1..])
+        o.put("</span>")
+    } else { o.put("<img class='art ${o.class(css)}' src=${name}>") }
+}
+
+// Tables -----------------------------------------------------------------------------------------
+
+/// The parts of a table's style for a cell, the strongest first.
+priv fn word_regions(x: Xml, look: u64, row: u64, col: u64, rows: u64, last_col: bool, band: (u64, u64)) -> Vec<str> {
+    let bits = std.num.parse_u64_radix(x.attr(look, "val"), 16) ?? 0x04a0
+    let (first_row, last_row) = (set_in(x, look, "firstRow", bits & 0x20 != 0), set_in(x, look, "lastRow", bits & 0x40 != 0))
+    let (first_col, final_col) = (set_in(x, look, "firstColumn", bits & 0x80 != 0), set_in(x, look, "lastColumn", bits & 0x100 != 0))
+    let (no_rows, no_cols) = (set_in(x, look, "noHBand", bits & 0x200 != 0), set_in(x, look, "noVBand", bits & 0x400 != 0))
+    let out: Vec<str> = []
+    if first_row && row == 0 { if first_col && col == 0 { out.push("nwCell") }; if final_col && last_col { out.push("neCell") } }
+    if last_row && row + 1 == rows { if first_col && col == 0 { out.push("swCell") }; if final_col && last_col { out.push("seCell") } }
+    if first_row && row == 0 { out.push("firstRow") }
+    if last_row && row + 1 == rows { out.push("lastRow") }
+    if first_col && col == 0 { out.push("firstCol") }
+    if final_col && last_col { out.push("lastCol") }
+    if !no_rows { let r = if first_row { row - std.num.min(row, 1) } else { row }; out.push(if r / band.0 % 2 == 0 { "band1Horz" } else { "band2Horz" }) }
+    if !no_cols { let c = if first_col { col - std.num.min(col, 1) } else { col }; out.push(if c / band.1 % 2 == 0 { "band1Vert" } else { "band2Vert" }) }
+    out
+}
+
+priv fn set_in(x: Xml, e: u64, name: str, usual: bool) -> bool { let v = x.attr(e, name); if v == "" { usual } else { is_true(v) } }
+
+pub struct Cell { el: u64, col: u64, span: u64, merge: str }
+
+priv fn rows_of(x: Xml, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in x.kids(e) {
+        if x.is(c, "tr") { out.push(c) }
+        if x.is(c, "sdt") { for r in rows_of(x, x.kid(c, "sdtContent")) { out.push(r) } }
+        if x.is(c, "ins") || x.is(c, "customXml") { for r in rows_of(x, c) { out.push(r) } }
+    }
+    out
+}
+
+priv fn cells_of(x: Xml, row: u64) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let col = std.num.min(whole(val(x, x.kid(row, "trPr"), "gridBefore")), 1000)
+    for c in x.kids(row) {
+        let e = if x.is(c, "sdt") { x.path(c, ["sdtContent", "tc"]) } else { c }
+        if !x.is(e, "tc") { continue }
+        let pr = x.kid(e, "tcPr")
+        let span = std.num.clamp(whole(val(x, pr, "gridSpan")), 1, 1000)
+        let v = x.kid(pr, "vMerge")
+        out.push(Cell { el: e, col, span, merge: if v == 0 { "" } else if x.attr(v, "val") == "restart" { "first" } else { "more" } })
+        col += span
+    }
+    out
+}
+
+priv fn word_table(p: Pkg, mut d: Word, mut o: Out, at: At) {
+    let x = p.parts[at.part].xml
+    let pr = x.kid(at.el, "tblPr")
+    let named = val(x, pr, "tblStyle")
+    if named == "" { named = d.styles.table.clone() }
+    let styles = style_chain(p, d, named)
+    let set = with_first(At { part: at.part, el: pr }, each_kid(p, styles, "tblPr"))
+    let look = x.kid(pr, "tblLook")
+    let band = (std.num.max(whole(nearest_val(p, set, "tblStyleRowBandSize")), 1), std.num.max(whole(nearest_val(p, set, "tblStyleColBandSize")), 1))
+    let grid: Vec<f64> = []
+    for g in x.kids(x.kid(at.el, "tblGrid")) { if x.is(g, "gridCol") && grid.len() < 2000 { grid.push(std.f64.max(twips(x.attr(g, "w")) ?? 0.0, 0.0)) } }
+    let whole_width = 0.0
+    for g in grid { whole_width += g }
+
+    let css = ""
+    let width = x.kid(pr, "tblW")
+    let asked = x.attr(width, "w")
+    if x.attr(width, "type") == "pct" { css.push("width:${dec(std.f64.clamp((amount(std.bytes.of_str(asked)) ?? 5000.0) / (if asked.ends_with("%") { 1.0 } else { 50.0 }), 1.0, 100.0))}%;") }
+    else if whole_width > 0.0 { css.push("width:min(${dec(whole_width)}pt,100%);") }
+    match nearest_val(p, set, "jc") { "center" => css.push("margin-inline:auto;"), "right" | "end" => css.push("margin-inline-start:auto;"), _ => {
+        if twips(nearest_attr(p, set, "tblInd", "w")) is .Some(n) { if n > 0.0 { css.push("margin-inline-start:${dec(std.f64.min(n, d.room * 0.5))}pt;") } }
+    } }
+    o.put("<div class=wide>")
+    o.open("table", css)
+    if whole_width > 0.0 {
+        o.put("<colgroup>")
+        for g in grid { o.put("<col style='width:${dec(g * 100.0 / whole_width)}%'>") }
+        o.put("</colgroup>")
+    }
+    let rows = rows_of(x, at.el)
+    let cells: Vec<Vec<Cell>> = []
+    for r in rows { cells.push(cells_of(x, r)) }
+    // How far down each cell reaches, from the last row up.
+    let downs: Vec<Vec<u64>> = []
+    for row in cells { downs.push(Vec.filled(row.len(), 1u64)) }
+    let below: Map<u64, u64> = Map.new()
+    for i in 0..rows.len() {
+        let r = rows.len() - 1 - i
+        let here: Map<u64, u64> = Map.new()
+        for c in 0..cells[r].len() {
+            if cells[r][c].merge == "" { continue }
+            let n = (below.lookup(cells[r][c].col) ?? 0) + 1
+            if cells[r][c].merge == "first" { downs[r][c] = n } else { here.insert(cells[r][c].col, n) }
+        }
+        below = move here
+    }
+    for r in 0..rows.len() {
+        if o.full() { break }
+        let height = twips(x.attr(x.path(rows[r], ["trPr", "trHeight"]), "val")) ?? 0.0
+        o.open("tr", if height > 0.0 { "height:${dec(height)}pt;" } else { "" })
+        for c in 0..cells[r].len() {
+            let cell = cells[r][c]
+            // Merged into the one above, if there is one.
+            if cell.merge == "more" && r > 0 { continue }
+            let own = At { part: at.part, el: x.kid(cell.el, "tcPr") }
+            // What the style says for this place in the table.
+            let zones: Vec<At> = []
+            for name in word_regions(x, look, r, cell.col, rows.len(), c + 1 == cells[r].len(), band) {
+                for s in styles {
+                    let y = p.parts[s.part].xml
+                    for t in y.kids(s.el) { if y.is(t, "tblStylePr") && y.attr(t, "type") == name { zones.push(At { part: s.part, el: t }) } }
+                }
+            }
+            let from = with_first(own, each_kid(p, zones, "tcPr"))
+            for a in each_kid(p, styles, "tcPr") { from.push(a) }
+            let css = ""
+            let shade = shade_of(p, nearest(p, from, "shd"))
+            if shade != "" { css.push("background:${shade};") }
+            match nearest_val(p, from, "vAlign") { "center" => css.push("vertical-align:middle;"), "bottom" => css.push("vertical-align:bottom;"), _ => {} }
+            let last_row = r + downs[r][c] >= rows.len()
+            for i in 0..4u64 {
+                let side = ["top", "bottom", "left", "right"][i]
+                let line = ""
+                for a in each_kid(p, from, "tcBorders") {
+                    if line != "" { break }
+                    let y = p.parts[a.part].xml
+                    line = border_of(y, y.kid(a.el, side))
+                    if line == "" && i >= 2 { line = border_of(y, y.kid(a.el, if i == 2 { "start" } else { "end" })) }
+                    if line == "" && a.part != at.part { line = border_of(y, y.kid(a.el, if i < 2 { "insideH" } else { "insideV" })) }
+                }
+                if line == "" {
+                    let outer = match i { 0 => r == 0, 1 => last_row, 2 => c == 0, _ => c + 1 == cells[r].len() }
+                    let name = if outer { side.clone() } else if i < 2 { "insideH" } else { "insideV" }
+                    for a in each_kid(p, set, "tblBorders") { if line == "" { let y = p.parts[a.part].xml; line = border_of(y, y.kid(a.el, name)) } }
+                }
+                if line != "" && line != "0" { css.push("border-${side}:${line};") }
+            }
+            css.push("padding:")
+            for (side, other, usual) in [("top", "top", 0.0f64), ("right", "end", 5.4), ("bottom", "bottom", 0.0), ("left", "start", 5.4)] {
+                let v = twips(nearest_attr(p, each_kid(p, [own], "tcMar"), side, "w")) ?? (twips(nearest_attr(p, each_kid(p, set, "tblCellMar"), side, "w")) ?? (twips(nearest_attr(p, each_kid(p, set, "tblCellMar"), other, "w")) ?? usual))
+                css.push("${dec(std.f64.clamp(v, 0.0, 200.0))}pt ")
+            }
+            css.push(";")
+            o.put("<td class=${o.class(css)}")
+            if cell.span > 1 { o.put(" colspan=${cell.span}") }
+            if downs[r][c] > 1 { o.put(" rowspan=${std.num.min(downs[r][c], 60_000)}") }
+            o.put(">")
+            let around = zones
+            for s in styles { around.push(s) }
+            for b in x.kids(cell.el) { block(p, mut d, mut o, At { part: at.part, el: b }, around) }
+            o.put("</td>")
+        }
+        o.put("</tr>")
+    }
+    o.put("</table></div>")
+}

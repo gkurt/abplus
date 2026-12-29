@@ -18,6 +18,8 @@ typedef struct {
     /// 0 before a search has ended, 1 when it found something, 2 when it did not.
     int found;
     char title[512], error[512];
+    /// What the helper of `web_help` last told: the slide in view, the match in view and how many there are.
+    int told[3];
 } WebState;
 
 typedef void (*Wake)(void *);
@@ -126,7 +128,7 @@ static NSString *whole(NSURL *url) {
 }
 @end
 
-@interface AbWeb : NSObject <WKNavigationDelegate, WKUIDelegate, WKURLSchemeHandler>
+@interface AbWeb : NSObject <WKNavigationDelegate, WKUIDelegate, WKURLSchemeHandler, WKScriptMessageHandler>
 @end
 
 @implementation AbWeb {
@@ -136,7 +138,10 @@ static NSString *whole(NSURL *url) {
     NSDictionary<NSString *, NSArray *> *parts;
     BOOL scripts, remote, loading;
     int found, search, load;
-    NSString *error;
+    NSString *error, *helper;
+    BOOL helper_zooms;
+    double zoom;
+    int told[3];
     Wake wake;
     void *context;
 }
@@ -146,14 +151,28 @@ static NSString *whole(NSURL *url) {
 }
 
 - (void)zoom:(double)to {
-    view.pageZoom = MAX(0.3, MIN(5, to));
+    zoom = MAX(0.3, MIN(5, to));
+    if (helper_zooms) [self run:[NSString stringWithFormat:@"ab.zoom(%f)", zoom]];
+    else view.pageZoom = zoom;
+    [self changed];
+}
+
+/// Runs our own script, in a world that the page's scripts can't reach.
+- (void)run:(NSString *)script {
+    [view evaluateJavaScript:script inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+}
+
+- (void)userContentController:(WKUserContentController *)content didReceiveScriptMessage:(WKScriptMessage *)message {
+    NSArray *all = message.body;
+    if (![all isKindOfClass:NSArray.class] || all.count != 3) return;
+    for (int i = 0; i < 3; i++) told[i] = [all[i] isKindOfClass:NSNumber.class] ? [all[i] intValue] : 0;
     [self changed];
 }
 
 - (void)command:(unichar)key {
     switch (key) {
-        case '=': case '+': [self zoom:view.pageZoom * 1.1]; break;
-        case '-': [self zoom:view.pageZoom / 1.1]; break;
+        case '=': case '+': [self zoom:zoom * 1.1]; break;
+        case '-': [self zoom:zoom / 1.1]; break;
         case '0': [self zoom:1]; break;
         case 'r': [self load]; break;
     }
@@ -185,6 +204,10 @@ static NSString *whole(NSURL *url) {
     [content addContentRuleList:list];
     view.configuration.websiteDataStore.proxyConfigurations = remote ? @[] : nowhere();
     if (!remote) [content addUserScript:[[WKUserScript alloc] initWithSource:NO_PEERS injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
+    if (helper) {
+        [content addUserScript:[[WKUserScript alloc] initWithSource:helper injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES
+                                                     inContentWorld:WKContentWorld.defaultClientWorld]];
+    }
     if (file) [view loadFileURL:file allowingReadAccessToURL:folder];
     else [view loadRequest:[NSURLRequest requestWithURL:start]];
 }
@@ -300,6 +323,7 @@ void *web_new(void *holder, const char *file, const Part *parts, size_t count, W
         AbWeb *web = [AbWeb new];
         web->wake = wake;
         web->context = context;
+        web->zoom = 1;
         if (file) {
             // WebKit takes the dots out of a path, and the rules have to match what it asks for.
             web->file = [NSURL fileURLWithFileSystemRepresentation:file isDirectory:NO relativeToURL:nil].standardizedURL;
@@ -336,6 +360,19 @@ void *web_new(void *holder, const char *file, const Part *parts, size_t count, W
         [in addSubview:view];
         return (__bridge_retained void *)web;
     }
+}
+
+/// Gives the page a script of our own, which runs even with the page's scripts off. It can post `told` to the handler `ab`.
+/// With `zooms` it does the zooming too, in `ab.zoom`. Call it before the first `web_load`.
+void web_help(void *web, const char *script, bool zooms) {
+    AbWeb *w = (__bridge AbWeb *)web;
+    w->helper = @(script);
+    w->helper_zooms = zooms;
+    [w->view.configuration.userContentController addScriptMessageHandler:w contentWorld:WKContentWorld.defaultClientWorld name:@"ab"];
+}
+
+void web_run(void *web, const char *script) {
+    [(__bridge AbWeb *)web run:@(script)];
 }
 
 void web_load(void *web, bool scripts, bool remote) {
@@ -381,12 +418,13 @@ void web_shown(void *web, bool on) {
 
 void web_state(void *web, WebState *out) {
     AbWeb *w = (__bridge AbWeb *)web;
-    out->zoom = w->view.pageZoom;
+    out->zoom = w->zoom;
     out->loading = w->loading;
     out->can_go_back = w->view.canGoBack;
     out->found = w->found;
     strlcpy(out->title, w->view.title.UTF8String ?: "", sizeof out->title);
     strlcpy(out->error, w->error.UTF8String ?: "", sizeof out->error);
+    memcpy(out->told, w->told, sizeof out->told);
 }
 
 /// `context` is not used again after this.
@@ -395,6 +433,7 @@ void web_close(void *web) {
         AbWeb *w = (__bridge_transfer AbWeb *)web;
         w->wake = NULL;
         [w->view stopLoading];
+        [w->view.configuration.userContentController removeAllScriptMessageHandlers];
         w->view.navigationDelegate = nil;
         w->view.UIDelegate = nil;
         [w->view removeFromSuperview];

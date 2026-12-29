@@ -105,7 +105,7 @@ pub fn open_tar(file: [u8]) -> Doc {
 pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
     let list = try { list_zip(file)? } catch { ListingError.Bad(why) => { return damaged(file, "ZIP", why) } }
     match extension(name) {
-        "docx" => return plain(.ForeignText, "Word", .Nothing)
+        "docx" | "docm" | "dotx" | "dotm" => return plain(.ForeignText, "Word", .Nothing)
         "odt" => return plain(.ForeignText, "OpenDocument text", .Nothing)
         _ => {}
     }
@@ -116,7 +116,7 @@ pub fn open_zip(file: [u8], name: str, sheet: u64) -> Doc {
         grid.text("${m.size}")
         grid.text("${m.packed}")
     }
-    let d = grid.finish("ZIP archive", ["Name", "Size#", "Compressed#"])
+    let d = grid.finish(if is_presentation(name) { "PowerPoint" } else { "ZIP archive" }, ["Name", "Size#", "Compressed#"])
     d.note = list.note.clone()
     d
 }

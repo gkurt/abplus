@@ -69,7 +69,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     }
     let mode = match viewer {
         Viewer::Text if out.info.kind != Kind::ForeignText => Mode::Text,
-        Viewer::Code | Viewer::Data | Viewer::Web => Mode::Text,
+        Viewer::Code | Viewer::Data | Viewer::Web | Viewer::Slides | Viewer::Document => Mode::Text,
         // A player reads the file itself, so its bytes need no list of lines.
         Viewer::Hex | Viewer::Media => Mode::Hex,
         _ => Mode::Auto,

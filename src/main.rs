@@ -11,6 +11,7 @@ mod icons;
 mod live;
 mod load;
 mod media;
+mod office;
 mod openin;
 mod pane;
 mod preferences;

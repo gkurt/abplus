@@ -31,6 +31,9 @@ unsafe extern "C" {
     fn ev_unpacked_info(one: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_unpacked_part(one: u64, from: u64, out: *mut u8, out_len: usize);
     fn ev_unpacked_close(one: u64);
+    fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
+    fn ev_office_size(doc: u64) -> u64;
+    fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -473,6 +476,52 @@ pub fn unpack(file: &[u8], zip: bool, m: &Member, out: &mut impl Write) -> Resul
         out.write_all(part).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+pub struct OfficePage {
+    pub title: String,
+    pub notes: String,
+    pub hidden: bool,
+    pub html: String,
+}
+
+/// A presentation or a Word document as HTML. Its pictures are `p0`, `p1` and so on in there.
+pub struct Office {
+    pub note: String,
+    pub css: String,
+    /// Of a slide or a page, in points.
+    pub width: u32,
+    pub height: u32,
+    pub slides: bool,
+    /// One for each slide, or a single one.
+    pub pages: Vec<OfficePage>,
+    pub pictures: Vec<(String, Vec<u8>)>,
+}
+
+impl Office {
+    pub fn read(file: &[u8], name: &str) -> Result<Office, String> {
+        let handle = unsafe { ev_office(file.as_ptr(), file.len(), name.as_ptr(), name.len()) };
+        trapped()?;
+        let mut packed = vec![0; unsafe { ev_office_size(handle) } as usize];
+        unsafe { ev_office_take(handle, packed.as_mut_ptr(), packed.len()) };
+        trapped()?;
+        let mut r = Reader(&packed);
+        let error = r.text();
+        if !error.is_empty() {
+            return Err(error);
+        }
+        let (note, css) = (r.text(), r.text());
+        let (width, height, slides) = (r.u32(), r.u32(), r.byte() != 0);
+        let pages = (0..r.u32()).map(|_| OfficePage { title: r.text(), notes: r.text(), hidden: r.byte() != 0, html: r.text() }).collect();
+        let pictures = (0..r.u32())
+            .map(|_| {
+                let mime = r.text();
+                let size = r.u32() as usize;
+                (mime, r.take(size).to_vec())
+            })
+            .collect();
+        Ok(Office { note, css, width, height, slides, pages, pictures })
+    }
 }
 
 /// The error of the last call on this thread, if it stopped early.

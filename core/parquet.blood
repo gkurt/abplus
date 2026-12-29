@@ -44,7 +44,7 @@ priv struct Slice {
     rows: u64
     /// Entries at its start that belong to the last row of the page before.
     lead: u64
-    page: Option<Page>
+    page: Option<DataPage>
     why: str
     used: u64
 }
@@ -317,7 +317,7 @@ priv fn Chunk.look_ahead(mut c: Chunk, file: [u8], place: Stored, leaf: Leaf, fr
     c.pages.push(move s)
 }
 
-priv fn Chunk.unpack_page(mut c: Chunk, file: [u8], h: PageHeader, place: Stored, leaf: Leaf) -> Page fails { ParquetError } {
+priv fn Chunk.unpack_page(mut c: Chunk, file: [u8], h: PageHeader, place: Stored, leaf: Leaf) -> DataPage fails { ParquetError } {
     if !c.has_dictionary && c.words is .Some(words) {
         c.dictionary = read_dictionary(file, words, place.codec, leaf)?
         c.has_dictionary = true
@@ -329,7 +329,7 @@ priv fn Chunk.unpack_page(mut c: Chunk, file: [u8], h: PageHeader, place: Stored
 
 /// The value of entry `i`, or `None` when there is none.
 @inline
-priv fn Chunk.value(c: Chunk, page: Page, i: u64) -> Option<[u8]> {
+priv fn Chunk.value(c: Chunk, page: DataPage, i: u64) -> Option<[u8]> {
     let slot = i
     if page.slots.len() > 0 {
         if page.slots[i] == NOTHING { return .None }

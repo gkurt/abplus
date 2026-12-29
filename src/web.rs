@@ -22,7 +22,8 @@ use crate::viewer::{Body, Make, Source, extension};
 
 mod archive;
 
-use archive::{Mail, Part};
+use archive::Mail;
+pub use archive::Part;
 
 /// WebKit needs many times the size of a page to lay it out.
 const LARGEST: usize = 64 << 20;
@@ -41,13 +42,15 @@ struct RawPart {
 
 #[repr(C)]
 #[derive(Clone, PartialEq)]
-struct Now {
-    zoom: f64,
-    loading: bool,
+pub struct Now {
+    pub zoom: f64,
+    pub loading: bool,
     can_go_back: bool,
     found: i32,
     title: [c_char; 512],
     error: [c_char; 512],
+    /// What the helper last told: the slide in view, the match in view and how many there are.
+    pub told: [i32; 3],
 }
 
 unsafe extern "C" {
@@ -59,6 +62,8 @@ unsafe extern "C" {
         wake: extern "C" fn(*mut c_void),
         context: *mut c_void,
     ) -> *mut c_void;
+    fn web_help(web: *mut c_void, script: *const c_char, zooms: bool);
+    fn web_run(web: *mut c_void, script: *const c_char);
     fn web_load(web: *mut c_void, scripts: bool, remote: bool);
     fn web_command(web: *mut c_void, key: c_char);
     fn web_back(web: *mut c_void);
@@ -69,14 +74,14 @@ unsafe extern "C" {
 }
 
 /// The web view of web.m. Lives on the window's thread, as `NativeView` can't leave it.
-struct Web {
+pub struct Web {
     raw: *mut c_void,
     waker: *mut Waker,
 }
 
 impl Web {
     /// `None` without a window system, as in tests.
-    fn new(slot: &NativeView, file: Option<&Path>, parts: &[Part], waker: Waker) -> Option<Web> {
+    pub fn new(slot: &NativeView, file: Option<&Path>, parts: &[Part], waker: Waker) -> Option<Web> {
         extern "C" fn wake(context: *mut c_void) {
             // SAFETY: `context` is the waker below, which outlives the web view.
             unsafe { (*context.cast::<Waker>())() }
@@ -98,9 +103,34 @@ impl Web {
         Some(Web { raw: web, waker })
     }
 
-    fn now(&self) -> Now {
-        let mut now = NOTHING;
+    /// Loads the page with a script of our own beside it, which runs though the page's own stay off. With `zooms` it does
+    /// the zooming too.
+    pub fn load_with(&self, helper: &CStr, zooms: bool) {
         // SAFETY: the web view is alive until `drop`, here and in every call below.
+        unsafe {
+            web_help(self.raw, helper.as_ptr(), zooms);
+            web_load(self.raw, false, false);
+        }
+    }
+
+    /// Runs `script` where the helper runs.
+    pub fn run(&self, script: &str) {
+        if let Ok(script) = CString::new(script) {
+            unsafe { web_run(self.raw, script.as_ptr()) };
+        }
+    }
+
+    /// `+`, `-` and `0` zoom, `r` reloads.
+    pub fn command(&self, key: char) {
+        unsafe { web_command(self.raw, key as c_char) };
+    }
+
+    pub fn show(&self, on: bool) {
+        unsafe { web_shown(self.raw, on) };
+    }
+
+    pub fn now(&self) -> Now {
+        let mut now = NOTHING;
         unsafe { web_state(self.raw, &mut now) };
         now
     }
@@ -116,7 +146,13 @@ impl Drop for Web {
     }
 }
 
-const NOTHING: Now = Now { zoom: 1.0, loading: true, can_go_back: false, found: 0, title: [0; 512], error: [0; 512] };
+pub const NOTHING: Now = Now { zoom: 1.0, loading: true, can_go_back: false, found: 0, title: [0; 512], error: [0; 512], told: [0; 3] };
+
+impl Now {
+    pub fn error(&self) -> String {
+        string(&self.error)
+    }
+}
 
 fn string(from: &[c_char; 512]) -> String {
     // SAFETY: web.m ends both strings with a zero.
@@ -148,7 +184,6 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     Ok(Box::new(move |waker| {
         let read = match read {
             Ok(r) => r,
-            // Shown in the panel rather than as an error, so that another viewer can still be picked.
             Err(why) => return Box::new(Broken { why }),
         };
         let slot = NativeView::new();
@@ -180,8 +215,9 @@ struct Read {
     wants: (bool, bool),
 }
 
-struct Broken {
-    why: String,
+/// Says why a file can't be shown. In the panel rather than as an error, so that another viewer can still be picked.
+pub struct Broken {
+    pub why: String,
 }
 
 impl Body for Broken {
@@ -230,10 +266,9 @@ impl Page {
         }
     }
 
-    /// `+`, `-` and `0` zoom, `r` reloads.
     fn command(&self, key: char) {
         if let Some(w) = &self.web {
-            unsafe { web_command(w.raw, key as c_char) };
+            w.command(key);
         }
     }
 
@@ -320,7 +355,7 @@ impl Body for Page {
             out = out.child(letterhead(m, k));
         }
         out = out.children(self.strip(id, k));
-        let error = string(&self.now.error);
+        let error = self.now.error();
         if !error.is_empty() {
             return out.child(message(&error, k));
         }
@@ -439,7 +474,7 @@ impl Body for Page {
 
     fn shown(&mut self, on: bool) {
         if let Some(w) = &self.web {
-            unsafe { web_shown(w.raw, on) };
+            w.show(on);
         }
     }
 }
@@ -484,12 +519,12 @@ static RELOAD: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M12.8 6.500A5 5 0 1 0 13 9M13 3.300v3.400H9.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-static ZOOM_IN: Icon = Icon {
+pub static ZOOM_IN: Icon = Icon {
     name: "ab-zoom-in",
     view: 16.0,
     body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M7 5.300v3.400M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
 };
-static ZOOM_OUT: Icon = Icon {
+pub static ZOOM_OUT: Icon = Icon {
     name: "ab-zoom-out",
     view: 16.0,
     body: r#"<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.2 10.200L13.5 13.500M5.3 7h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,

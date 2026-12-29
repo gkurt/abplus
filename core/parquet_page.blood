@@ -32,7 +32,7 @@ pub fn Values.at(v: Values, i: u64) -> [u8] {
 pub fn Values.size(v: Values) -> u64 { v.bytes.len() + v.ends.len() * 4 }
 
 /// What a page holds. An entry is a value, or a place that a null or an empty list takes up.
-pub struct Page {
+pub struct DataPage {
     pub values: Values
     /// The values are in the column's dictionary.
     pub coded: bool
@@ -46,9 +46,9 @@ pub struct Page {
     pub entries: u64
 }
 
-pub fn Page.none() -> Page { Page { values: Values.none(), coded: false, slots: [], defs: [], reps: [], starts: [], entries: 0 } }
+pub fn DataPage.none() -> DataPage { DataPage { values: Values.none(), coded: false, slots: [], defs: [], reps: [], starts: [], entries: 0 } }
 
-pub fn Page.size(p: Page) -> u64 {
+pub fn DataPage.size(p: DataPage) -> u64 {
     p.values.size() + p.slots.len() * 4 + p.defs.len() + p.reps.len() + p.starts.len() * 4
 }
 
@@ -380,7 +380,7 @@ pub fn read_dictionary(file: [u8], h: PageHeader, codec: u64, leaf: Leaf) -> Val
 }
 
 /// Unpacks a data page. `words` is how many values the column's dictionary has.
-pub fn read_page(file: [u8], h: PageHeader, codec: u64, leaf: Leaf, words: u64) -> Page fails { ParquetError } {
+pub fn read_page(file: [u8], h: PageHeader, codec: u64, leaf: Leaf, words: u64) -> DataPage fails { ParquetError } {
     if h.values > MAX_PAGE_VALUES { fail broken("a page has too many values") }
     let packed = file[h.at..h.at + h.packed]
     let d: Vec<u8> = []
@@ -398,7 +398,7 @@ pub fn read_page(file: [u8], h: PageHeader, codec: u64, leaf: Leaf, words: u64) 
         if leaf.rep > 0 { reps = levels_v1(d, mut at, h.rep_encoding, leaf.rep, h.values)? }
         if leaf.def > 0 { defs = levels_v1(d, mut at, h.def_encoding, leaf.def, h.values)? }
     }
-    let page = Page.none()
+    let page = DataPage.none()
     page.entries = h.values
     if leaf.rep > 0 {
         page.reps.reserve_u8(h.values)

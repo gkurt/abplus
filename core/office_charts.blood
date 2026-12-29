@@ -1,0 +1,396 @@
+/// Charts, drawn from the values that a file keeps next to the link to its workbook.
+namespace viewcore
+
+priv const MAX_POINTS: u64 = 2000
+
+pub struct Series { name: str, colour: str, line: str, values: Vec<Option<f64>>, across: Vec<Option<f64>>, own_colours: Map<u64, str> }
+
+/// The series drawn in one way, on one pair of axes.
+pub struct Plot { kind: str, sideways: bool, grouping: str, hole: f64, gap: f64, axis: str, series: Vec<Series> }
+
+pub struct Scale { low: f64, high: f64, step: f64, percent: bool }
+
+pub struct Chart { title: str, labels: Vec<str>, plots: Vec<Plot>, legend: str }
+
+/// The numbers or texts of a `cat`, `val` or `tx`, by their place.
+priv fn cached(x: Xml, e: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let list = 0u64
+    for name in ["strCache", "numCache", "strLit", "numLit", "lvl"] { if list == 0 { list = x.deep(e, name) } }
+    for pt in x.kids(list) {
+        if !x.is(pt, "pt") { continue }
+        let i = std.f64.clamp(x.num(pt, "idx") ?? 0.0, 0.0, 1.0e6).to_u64()
+        if i >= MAX_POINTS { continue }
+        while out.len() <= i { out.push("") }
+        out[i] = x.text(x.kid(pt, "v"))
+    }
+    out
+}
+
+priv fn cached_numbers(x: Xml, e: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    for v in cached(x, e) { out.push(amount(std.bytes.of_str(v))) }
+    out
+}
+
+/// The colour of a shape's inside, or of its line.
+priv fn flat_colour(p: Pkg, k: Look, part: u64, pr: u64) -> str {
+    let f = fill_in(p, k, At { part, el: pr }, .None)
+    if f is .Some(v) {
+        if v is .Flat { c } { return c.css() }
+        if v is .Gradient { at, own } {
+            let x = p.parts[at.part].xml
+            if colour_in(p, k, At { part: at.part, el: x.path(at.el, ["gsLst", "gs"]) }, own) is .Some(c) { return c.css() }
+        }
+    }
+    ""
+}
+
+priv fn nth_colour(k: Look, n: u64) -> str {
+    let base = k.scheme("accent${n % 6 + 1}") ?? Rgba { r: 0.3, g: 0.5, b: 0.7, a: 1.0 }
+    // Past the sixth, the same colours come back darker.
+    if n < 6 { base.css() } else { base.mixed(0.6, 0.0).css() }
+}
+
+priv fn read_chart(p: Pkg, k: Look, part: u64) -> Chart {
+    let x = p.parts[part].xml
+    let chart = x.kid(x.root(), "chart")
+    let c = Chart { title: "", labels: [], plots: [], legend: "" }
+    let title = x.kid(chart, "title")
+    if title != 0 {
+        c.title = plain_text(x, x.path(title, ["tx", "rich"])).replace("\n", " ")
+        if c.title == "" { c.title = std.text.join(cached(x, x.kid(title, "tx")), " ") }
+    }
+    let legend = x.kid(chart, "legend")
+    if legend != 0 { c.legend = x.attr(x.kid(legend, "legendPos"), "val"); if c.legend == "" { c.legend = "r" } }
+    let count = 0u64
+    for e in x.kids(x.kid(chart, "plotArea")) {
+        let name = std.text.from_utf8_lossy(x.name(e))
+        if !name.ends_with("Chart") { continue }
+        let kind = match name {
+            "barChart" | "bar3DChart" => "bar", "lineChart" | "line3DChart" | "stockChart" => "line", "areaChart" | "area3DChart" => "area"
+            "pieChart" | "pie3DChart" | "ofPieChart" => "pie", "doughnutChart" => "ring", "scatterChart" | "bubbleChart" => "dots", _ => ""
+        }
+        let plot = Plot {
+            kind: kind.clone(), sideways: x.attr(x.kid(e, "barDir"), "val") == "bar", grouping: x.attr(x.kid(e, "grouping"), "val")
+            hole: std.f64.clamp(x.num(x.kid(e, "holeSize"), "val") ?? 50.0, 0.0, 90.0) / 100.0
+            gap: std.f64.clamp(x.num(x.kid(e, "gapWidth"), "val") ?? 150.0, 0.0, 500.0) / 100.0, axis: "", series: []
+        }
+        for s in x.kids(e) {
+            if x.is(s, "axId") { plot.axis = x.attr(s, "val") }
+            if !x.is(s, "ser") || count >= 200 { continue }
+            let n = (x.num(x.kid(s, "order"), "val") ?? count.to_f64()).to_u64()
+            let pr = x.kid(s, "spPr")
+            let line = flat_colour(p, k, part, x.kid(pr, "ln"))
+            let inside = flat_colour(p, k, part, pr)
+            if inside == "" { inside = if line != "" { line.clone() } else { nth_colour(k, n % 60) } }
+            let own: Map<u64, str> = Map.new()
+            for d in x.kids(s) {
+                if !x.is(d, "dPt") { continue }
+                let colour = flat_colour(p, k, part, x.kid(d, "spPr"))
+                if colour != "" { own.insert((x.num(x.kid(d, "idx"), "val") ?? 0.0).to_u64(), colour) }
+            }
+            let labels = cached(x, x.kid(s, "cat"))
+            if labels.len() > c.labels.len() { c.labels = move labels }
+            let heights = if kind == "dots" { x.kid(s, "yVal") } else { x.kid(s, "val") }
+            plot.series.push(Series {
+                name: std.text.join(cached(x, x.kid(s, "tx")), " "), colour: inside.clone(), line: if line != "" { line } else { inside }
+                values: cached_numbers(x, heights), across: cached_numbers(x, x.kid(s, "xVal")), own_colours: move own
+            })
+            count += 1
+        }
+        c.plots.push(move plot)
+    }
+    c
+}
+
+/// Round numbers around the values from `low` to `high`.
+priv fn nice_scale(low: f64, high: f64, percent: bool) -> Scale {
+    let span = std.f64.max(high - low, 1.0e-9)
+    let raw = span / 5.0
+    let ten = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let r = raw / ten
+    let step = ten * (if r <= 1.0 { 1.0 } else if r <= 2.0 { 2.0 } else if r <= 5.0 { 5.0 } else { 10.0 })
+    let top = std.f64.ceil(high / step - 1.0e-9) * step
+    Scale { low: std.f64.floor(low / step + 1.0e-9) * step, high: if top <= low { low + step } else { top }, step, percent }
+}
+
+pub fn Scale.at(s: Scale, v: f64) -> f64 { std.f64.clamp((v - s.low) / (s.high - s.low), -0.05, 1.05) }
+
+pub fn Scale.label(s: Scale, v: f64) -> str {
+    if s.percent { return "${dec(v * 100.0)}%" }
+    let a = magnitude(v)
+    if s.step >= 1.0e9 { return "${dec(v / 1.0e9)}B" }
+    if s.step >= 1.0e6 { return "${dec(v / 1.0e6)}M" }
+    if a < 1000.0 { return dec(v) }
+    let whole = "${std.f64.round(a).to_u64()}"
+    let out = if v < 0.0 { "-" } else { "" }
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { out.push(",") }
+        out.push(whole[i..i + 1])
+    }
+    out
+}
+
+/// The scale of the axis that `plots` with this id share.
+priv fn scale_of(p: Pkg, part: u64, c: Chart, axis: str, sideways_dots: bool) -> Scale {
+    let (low, high, whole) = (0.0f64, 0.0f64, false)
+    let seen = false
+    for plot in c.plots {
+        if plot.axis != axis { continue }
+        if plot.grouping == "percentStacked" { whole = true }
+        let stacked = plot.grouping == "stacked"
+        let most = 0u64
+        for s in plot.series { most = std.num.max(most, s.values.len()) }
+        for i in 0..most {
+            let (up, down) = (0.0f64, 0.0f64)
+            for s in plot.series {
+                let list = if sideways_dots { s.across.view_of() } else { s.values.view_of() }
+                if i >= list.len { continue }
+                let .Some(v) = list[i] else { continue }
+                if stacked { if v > 0.0 { up += v } else { down += v } } else {
+                    if plot.kind == "dots" || plot.kind == "line" { if !seen { low = v; high = v } }
+                    low = std.f64.min(low, v)
+                    high = std.f64.max(high, v)
+                }
+                seen = true
+            }
+            if stacked { low = std.f64.min(low, down); high = std.f64.max(high, up) }
+        }
+    }
+    let x = p.parts[part].xml
+    let percent = whole
+    // Lines far above 0 may leave it out, the way Office does it.
+    if low > 0.0 && low < high * 0.84 { low = 0.0 }
+    if high < 0.0 { high = 0.0 }
+    let (fixed_low, fixed_high): (Option<f64>, Option<f64>) = (.None, .None)
+    for e in x.kids(x.path(x.root(), ["chart", "plotArea"])) {
+        if x.attr(x.kid(e, "axId"), "val") != axis { continue }
+        fixed_low = x.num(x.path(e, ["scaling", "min"]), "val")
+        fixed_high = x.num(x.path(e, ["scaling", "max"]), "val")
+        if x.attr(x.kid(e, "numFmt"), "formatCode").contains("%") { percent = true }
+    }
+    if whole { low = 0.0; high = 1.0; fixed_low = .None; fixed_high = .None }
+    let s = nice_scale(fixed_low ?? low, fixed_high ?? high, percent)
+    if fixed_low is .Some(v) { s.low = v }
+    if fixed_high is .Some(v) { if v > s.low { s.high = v } }
+    s
+}
+
+priv fn chart_text(mut o: Out, x: f64, y: f64, anchor: str, size: f64, colour: str, s: str) {
+    if s == "" { return }
+    o.put("<text x=${dec(x)} y=${dec(y)} text-anchor=${anchor} font-size=${dec(size)} fill='${colour}'>")
+    o.text(s)
+    o.put("</text>")
+}
+
+priv fn cut_text(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[0..s.floor_char_boundary(most)]}…" } }
+
+/// Fills `w` by `h` points. Has to be in a box of its own.
+priv fn draw_chart(p: Pkg, k: Look, mut o: Out, part: u64, w: f64, h: f64) {
+    let c = read_chart(p, k, part)
+    let known = false
+    let any = 0u64
+    for plot in c.plots { any += plot.series.len(); if plot.kind != "" { known = true } }
+    if !known || any == 0 || w < 20.0 || h < 20.0 {
+        o.put("<div class='o box' style='inset:0'>Chart")
+        if c.title != "" { o.put(": "); o.text(c.title) }
+        o.put("</div>")
+        return
+    }
+    let x = p.parts[part].xml
+    let ink = colour_in(p, k, At { part, el: x.path(x.root(), ["txPr", "p", "pPr", "defRPr", "solidFill"]) }, .None) ?? (k.scheme("tx1") ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })
+    ink.a = 0.75
+    let text = ink.css()
+    ink.a = 0.18
+    let faint = ink.css()
+    let size = std.f64.clamp((x.num(x.path(x.root(), ["txPr", "p", "pPr", "defRPr"]), "sz") ?? 1100.0) / 100.0, 5.0, 24.0)
+    let size = std.f64.min(size, std.f64.max(h / 14.0, 4.0))
+    o.put("<svg class=chart viewBox='0 0 ${dec(w)} ${dec(h)}' role=img aria-label='Chart ")
+    o.text(c.title)
+    o.put("'>")
+    let back = flat_colour(p, k, part, x.kid(x.root(), "spPr"))
+    if back != "" { o.put("<rect width=${dec(w)} height=${dec(h)} fill='${back}'/>") }
+    let (top, bottom, left, right) = (size, h - size, size, w - size)
+    if c.title != "" {
+        chart_text(mut o, w / 2.0, top + size, "middle", size * 1.3, text, cut_text(c.title, 120))
+        top += size * 2.4
+    }
+
+    let round = c.plots[0].kind == "pie" || c.plots[0].kind == "ring"
+    let names: Vec<str> = []
+    let colours: Vec<str> = []
+    if round {
+        for i in 0..std.num.min(c.plots[0].series[0].values.len(), 40) {
+            names.push(if i < c.labels.len() { c.labels[i].clone() } else { "${i + 1}" })
+            colours.push(slice_colour(k, c.plots[0].series[0], i))
+        }
+    } else { for plot in c.plots { for s in plot.series { if names.len() < 40 { names.push(s.name.clone()); colours.push(if plot.kind == "line" { s.line.clone() } else { s.colour.clone() }) } } } }
+    if c.legend == "r" || c.legend == "l" || c.legend == "tr" {
+        let longest = 0u64
+        for n in names { longest = std.num.max(longest, std.num.min(n.len(), 24)) }
+        let wide = std.f64.min(longest.to_f64() * size * 0.55 + size * 2.0, w * 0.4)
+        let from = if c.legend == "l" { left } else { right - wide }
+        let y = (top + bottom) / 2.0 - names.len().to_f64() * size * 0.8
+        for i in 0..names.len() {
+            let line = y + i.to_f64() * size * 1.6
+            if line < top - size || line > bottom { continue }
+            o.put("<rect x=${dec(from)} y=${dec(line)} width=${dec(size * 0.7)} height=${dec(size * 0.7)} fill='${colours[i]}'/>")
+            chart_text(mut o, from + size * 1.1, line + size * 0.72, "start", size, text, cut_text(names[i], 24))
+        }
+        if c.legend == "l" { left += wide } else { right -= wide }
+    } else if c.legend != "" {
+        let whole = 0.0
+        for n in names { whole += std.num.min(n.len(), 24).to_f64() * size * 0.55 + size * 2.2 }
+        let at = std.f64.max((w - whole) / 2.0, left)
+        let line = if c.legend == "t" { top } else { bottom - size * 0.7 }
+        for i in 0..names.len() {
+            if at > right { break }
+            o.put("<rect x=${dec(at)} y=${dec(line)} width=${dec(size * 0.7)} height=${dec(size * 0.7)} fill='${colours[i]}'/>")
+            chart_text(mut o, at + size * 1.1, line + size * 0.72, "start", size, text, cut_text(names[i], 24))
+            at += std.num.min(names[i].len(), 24).to_f64() * size * 0.55 + size * 2.2
+        }
+        if c.legend == "t" { top += size * 1.8 } else { bottom -= size * 1.8 }
+    }
+    if round { draw_round(k, mut o, c.plots[0], left, top, right, bottom) } else { draw_plots(p, mut o, part, c, [left, top, right, bottom], size, text, faint) }
+    o.put("</svg>")
+}
+
+priv fn slice_colour(k: Look, s: Series, i: u64) -> str { s.own_colours.lookup(i) ?? nth_colour(k, i % 60) }
+
+priv fn draw_round(k: Look, mut o: Out, plot: Plot, left: f64, top: f64, right: f64, bottom: f64) {
+    let r = std.f64.max(std.f64.min(right - left, bottom - top) / 2.0, 1.0)
+    let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0)
+    let rings = if plot.kind == "ring" { std.num.min(plot.series.len(), 8) } else { 1u64 }
+    let hole = if plot.kind == "ring" { r * plot.hole } else { 0.0 }
+    let deep = (r - hole) / rings.to_f64()
+    for n in 0..rings {
+        let s = plot.series[n]
+        let sum = 0.0
+        for v in s.values { sum += magnitude(v ?? 0.0) }
+        if sum <= 0.0 { continue }
+        let (near, far) = (hole + deep * n.to_f64(), hole + deep * (n + 1).to_f64())
+        let at = -90.0
+        for i in 0..s.values.len() {
+            let sweep = magnitude(s.values[i] ?? 0.0) / sum * 360.0
+            if sweep <= 0.0 { continue }
+            let a = at * std.f64.PI / 180.0
+            let b = (at + sweep) * std.f64.PI / 180.0
+            let pen = Pen.new()
+            pen.go("M", cx + far * std.f64.cos(a), cy + far * std.f64.sin(a))
+            pen.arc(far, far, at, sweep)
+            pen.go("L", cx + near * std.f64.cos(b), cy + near * std.f64.sin(b))
+            pen.arc(near, near, at + sweep, -sweep)
+            pen.close()
+            o.put("<path d='${pen.out}' fill='${slice_colour(k, s, i)}' stroke='#fff' stroke-width=${dec(std.f64.min(r / 100.0, 1.0))} />")
+            at += sweep
+        }
+    }
+}
+
+priv fn draw_plots(p: Pkg, mut o: Out, part: u64, c: Chart, area: [f64; 4], size: f64, text: str, faint: str) {
+    let (left, top, right, bottom) = (area[0], area[1], area[2], area[3])
+    let sideways = c.plots[0].sideways
+    let dots = c.plots[0].kind == "dots"
+    let main = scale_of(p, part, c, c.plots[0].axis, false)
+    let along = scale_of(p, part, c, c.plots[0].axis, true)
+    let count = c.labels.len()
+    for plot in c.plots { for s in plot.series { count = std.num.max(count, s.values.len()) } }
+    if count == 0 { return }
+
+    let steps = std.f64.clamp(std.f64.round((main.high - main.low) / main.step), 1.0, 40.0).to_u64()
+    let widest = 0u64
+    if sideways { for l in c.labels { widest = std.num.max(widest, std.num.min(l.len(), 20)) } } else {
+        for i in 0..=steps { widest = std.num.max(widest, main.label(main.low + i.to_f64() * main.step).len()) }
+    }
+    left += std.f64.min(widest.to_f64() * size * 0.55 + size * 0.6, (right - left) * 0.4)
+    bottom -= size * 1.5
+    if right - left < 4.0 || bottom - top < 4.0 { return }
+    let (wide, tall) = (right - left, bottom - top)
+
+    // Labels that would run into each other are skipped, here and below.
+    let apart = 1u64
+    if sideways {
+        let longest = std.num.max(main.label(main.low).len(), main.label(main.high).len()).to_f64() * size * 0.6 + size * 0.5
+        apart = std.f64.ceil(longest * steps.to_f64() / wide).to_u64()
+    }
+    for i in 0..=steps {
+        let v = main.low + i.to_f64() * main.step
+        if v > main.high + main.step * 0.01 { break }
+        let f = main.at(v)
+        if sideways {
+            o.put("<path d='M${dec(left + f * wide)} ${dec(top)}V${dec(bottom)}' stroke='${faint}' stroke-width=.75 />")
+            if i % std.num.max(apart, 1) == 0 { chart_text(mut o, left + f * wide, bottom + size * 1.2, "middle", size, text, main.label(v)) }
+        } else {
+            o.put("<path d='M${dec(left)} ${dec(bottom - f * tall)}H${dec(right)}' stroke='${faint}' stroke-width=.75 />")
+            chart_text(mut o, left - size * 0.5, bottom - f * tall + size * 0.35, "end", size, text, main.label(v))
+        }
+    }
+    let slot = (if sideways { tall } else { wide }) / count.to_f64()
+    if dots {
+        let n = std.f64.clamp(std.f64.round((along.high - along.low) / along.step), 1.0, 40.0).to_u64()
+        for i in 0..=n {
+            let v = along.low + i.to_f64() * along.step
+            chart_text(mut o, left + along.at(v) * wide, bottom + size * 1.2, "middle", size, text, along.label(v))
+        }
+    } else {
+        let longest = 1u64
+        for l in c.labels { longest = std.num.max(longest, std.num.min(l.len(), 20)) }
+        let every = std.f64.ceil(std.f64.max((if sideways { size * 1.2 } else { longest.to_f64() * size * 0.55 + 2.0 }) / slot, 1.0)).to_u64()
+        for i in 0..c.labels.len() {
+            if i % every != 0 { continue }
+            let mid = (i.to_f64() + 0.5) * slot
+            if sideways { chart_text(mut o, left - size * 0.5, bottom - mid + size * 0.35, "end", size, text, cut_text(c.labels[i], 20)) }
+            else { chart_text(mut o, left + mid, bottom + size * 1.2, "middle", size, text, cut_text(c.labels[i], 20)) }
+        }
+    }
+
+    for plot in c.plots {
+        if plot.kind == "" || plot.kind == "pie" || plot.kind == "ring" || o.full() { continue }
+        let scale = if plot.axis == c.plots[0].axis { Scale { low: main.low, high: main.high, step: main.step, percent: main.percent } } else { scale_of(p, part, c, plot.axis, false) }
+        let piled = plot.grouping == "stacked" || plot.grouping == "percentStacked"
+        let sums: Vec<f64> = Vec.filled(count, 0.0)
+        if plot.grouping == "percentStacked" { for s in plot.series { for i in 0..std.num.min(s.values.len(), count) { sums[i] += magnitude(s.values[i] ?? 0.0) } } }
+        let ups: Vec<f64> = Vec.filled(count, 0.0)
+        let downs: Vec<f64> = Vec.filled(count, 0.0)
+        let zero = std.f64.clamp(scale.at(0.0), 0.0, 1.0)
+        for n in 0..plot.series.len() {
+            let s = plot.series[n]
+            let pen = Pen.new()
+            let floor: Vec<(f64, f64)> = []
+            let marks: Vec<(f64, f64)> = []
+            let broken = true
+            for i in 0..std.num.min(s.values.len(), count) {
+                let .Some(raw) = s.values[i] else { broken = true; continue }
+                let v = if sums[i] > 0.0 { raw / sums[i] } else { raw }
+                let base = if !piled { 0.0 } else if v >= 0.0 { ups[i] } else { downs[i] }
+                if piled { if v >= 0.0 { ups[i] += v } else { downs[i] += v } }
+                let to = scale.at(base + v)
+                let from = if piled && base != 0.0 { scale.at(base) } else { zero }
+                if plot.kind == "bar" {
+                    let bars = if piled { 1.0 } else { plot.series.len().to_f64() }
+                    let thick = slot / (bars + plot.gap)
+                    let start = i.to_f64() * slot + thick * plot.gap / 2.0 + (if piled { 0.0 } else { thick * n.to_f64() })
+                    let (a, b) = (std.f64.min(from, to), std.f64.max(from, to))
+                    let place = if plot.sideways { "x=${dec(left + a * wide)} y=${dec(bottom - start - thick)} width=${dec((b - a) * wide)} height=${dec(thick)}" }
+                        else { "x=${dec(left + start)} y=${dec(bottom - b * tall)} width=${dec(thick)} height=${dec((b - a) * tall)}" }
+                    o.put("<rect ${place} fill='${s.own_colours.lookup(i) ?? s.colour.clone()}'/>")
+                    continue
+                }
+                let across = if plot.kind == "dots" { if i < s.across.len() { s.across[i] ?? 0.0 } else { (i + 1).to_f64() } } else { 0.0 }
+                let px = if plot.kind == "dots" { left + along.at(across) * wide } else { left + (i.to_f64() + 0.5) * slot }
+                let py = bottom - to * tall
+                if plot.kind == "dots" { marks.push((px, py)); continue }
+                pen.go(if broken { "M" } else { "L" }, px, py)
+                broken = false
+                floor.push((px, bottom - from * tall))
+            }
+            if plot.kind == "dots" { for m in marks { o.put("<circle cx=${dec(m.0)} cy=${dec(m.1)} r=${dec(size * 0.3)} fill='${s.colour}'/>") } }
+            if plot.kind == "line" && pen.out != "" { o.put("<path d='${pen.out}' fill=none stroke='${s.line}' stroke-width=2.25 stroke-linejoin=round stroke-linecap=round />") }
+            if plot.kind == "area" && floor.len() > 1 {
+                for i in 0..floor.len() { let q = floor[floor.len() - 1 - i]; pen.go("L", q.0, q.1) }
+                o.put("<path d='${pen.out}Z' fill='${s.colour}'/>")
+            }
+        }
+    }
+}
