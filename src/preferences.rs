@@ -8,14 +8,10 @@ use crate::State;
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Theme, all_extensions};
 use crate::window::WinId;
-use crate::view::{BAR, notice, panel_button};
+use crate::view::{BAR, notice};
 
-pub fn view(s: &State, w: WinId, inset: f32, k: &Kit) -> El {
-    let mut bar = row().key("toolbar").w_full().h(BAR).pl(inset + 12.0).pr(12.0).gap(10.0).center_y().window_drag();
-    if !s.settings.panel {
-        bar = bar.child(panel_button(k));
-    }
-    bar = bar
+pub fn view(s: &State, w: WinId, k: &Kit) -> El {
+    let bar = row().key("toolbar").w_full().h(BAR).px(12.0).gap(10.0).center_y()
         .child(text("Settings").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0))
         .child(Button::new("Done").on_press(move |s: &mut State| s.toggle_settings(w)).build(k).key("done"));
     let page = col().w_full().max_w(620.0).px(24.0).py(20.0).gap(28.0).child(defaults(s, k)).child(looks(s, w, k));

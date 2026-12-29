@@ -17,11 +17,11 @@ use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::WinId;
-use crate::{Dragged, State, openin, preferences, side};
+use crate::{Dragged, State, openin, preferences, side, tabs};
 
 const LINE: f32 = 18.0;
 /// The height of the strip at the top of each panel.
-pub const BAR: f32 = 52.0;
+pub const BAR: f32 = 46.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(match s.settings.theme {
@@ -35,10 +35,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let side = if s.settings.panel { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
     let main = if s.win(w).settings_open {
-        preferences::view(s, w, if s.settings.panel { 0.0 } else { inset }, &k)
+        preferences::view(s, w, &k)
     } else {
-        panels(s, w, [side, 0.0, width - side, height], inset, &k, &mut layer)
+        panels(s, w, [0.0, 0.0, width - side, height - tabs::STRIP], &k, &mut layer)
     };
+    let main = tabs::with_strip(tabs::strip(s, w, width - side, if s.settings.panel { 0.0 } else { inset }, &k), main);
     let body = if s.settings.panel {
         SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
             .key("split")
@@ -56,14 +57,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// The open files side by side. `area` is where they go in the window.
-fn panels(s: &State, w: WinId, area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+fn panels(s: &State, w: WinId, area: [f32; 4], k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(tab) = s.win(w).tab() else { return welcome(s, w, k) };
     let floating = RefCell::new(layer);
     let rects = tab.layout.leaf_rects(area);
     let dock = Dock::new(&tab.layout, |id| {
         let rect = rects.iter().find(|(i, _)| *i == id).map_or(area, |r| r.1);
         match s.pane(*id) {
-            Some(p) => panel(s, w, p, rect, area, inset, k, &mut floating.borrow_mut()),
+            Some(p) => panel(s, w, p, rect[2], k, &mut floating.borrow_mut()),
             None => el(),
         }
     })
@@ -101,12 +102,9 @@ fn target_at(s: &State, w: WinId, at: PointerEvent) -> Option<DockDropTarget<Pan
     resolve_drop_target(&s.win(w).tab()?.layout, [0.0, 0.0, at.w, at.h], [at.x, at.y], DockZoneConfig::default())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn panel(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+fn panel(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = p.id;
-    let top = rect[1] < 1.0;
-    let corner = top && rect[0] < 1.0;
-    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, rect, area, if corner { inset } else { 0.0 }, k, layer));
+    let mut out = col().w_full().h_full().fill(k.c.page).child(toolbar(s, w, p, width, k, layer));
     if let Some(e) = &p.error {
         out = out.child(notice(e, k));
     } else if let Some(o) = p.open.as_ref().filter(|o| !o.info.note.is_empty()) {
@@ -128,25 +126,15 @@ fn panel(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f
     out.child(body).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
 
-/// `inset` is the room that the window's own buttons take at the start.
-#[allow(clippy::too_many_arguments)]
-fn toolbar(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
-    let (id, width) = (p.id, rect[2]);
-    let top = rect[1] < 1.0;
+fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+    let id = p.id;
     let tab = s.win(w).tab();
     let several = tab.is_some_and(|t| t.layout.pane_count() > 1);
     let focused = tab.is_some_and(|t| t.focus == id);
-    let mut bar = row().key("toolbar").w_full().h(BAR).pr(12.0).pl(inset + 12.0).gap(10.0).center_y();
-    if top {
-        bar = bar.window_drag();
-    }
-    if top && rect[0] < 1.0 && !s.settings.panel {
-        bar = bar.child(panel_button(k));
-    }
+    let mut bar = row().key("toolbar").w_full().h(BAR).px(12.0).gap(10.0).center_y();
     let name = p.path().map_or("Empty".into(), |p| file_name(p));
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
-    // The window draws over its own title bar, so the file's name goes here.
     bar = bar.child(
         col().key("title").grow(1.0).min_w(90.0).gap(1.0)
             .child(text(name).key("name").font(k.ty.text_small_medium).color(ink).w_full().truncate_middle())
@@ -212,9 +200,6 @@ fn toolbar(s: &State, w: WinId, p: &Pane, rect: [f32; 4], area: [f32; 4], inset:
         }
         bar = bar.children(openin::button(s, id, k, layer));
     }
-    if top && rect[0] + rect[2] > area[0] + area[2] - 1.0 {
-        bar = bar.child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
-    }
     if several {
         bar = bar.child(
             IconButton::new(k.glyph.close).help("Close panel").on_press(move |s: &mut State| s.close_pane(id)).build(k).key(format!("close-{id}")),
@@ -279,16 +264,11 @@ pub fn message(what: &str, k: &Kit) -> El {
 
 fn welcome(s: &State, w: WinId, k: &Kit) -> El {
     let title = if s.win(w).hover.is_some() { "Drop to open" } else { "Drop a file here" };
-    // With the side panel hidden, this is where to bring it back.
-    let bar = row().key("toolbar").w_full().h(BAR).window_drag();
-    let mut c = col().key("welcome").w_full().grow(1.0).center().gap(12.0)
+    let c = col().key("welcome").w_full().grow(1.0).center().gap(12.0)
         .child(text(title).font(type_::TITLE).color(k.c.text_base))
         .child(text("CSV, text, images and any other file").font(k.ty.body).color(k.c.text_muted))
         .child(Button::new("Open a file").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"));
-    if !s.settings.panel {
-        c = c.child(Button::new("Show files").on_press(|s: &mut State| s.toggle_panel()).build(k).key("panel-toggle"));
-    }
-    col().w_full().h_full().child(bar).child(c)
+    c.h_full()
 }
 
 /// Columns as wide as what the first rows hold.

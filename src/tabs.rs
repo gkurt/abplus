@@ -1,1 +1,117 @@
-//! The strip of tabs at the top of a window.
+//! The strip of tabs at the top of a window. A tab can be dragged along it, onto the panels to split
+//! them, to another window, or out of every window to get its own.
+
+use rune::{DragPayload, El, PayloadDragOutcome, PayloadHoverPhase, Tx, col, el, row, text};
+use rune_kit::{Button, IconButton, Kit};
+
+use crate::load::file_name;
+use crate::view::panel_button;
+use crate::window::{Tab, TabId, WinId};
+use crate::{Dragged, State};
+
+pub const STRIP: f32 = 44.0;
+const TAB_H: f32 = 30.0;
+const GAP: f32 = 4.0;
+
+/// `inset` is the room that the window's own buttons take at the start.
+pub fn strip(s: &State, w: WinId, width: f32, inset: f32, k: &Kit) -> El {
+    let win = s.win(w);
+    let mut bar = row().key("strip").w_full().h(STRIP).pl(inset + 8.0).pr(8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
+    let mut left = width - inset - 16.0 - 34.0 - 68.0;
+    if !s.settings.panel {
+        bar = bar.child(panel_button(k));
+        left -= 34.0;
+    }
+    let each = (left / win.tabs.len().max(1) as f32 - GAP).clamp(44.0, 200.0);
+    let mut tabs = row().key("tabs").h(TAB_H).gap(GAP).center_y();
+    for (i, t) in win.tabs.iter().enumerate() {
+        tabs = tabs.child(tab(s, w, t, each, win.strip_drop == Some(i), k));
+    }
+    let end = win.strip_drop == Some(win.tabs.len());
+    let place = move |s: &State, x: f32| {
+        let at = ((x + (each + GAP) / 2.0) / (each + GAP)).max(0.0) as usize;
+        at.min(s.win(w).tabs.len())
+    };
+    let tabs = tabs
+        .child(mark(end, k))
+        .child(IconButton::new(&PLUS).help("New tab").on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab"));
+    // The room after the tabs takes drops too.
+    let lane = row().key("lane").grow(1.0).min_w(0.0).h_full().center_y().clip_rounded(0.0).child(tabs)
+        .accepts_payload(|_: &State, p| p.is::<Dragged>())
+        .on_payload_hover(move |s: &mut State, h, _| {
+            let at = h.point().filter(|_| h.phase() != PayloadHoverPhase::Leave).map(|p| place(s, p.x));
+            s.win_mut(w).strip_drop = at;
+        })
+        .on_payload_drop_as(move |s: &mut State, what: &Dragged, at, _| {
+            let at = place(s, at.x);
+            s.win_mut(w).strip_drop = None;
+            match what {
+                Dragged::Tab(t) => s.move_tab(*t, w, at),
+                Dragged::File(path) => {
+                    s.load_in_tab(w, path);
+                    let new = s.win(w).active;
+                    s.move_tab(new, w, at);
+                }
+            }
+        });
+    bar.child(lane).child(Button::new("Open").on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx)).build(k).key("open"))
+}
+
+/// Shows where a drop would go.
+fn mark(on: bool, k: &Kit) -> El {
+    let line = el().w(2.0).h(TAB_H - 8.0).radius(1.0);
+    if on { line.fill(k.c.text_base) } else { line.w(0.0) }
+}
+
+/// The names of the files in a tab, the one in use first.
+fn title(s: &State, t: &Tab) -> String {
+    let name = |id| s.pane(id).and_then(|p| p.path()).map(|p| file_name(p));
+    let first = name(t.focus).unwrap_or_else(|| "New tab".into());
+    match t.layout.pane_count() {
+        0 | 1 => first,
+        n => format!("{first} + {}", n - 1),
+    }
+}
+
+fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> El {
+    let id = t.id;
+    let active = s.win(w).active == id;
+    let name = title(s, t);
+    let ink = if active { k.c.text_base } else { k.c.text_muted };
+    let mut chip = row().key(format!("tab-{id}")).role("tab").label(name.clone()).w(width).h(TAB_H).pl(10.0).pr(4.0).gap(4.0).center_y().radius(7.0)
+        .hover_group()
+        .child(text(name.clone()).font(k.ty.text_small).color(ink).grow(1.0).min_w(0.0).truncate_middle());
+    if width > 70.0 || active {
+        let close = IconButton::new(k.glyph.close).label("Close tab").on_press(move |s: &mut State| s.close_tab(w, id)).build(k).key("close");
+        chip = chip.child(if active { close } else { close.group_opacity(0.0, 1.0) });
+    }
+    chip = if active { chip.fill(k.c.page).border(1.0, k.c.border_base) } else { chip.hover_fill(k.c.page) };
+    let chip = chip
+        .help(name.clone())
+        .drag_preview_label(name)
+        .on_press(move |s: &mut State| s.show_tab(w, id))
+        .on_middle_press(move |s: &mut State| s.close_tab(w, id))
+        .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::Tab(id))))
+        .on_payload_drag_end(move |s: &mut State, how, tx| dragged_out(s, id, how, tx));
+    if drop_before { row().center_y().gap(GAP).child(mark(true, k)).child(chip) } else { chip }
+}
+
+/// A tab let go outside every window gets one of its own, unless it already has one.
+fn dragged_out(s: &mut State, tab: TabId, how: PayloadDragOutcome, tx: &mut Tx) {
+    let PayloadDragOutcome::ReleasedOutside { screen } = how else { return };
+    let alone = s.windows.iter().any(|w| w.tabs.len() == 1 && w.tabs[0].id == tab);
+    if !alone {
+        s.open_window(Some(tab), screen, tx);
+    }
+}
+
+static PLUS: rune::Icon = rune::Icon {
+    name: "ab-plus",
+    view: 16.0,
+    body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"#,
+};
+
+/// The strip above what the window shows.
+pub fn with_strip(strip: El, body: El) -> El {
+    col().w_full().h_full().child(strip).child(col().key("under-strip").w_full().grow(1.0).min_h(0.0).child(body))
+}

@@ -23,11 +23,11 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use rune::{App, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
+use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, MenuItem, PageImage, Pixels, TextEdit, Tx, Waker};
 use rune_kit::{DockDropTarget, DockEdge, SortDir};
 
 use crate::core::Sort;
@@ -75,6 +75,8 @@ pub struct State {
 
 /// The file named on the command line, for `setup`, which can't capture anything.
 static FIRST: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+
+static APP: OnceLock<AppHandle<State>> = OnceLock::new();
 
 impl State {
     fn new() -> State {
@@ -355,7 +357,7 @@ impl State {
             .then(|| String::from_utf8_lossy(l.doc.file()).into_owned());
         let shown = l.info.total;
         let pdf = l.pdf.map(|p| Pdf::new(p, version, send, waker, id));
-        let open = Open { path, doc: l.doc, info: l.info, shown, image, pdf, size: l.size, markdown, viewer: l.viewer, choices: l.choices, body, blocks: RefCell::default(), version };
+        let open = Open { path, doc: l.doc, info: l.info, shown, image, pdf, size: l.size, markdown, viewer: l.viewer, choices: l.choices, body, on_screen: false, blocks: RefCell::default(), version };
         pane.table = view::table_state(&open);
         pane.open = Some(open);
         pane.filter = TextEdit::new("");
@@ -498,8 +500,9 @@ impl State {
         self.receive.try_recv().ok()
     }
 
-    /// The filter runs once typing has reached the state, and again when it changed meanwhile.
-    fn poll(&mut self, tx: &mut Tx) -> bool {
+    /// Takes in what workers have finished. The filter runs once typing has reached the state, and
+    /// again when it changed meanwhile.
+    fn absorb(&mut self) -> bool {
         let mut changed = false;
         while let Some(done) = self.next_done() {
             self.finish(done);
@@ -510,17 +513,25 @@ impl State {
                 changed |= body.poll();
             }
         }
+        let typed: Vec<PaneId> = self.panes.iter().filter(|p| p.wants_arranging()).map(|p| p.id).collect();
+        for id in typed {
+            self.arrange(id);
+            changed = true;
+        }
+        self.update_shown();
+        self.close_emptied();
+        changed
+    }
+
+    /// Runs before each frame of each window.
+    fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = self.absorb();
         let w = self.window_of(tx.window_key());
         if let Some(id) = self.win_mut(w).files.found.take() {
             self.win_mut(w).files.tree.reveal(&id, tx);
             changed = true;
         }
         self.name_window(w, tx);
-        let typed: Vec<PaneId> = self.panes.iter().filter(|p| p.wants_arranging()).map(|p| p.id).collect();
-        for id in typed {
-            self.arrange(id);
-            changed = true;
-        }
         changed
     }
 
@@ -571,6 +582,12 @@ fn menu(menu: &str, title: &str, keys: &str, action: fn(&mut State, &mut Tx)) ->
     if menu.is_empty() { item } else { item.menu(menu) }
 }
 
+fn step_tab(s: &mut State, tx: &mut Tx, by: isize) {
+    let w = here(s, tx);
+    s.win_mut(w).step_tab(by);
+    s.follow(w);
+}
+
 /// The window that a menu command is for.
 fn here(s: &State, tx: &Tx) -> WinId {
     s.window_of(tx.window_key())
@@ -584,6 +601,11 @@ fn main() {
     let spec = AppSpec {
         min_size: Some(window::MIN_SIZE),
         setup: Some(|s: &mut State, waker: Waker| {
+            // The first window can close before the others, and its own waker does nothing then.
+            let waker: Waker = match APP.get().cloned() {
+                Some(app) => Arc::new(move || app.update(|s, _| drop(s.absorb()))),
+                None => waker,
+            };
             s.images = ImageCache::new(waker.clone());
             s.waker = waker;
             let w = s.windows[0].id;
@@ -596,17 +618,26 @@ fn main() {
         on_key: Some(on_key),
         ..AppSpec::new("AB+", window::SIZE, State::new, view::view)
     };
-    App::new(spec)
-        .on_open_files(|s, files, _| {
+    let app = App::new(spec);
+    let _ = APP.set(app.handle());
+    app.on_open_files(|s, files, _| {
             for f in files {
                 s.load_in_tab(s.front, f);
             }
+            s.raise(s.front);
         })
         .on_focus(on_focus)
+        // The app goes on while another window is open.
+        .keep_running()
+        .on_close(window::on_close)
+        .on_window(|h| *window::FIRST_WINDOW.lock().unwrap() = Some(h.clone()))
+        .on_placement(window::on_placement)
         .menu_item(menu("", "Settings…", "cmd+,", |s, tx| {
             let w = here(s, tx);
             s.toggle_settings(w);
         }))
+        .menu_item(menu("File", "New Window", "cmd+n", |s, tx| s.open_window(None, None, tx)))
+        .menu_item(menu("File", "New Tab", "cmd+t", |s, tx| s.new_tab(here(s, tx))))
         .menu_item(menu("File", "Open…", "cmd+o", |s, tx| {
             let w = here(s, tx);
             s.choose(w, tx);
@@ -623,10 +654,21 @@ fn main() {
             let w = here(s, tx);
             s.step(w, -1);
         }))
+        .menu_item(menu("File", "Close Tab", "cmd+w", |s, tx| {
+            let w = here(s, tx);
+            s.close_tab(w, s.win(w).active);
+        }))
         .menu_item(menu("File", "Close Panel", "cmd+shift+w", |s, tx| {
             let w = here(s, tx);
             s.close_pane(s.focused(w));
         }))
         .menu_item(menu("View", "Show or Hide Files", "cmd+b", |s, _| s.toggle_panel()))
+        .menu_item(menu("View", "Next Tab", "cmd+shift+]", |s, tx| step_tab(s, tx, 1)))
+        .menu_item(menu("View", "Previous Tab", "cmd+shift+[", |s, tx| step_tab(s, tx, -1)))
+        .menu_item(menu("View", "Move Tab to New Window", "cmd+ctrl+n", |s, tx| {
+            let tab = s.win(here(s, tx)).active;
+            s.open_window(Some(tab), None, tx);
+        }))
+        .menu_item(menu("View", "Merge All Windows", "cmd+ctrl+m", |s, tx| s.merge_windows(here(s, tx))))
         .run();
 }

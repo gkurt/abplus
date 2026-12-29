@@ -39,8 +39,11 @@ impl Default for Settings {
     }
 }
 
-/// Test builds leave the real settings alone.
+/// Test builds leave the real settings alone. `ABP_SETTINGS` names another file.
 fn file() -> Option<PathBuf> {
+    if let Some(f) = env::var_os("ABP_SETTINGS") {
+        return Some(f.into());
+    }
     (!cfg!(any(test, feature = "tooling"))).then(|| home().join("Library/Application Support/AB+/settings.txt"))
 }
 

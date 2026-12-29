@@ -93,6 +93,8 @@ pub struct Open {
     pub choices: Vec<Viewer>,
     /// The viewer, when it is one that draws itself.
     pub body: Option<Box<dyn Body>>,
+    /// What `body` was last told.
+    pub on_screen: bool,
     pub blocks: RefCell<HashMap<usize, Vec<Row>>>,
     /// Differs for every list of rows shown, so the table knows when to read them again.
     pub version: u64,

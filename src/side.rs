@@ -7,14 +7,14 @@ use rune_kit::{Button, IconButton, Kit, Tree, TreeItem};
 
 use crate::files::Entry;
 use crate::load::file_name;
-use crate::view::{BAR, notice, panel_button};
+use crate::view::{notice, panel_button};
 use crate::window::WinId;
 use crate::{Dragged, State};
 
 /// `inset` is the room that the window's own buttons take. What floats goes in `layer`.
 pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, _layer: &mut Vec<El>) -> El {
     let files = &s.win(w).files;
-    let head = row().key("side-head").w_full().h(BAR).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
+    let head = row().key("side-head").w_full().h(crate::tabs::STRIP).pl(inset + 8.0).pr(8.0).center_y().justify_end().window_drag().child(panel_button(k));
     let mut place = row().key("place").w_full().px(8.0).pb(6.0).gap(4.0).center_y().child(
         text(file_name(&files.root)).key("root-name").font(k.ty.text_small_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate_middle(),
     );
