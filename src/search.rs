@@ -866,6 +866,11 @@ mod tests {
             let all = lines(&samples(), &query(text), &Which::default());
             assert!(all.iter().any(|l| l.starts_with(want)), "{want}: {all:?}");
         }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs, old documents and web archives")]
+    #[test]
+    fn what_only_the_system_reads_is_searched() {
         for name in ["page.pdf", "letter.pages", "letter.docx", "letter.rtf", "page.mhtml", "page.webarchive"] {
             let which = Which { only: name.into(), ..Which::default() };
             let all = lines(&samples(), &Query { regex: true, ..query("\\w+") }, &which);

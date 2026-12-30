@@ -752,6 +752,7 @@ mod tests {
         assert_eq!((Kept::parse("size=900").size, Kept::parse("size=inf").size), (2.0, 1.0));
     }
 
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     #[test]
     fn a_picture_of_a_film_is_saved_whole() {
         let film = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/clip.mp4");

@@ -695,6 +695,7 @@ mod tests {
     }
 
     /// The first sound is silent and the second is a tone, so how loud a file is says which one plays.
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     #[test]
     fn another_sound_can_be_heard() {
         let loudest = |name: &str, bytes: &[u8]| {

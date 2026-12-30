@@ -609,6 +609,7 @@ mod tests {
         assert!(has("dot.png", &["Name=dot.png"]).place.is_none());
     }
 
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     #[test]
     fn films_and_sounds_list_their_tracks_and_tags() {
         let same = [

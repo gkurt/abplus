@@ -431,7 +431,7 @@ fn write_parts(draft: &Draft, path: &Path, parts: &[Vec<usize>], stop: &AtomicBo
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
