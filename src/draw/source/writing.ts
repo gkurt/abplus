@@ -6,6 +6,13 @@ import { type Rect, send } from './app.ts';
 /** How far beside a line a press is still on it, in shares of its height. */
 const NEAR = 0.25;
 
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 interface Size {
   width: number;
   height: number;
@@ -58,6 +65,28 @@ function inside([x, y, w, h]: Rect, size: Size): Rect[] {
   return wide > 0 && high > 0 ? [[left, top, wide, high]] : [];
 }
 
+/** How far the library lets a band stand out beside a line, for a pen of this size. */
+const standsOut = (size: number, high: number) => Math.min(Math.max(size * 4, 18) * 0.12, high * 0.2);
+
+/** Lines with room for their bands between them. Two bands that overlap would be darker there. */
+export function apart(lines: Box[], upright: boolean, size: number): Box[] {
+  const [at, long] = upright ? (['y', 'h'] as const) : (['x', 'w'] as const);
+  const out = lines.map((l) => ({ ...l })).sort((a, b) => a[at] - b[at]);
+  for (let i = 1; i < out.length; i++) {
+    const [a, b] = [out[i - 1]!, out[i]!];
+    const [end, start] = [a[at] + a[long], b[at]];
+    const room = [standsOut(size, a[long]), standsOut(size, b[long])] as const;
+    if (start - end >= room[0] + room[1]) continue;
+    const middle = (start + end) / 2;
+    a[long] = Math.max(a[long] / 2, middle - room[0] - a[at]);
+    const from = Math.min(start + b[long] / 2, middle + room[1]);
+    b[long] -= from - start;
+    b[at] = from;
+  }
+  // In the order that they came.
+  return lines[0] && lines.at(-1)![at] < lines[0][at] ? out.toReversed() : out;
+}
+
 export class Writing {
   private readonly editor: () => PictureEditor;
   private first: Size | null = null;
@@ -104,7 +133,8 @@ export class Writing {
     };
     const block = blocks.find((lines) => lines.some(on));
     if (!block) return null;
-    const lines = block.map(([left, top, w, h]) => ({ x: region.x + left / unit, y: region.y + top / unit, w: w / unit, h: h / unit }));
+    const boxes = block.map(([left, top, w, h]) => ({ x: region.x + left / unit, y: region.y + top / unit, w: w / unit, h: h / unit }));
+    const lines = apart(boxes, upright, this.editor().controller.getStyle().size);
     const lineIndex = block.findIndex(on);
     return { rect: lines[lineIndex]!, axis: upright ? 'x' : 'y', line: true, lines, lineIndex };
   }
