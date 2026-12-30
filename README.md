@@ -300,7 +300,7 @@ and the footer says so. The file's default sound plays first.
 The button with three dots has the rest:
 
 - **Subtitles** in MKV, WebM and MP4 (SubRip, ASS, WebVTT and timed text), and from files beside the video with its name, such as `film.srt` or
-  `film.en.ass`. Other files can be added there, or dropped on the picture. They can be shown earlier or later. Bold, italic and underlined text
+  `film.en.ass`. Other files can be added there, or dropped on the picture. They can be shown earlier or later, and in four sizes. Bold, italic and underlined text
   stays, and other styles are left out. Subtitles that are pictures (PGS, VobSub) can't be shown.
 - **Sound track**, if there are several.
 - **Chapters**, which are also marks on the timeline.
@@ -323,7 +323,7 @@ The button with three dots has the rest:
 | L | Repeat everything |
 | S | Save the picture |
 
-The volume, whether subtitles show and their language are saved. A video of 10 minutes or more goes on where it was left.
+The volume, whether subtitles show, their size and their language are saved. A video of 10 minutes or more goes on where it was left.
 WebKit's player for VP8 has none of this.
 
 The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. If one is playing, the next one starts automatically.

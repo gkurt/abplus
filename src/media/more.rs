@@ -36,17 +36,20 @@ const TOLD: f64 = 4.0;
 pub struct Kept {
     pub volume: f32,
     pub subtitles: bool,
+    /// How large they are, where 1 is usual.
+    pub size: f32,
     /// Of the subtitles picked last.
     pub language: String,
 }
 
 impl Kept {
     fn parse(all: &str) -> Kept {
-        let mut out = Kept { volume: 1.0, subtitles: true, language: String::new() };
+        let mut out = Kept { volume: 1.0, subtitles: true, size: 1.0, language: String::new() };
         for (key, value) in all.lines().filter_map(|l| l.split_once('=')) {
             match key {
                 "volume" => out.volume = value.parse().ok().filter(|v: &f32| v.is_finite()).map_or(1.0, |v| v.clamp(0.0, 1.0)),
                 "subtitles" => out.subtitles = value != "false",
+                "size" => out.size = value.parse().ok().filter(|v: &f32| v.is_finite()).map_or(1.0, |v| v.clamp(0.5, 2.0)),
                 "language" => out.language = value.into(),
                 _ => {}
             }
@@ -55,7 +58,7 @@ impl Kept {
     }
 
     fn print(&self) -> String {
-        format!("volume={}\nsubtitles={}\nlanguage={}\n", self.volume, self.subtitles, self.language.replace(['\n', '\r'], " "))
+        format!("volume={}\nsubtitles={}\nsize={}\nlanguage={}\n", self.volume, self.subtitles, self.size, self.language.replace(['\n', '\r'], " "))
     }
 }
 
@@ -530,13 +533,14 @@ impl Playing {
     pub fn over_picture(&self, id: PaneId, k: &Kit) -> Vec<El> {
         let tall = self.more.tall;
         let mut out = Vec::new();
+        let size = (tall * 0.055).clamp(12.0, 52.0) * kept().size;
         let said = self.more.cues().map(|c| subtitles::at(c, self.time() - self.more.shift)).unwrap_or_default();
         for top in [true, false] {
             let all: Vec<&&Cue> = said.iter().filter(|c| c.top == top).collect();
             if all.is_empty() {
                 continue;
             }
-            let lines = all.iter().enumerate().map(|(i, c)| words(c, (tall * 0.055).clamp(12.0, 52.0)).key(format!("cue-{i}")));
+            let lines = all.iter().enumerate().map(|(i, c)| words(c, size).key(format!("cue-{i}")));
             let place = col().key(if top { "subtitles-top" } else { "subtitles" }).absolute(0.0, 0.0).w_full().h_full().px(16.0).py(tall * 0.05);
             let place = if top { place.justify_start() } else { place.justify_end() };
             out.push(place.items_center().gap(4.0).clip_rounded(0.0).children(lines));
@@ -653,6 +657,12 @@ impl Playing {
             if self.more.shift != 0.0 {
                 out.push(shift("Usual Time", "", 0.0));
             }
+            let now = kept().size;
+            let sizes = [("Small", 0.75), ("Usual", 1.0), ("Large", 1.35), ("Largest", 1.75)].map(|(name, size)| {
+                let one = MenuItem::new(name).key(format!("text-size-{name}")).radio((now - size).abs() < 0.01);
+                MenuEntry::item(one.on_select(move |_: &mut State| keep(|k| k.size = size)))
+            });
+            out.push(MenuEntry::item(MenuItem::new("Size").key("text-size").submenu_entries(sizes.into())));
         }
         out
     }
@@ -734,11 +744,12 @@ mod tests {
 
     #[test]
     fn what_is_kept_survives_a_restart() {
-        let k = Kept { volume: 0.5, subtitles: false, language: "fr".into() };
+        let k = Kept { volume: 0.5, subtitles: false, size: 1.35, language: "fr".into() };
         assert_eq!(Kept::parse(&k.print()), k);
         let odd = Kept::parse("volume=NaN\nsubtitles=what\nx");
         assert_eq!((odd.volume, odd.subtitles), (1.0, true));
         assert_eq!(Kept::parse("volume=7").volume, 1.0);
+        assert_eq!((Kept::parse("size=900").size, Kept::parse("size=inf").size), (2.0, 1.0));
     }
 
     #[test]
