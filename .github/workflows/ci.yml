@@ -1,6 +1,6 @@
 name: CI
 
-# Not on every push: the app builds only on macOS, and those minutes cost ten times as much in a private repository.
+# Code from pull requests runs here, so this may never have a secret.
 on:
   pull_request:
     branches: [main]
