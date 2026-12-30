@@ -201,6 +201,9 @@ The Quick Look extension is sandboxed, may use about 100 MB and should answer wi
   type for needs one in `bundle.sh` too.
 - `.github/workflows/build.yml` signs with the secrets `SIGNING_CERTIFICATE` (a PKCS#12 file in base64) and
   `SIGNING_CERTIFICATE_PASSWORD`. Keep signing in a job of its own, so that no dependency or downloaded tool runs beside the key.
+- That certificate is a "Developer ID Application". `notarize.sh` has Apple check the app, with a key of App Store Connect in `NOTARY_KEY`,
+  `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. Apple wants the hardened runtime, which `sign.sh` turns on for every certificate. It forbids an app
+  to load libraries of others or to make code while it runs, and to send Apple events without an entitlement.
 - An ad hoc signature is enough on the Mac that built it.
 
 ## Other systems

@@ -38,6 +38,9 @@ jobs:
     secrets:
       SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
       SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
 
   # Has the key that updates are trusted by, so it builds nothing and runs only tools of the runner.
   manifest:

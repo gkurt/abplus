@@ -646,7 +646,7 @@ gh workflow run build.yml            # builds and signs main
 gh run download --name AB+           # gets AB+.zip once the run is done
 ```
 
-The app is signed for development, not notarized, so macOS warns about it on other Macs. These builds don't update themselves.
+The app is signed with a Developer ID and notarized by Apple, so it opens on other Macs. These builds don't update themselves.
 
 ## Releases
 
