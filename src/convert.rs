@@ -397,7 +397,7 @@ impl Source {
             Class::Pdf if id == "docx" => office::WORKS,
             Class::Pdf => matches!(id, "png" | "rtf" | "txt") || picture::WORKS && picture::writes(id),
             Class::Film | Class::Sound => film::writes(id),
-            Class::Model => model::WORKS,
+            Class::Model => model::WORKS && model::reads(&self.ending) && model::writes(id),
             Class::Font => font::WORKS,
             Class::Word if office::is_old(&self.ending) => office::WORKS && (web::WORKS || !printed),
             _ if printed => web::WORKS,
@@ -642,8 +642,9 @@ fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Stri
         Class::Film | Class::Sound => film::make(s, to, o, work),
         Class::Model => {
             if id != "3mf" {
+                let note = if model::writes("usdz") { "Textures are left out. USDZ and Collada keep them." } else { "Textures are left out." };
                 return model::write(&s.path, &s.ending, &to.file())
-                    .map(|()| "Textures are left out. USDZ and Collada keep them.".into())
+                    .map(|()| note.into())
                     .map(|n: String| if matches!(id, "usdz" | "dae") { String::new() } else { n });
             }
             let shapes = to.with("3mf");

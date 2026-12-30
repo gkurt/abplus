@@ -211,7 +211,7 @@ pub fn missing(viewer: Viewer, info: &Info, ext: &str) -> Option<&'static str> {
         Viewer::Slides => (web::WORKS, "Slides"),
         Viewer::Document => (web::WORKS && (office::WORKS || !office::is_old(ext)), "Documents of this type"),
         Viewer::Text if info.kind == Kind::ForeignText => (office::WORKS, "Documents of this type"),
-        Viewer::Model => (model::WORKS, "3D models"),
+        Viewer::Model => (model::WORKS && model::reads(ext), if model::WORKS { "3D models of this type" } else { "3D models" }),
         Viewer::Font => (font::WORKS, "Fonts"),
         Viewer::Picture if info.kind == Kind::ForeignImage => (picture::WORKS, "Pictures of this type"),
         Viewer::Draw => (edit::picture::WORKS && picture::WORKS, "The picture editor"),

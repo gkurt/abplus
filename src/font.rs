@@ -1,15 +1,14 @@
-//! Fonts, drawn by macOS (`font.m`): a sample to type over, and a grid of all characters.
+//! Fonts: a sample to type over, and a grid of all characters. macOS shows them with CoreText (`font/apple.rs` and `font.m`), and elsewhere
+//! they are drawn here (`font/drawn.rs`). Both have a `Read` and a `View` with the same functions.
 
 use std::any::Any;
 use std::cell::Cell;
-use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Arc;
 
-use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, Waker, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl, Slider};
 
 use crate::pane::{Pane, PaneId};
-use crate::system::{NAME, holder};
 use crate::view::{count, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
@@ -23,50 +22,42 @@ pub fn shows(ext: &str) -> bool {
     matches!(ext, "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2")
 }
 
-#[repr(C)]
-#[derive(Clone, PartialEq)]
+/// What a view of a font shows.
+#[derive(Clone, Default, PartialEq)]
 pub struct Now {
-    shown: i32,
-    picked: i32,
-    character: u32,
-    glyph: i32,
-    name: [c_char; 256],
+    /// How many cells the grid has.
+    pub shown: usize,
+    pub picked: Option<Picked>,
 }
 
-const NOTHING: Now = Now { shown: 0, picked: -1, character: 0, glyph: 0, name: [0; 256] };
-
-#[cfg(target_os = "macos")]
-pub const WORKS: bool = true;
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn font_read(bytes: *const u8, length: usize, faces: *mut i32) -> *mut c_void;
-    fn font_drop(faces: *mut c_void);
-    fn font_about(faces: *mut c_void, face: i32) -> *mut c_char;
-    fn font_new(holder: *mut c_void, faces: *mut c_void, wake: extern "C" fn(*mut c_void), context: *mut c_void) -> *mut c_void;
-    fn font_face(font: *mut c_void, face: i32, axes: *const f64, count: usize, features: *const c_char);
-    fn font_show(font: *mut c_void, on: bool, grid: bool, dark: bool, size: f64);
-    fn font_find(font: *mut c_void, text: *const c_char);
-    fn font_move(font: *mut c_void, way: c_char);
-    fn font_state(font: *mut c_void, out: *mut Now);
-    fn font_close(font: *mut c_void);
+/// The cell that is picked in the grid.
+#[derive(Clone, PartialEq)]
+pub struct Picked {
+    pub at: usize,
+    /// `None` for a glyph that no character has.
+    pub character: Option<char>,
+    pub glyph: u32,
+    pub name: String,
 }
 
-#[cfg(target_os = "linux")]
-#[path = "font/linux.rs"]
-pub mod native;
-#[cfg(windows)]
-#[path = "font/windows.rs"]
-pub mod native;
+#[cfg(target_os = "macos")]
+mod apple;
+// macOS has it only for the tests.
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod drawn;
+
+#[cfg(target_os = "macos")]
+pub use apple::WORKS;
+#[cfg(target_os = "macos")]
+use apple::{Read, View};
 #[cfg(not(target_os = "macos"))]
-pub use native::*;
-
-unsafe extern "C" {
-    fn free(what: *mut c_void);
-}
+pub use drawn::WORKS;
+#[cfg(not(target_os = "macos"))]
+use drawn::{Read, view::View};
 
 #[derive(Clone, Debug, PartialEq)]
-struct Axis {
+pub struct Axis {
     tag: u32,
     name: String,
     least: f32,
@@ -75,14 +66,14 @@ struct Axis {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Feature {
+pub struct Feature {
     tag: String,
     name: String,
     on: bool,
 }
 
 #[derive(Default, Debug)]
-struct Face {
+pub struct Face {
     name: String,
     /// What it says about itself, under names for people.
     facts: Vec<(&'static str, String)>,
@@ -91,90 +82,8 @@ struct Face {
     features: Vec<Feature>,
 }
 
-impl Face {
-    fn parse(about: &str) -> Face {
-        const FACTS: [(&str, &str); 9] = [
-            ("family", "Family"),
-            ("style", "Style"),
-            ("version", "Version"),
-            ("postscript", "PostScript name"),
-            ("designer", "Designer"),
-            ("maker", "Maker"),
-            ("about", "About"),
-            ("copyright", "Copyright"),
-            ("license", "License"),
-        ];
-        let mut out = Face::default();
-        for line in about.lines() {
-            let f: Vec<&str> = line.split('\t').collect();
-            let number = |i: usize| f.get(i).and_then(|n| n.parse::<f32>().ok()).filter(|n| n.is_finite());
-            match f[..] {
-                ["name", name] => out.name = name.into(),
-                ["glyphs", n] => out.glyphs = n.parse().unwrap_or(0),
-                ["axis", tag, name, ..] => {
-                    if let (Ok(tag), Some(least), Some(usual), Some(most)) = (tag.parse(), number(3), number(4), number(5))
-                        && least < most
-                    {
-                        out.axes.push(Axis { tag, name: name.into(), least, usual, most });
-                    }
-                }
-                ["feature", tag, name, on] => out.features.push(Feature { tag: tag.into(), name: name.into(), on: on == "1" }),
-                [key, value] if FACTS.iter().any(|x| x.0 == key) => {
-                    let at = FACTS.iter().position(|x| x.0 == key).unwrap_or(0);
-                    out.facts.push((FACTS[at].1, value.into()));
-                }
-                _ => {}
-            }
-        }
-        // macOS adds the style of an instance to the name of a font that has axes.
-        if let Some((_, family)) = out.facts.iter().find(|f| f.0 == "Family").filter(|_| !out.axes.is_empty()) {
-            out.name.clone_from(family);
-        }
-        out.facts.sort_by_key(|(name, _)| FACTS.iter().position(|x| x.1 == *name));
-        out
-    }
-}
-
-/// Faces on their way from the worker that read them to the window.
-struct Read(*mut c_void);
-
-// SAFETY: only one thread has it at a time.
-unsafe impl Send for Read {}
-
-impl Drop for Read {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { font_drop(self.0) };
-        }
-    }
-}
-
-fn read(bytes: &[u8]) -> Result<(Read, Vec<Face>), String> {
-    let mut faces = 0;
-    // SAFETY: font.m copies the bytes.
-    let read = Read(unsafe { font_read(bytes.as_ptr(), bytes.len(), &mut faces) });
-    if read.0.is_null() {
-        return Err(format!("{NAME} can't read this font. It may be damaged"));
-    }
-    let about = |face| {
-        // SAFETY: the text ends with a zero, and is ours to free.
-        unsafe {
-            let raw = font_about(read.0, face);
-            let said = CStr::from_ptr(raw).to_string_lossy().into_owned();
-            free(raw.cast());
-            Face::parse(&said)
-        }
-    };
-    let mut all: Vec<Face> = (0..faces).map(about).collect();
-    // A variable font lists each of its ready-made styles as a face too, and its axes reach all of them.
-    if all.len() > 1 && all.iter().all(|f| !f.axes.is_empty() && f.glyphs == all[0].glyphs && f.axes.len() == all[0].axes.len()) {
-        all.truncate(1);
-    }
-    Ok((read, all))
-}
-
 pub fn prepare(source: Source) -> Result<Make, String> {
-    let (read, faces) = read(&source.doc.text()?)?;
+    let (read, faces) = Read::open(&source.doc.text()?)?;
     Ok(Box::new(move |waker| {
         let slot = NativeView::new();
         let mut out = Font {
@@ -186,7 +95,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             face: 0,
             grid: false,
             sizes: [SAMPLE_SIZE, GRID_SIZE],
-            now: NOTHING,
+            now: Now::default(),
             on_screen: true,
             about: None,
             told: Cell::new(None),
@@ -195,36 +104,6 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         out.use_face(0);
         Box::new(out)
     }))
-}
-
-struct View {
-    raw: *mut c_void,
-    waker: *mut Waker,
-}
-
-impl View {
-    /// `None` without a window system, as in tests.
-    fn new(slot: &NativeView, mut read: Read, waker: Waker) -> Option<View> {
-        extern "C" fn wake(context: *mut c_void) {
-            // SAFETY: `context` is the waker below, which outlives the view.
-            unsafe { (*context.cast::<Waker>())() }
-        }
-        let holder = holder(slot)?;
-        let waker = Box::into_raw(Box::new(waker));
-        let faces = std::mem::replace(&mut read.0, std::ptr::null_mut());
-        // SAFETY: the holder is a live view, and font.m takes the faces over.
-        Some(View { raw: unsafe { font_new(holder, faces, wake, waker.cast()) }, waker })
-    }
-}
-
-impl Drop for View {
-    fn drop(&mut self) {
-        // SAFETY: font.m doesn't use the waker after `font_close`.
-        unsafe {
-            font_close(self.raw);
-            drop(Box::from_raw(self.waker));
-        }
-    }
 }
 
 struct Font {
@@ -245,9 +124,15 @@ struct Font {
     on_screen: bool,
     /// Shows the panel on the side. By the panel's width until it is set.
     about: Option<bool>,
-    /// What `font_show` was last told.
+    /// What `View::show` was last told.
     told: Cell<Option<(bool, bool, bool, f32)>>,
     width: Cell<f32>,
+}
+
+/// The font of a panel.
+#[cfg(not(target_os = "macos"))]
+pub fn view_of(s: &State, id: PaneId) -> Option<&View> {
+    s.body::<Font>(id).and_then(|f| f.view.as_ref())
 }
 
 fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Font)) {
@@ -278,12 +163,10 @@ impl Font {
     fn apply(&self) {
         let Some(v) = &self.view else { return };
         let f = &self.faces[self.face];
-        let axes: Vec<f64> = f.axes.iter().zip(&self.axes).flat_map(|(a, v)| [f64::from(a.tag), f64::from(*v)]).collect();
+        let axes: Vec<(u32, f32)> = f.axes.iter().zip(&self.axes).map(|(a, v)| (a.tag, *v)).collect();
         let set = f.features.iter().zip(&self.features).filter(|(f, on)| f.on != **on);
-        let features: String = set.map(|(f, on)| format!("{}{}", f.tag, u8::from(*on))).collect();
-        let features = CString::new(features).unwrap_or_default();
-        // SAFETY, here and below: the view is alive until `drop`.
-        unsafe { font_face(v.raw, self.face as i32, axes.as_ptr(), axes.len() / 2, features.as_ptr()) };
+        let features: Vec<(String, bool)> = set.map(|(f, on)| (f.tag.clone(), *on)).collect();
+        v.face(self.face, &axes, &features);
     }
 
     fn tell(&self, dark: bool) {
@@ -292,7 +175,7 @@ impl Font {
         if self.told.replace(Some(now)) != Some(now)
             && let Some(v) = &self.view
         {
-            unsafe { font_show(v.raw, now.0, now.1, now.2, f64::from(size)) };
+            v.show(now.0, now.1, now.2, size);
         }
     }
 
@@ -301,25 +184,17 @@ impl Font {
         *size = if by == 0.0 { [SAMPLE_SIZE, GRID_SIZE][usize::from(self.grid)] } else { (*size * by).round().clamp(SIZES.0, SIZES.1) };
     }
 
-    fn picked(&self) -> Option<(char, String)> {
-        (self.now.picked >= 0).then(|| {
-            // SAFETY: font.m ends it with a zero.
-            let name = unsafe { CStr::from_ptr(self.now.name.as_ptr()) }.to_string_lossy().into_owned();
-            (char::from_u32(self.now.character).unwrap_or('\0'), name)
-        })
-    }
-
     fn about_shown(&self) -> bool {
         self.about.unwrap_or(self.width.get() > 760.0)
     }
 
     /// The character that is picked in the grid, under it.
     fn strip(&self, k: &Kit) -> Option<El> {
-        let (c, name) = self.picked().filter(|_| self.grid)?;
+        let Picked { character, glyph, name, .. } = self.now.picked.as_ref().filter(|_| self.grid)?;
         let words = |t: String| text(t).font(k.ty.text_small).color(k.c.text_muted).shrink_by(0.0).selectable(true).selection_color(selection());
         let mut out = row().key("picked").w_full().h(40.0).px(14.0).gap(14.0).center_y().fill(k.c.page);
         out = out.child(
-            text(name)
+            text(name.as_str())
                 .key("name")
                 .font(k.ty.text_small_medium)
                 .color(k.c.text_base)
@@ -328,11 +203,11 @@ impl Font {
                 .selectable(true)
                 .selection_color(selection()),
         );
-        if c != '\0' {
+        if let Some(c) = *character {
             out = out.child(words(format!("U+{:04X}", c as u32)));
         }
-        out = out.child(words(format!("Glyph {}", self.now.glyph))).child(el().grow(1.0));
-        if c != '\0' {
+        out = out.child(words(format!("Glyph {glyph}"))).child(el().grow(1.0));
+        if let Some(c) = *character {
             let copy = |label: &str, what: String| {
                 Button::new(label).variant(ButtonVariant::Neutral).on_press(move |_: &mut State, tx: &mut Tx| tx.copy(what.clone()))
             };
@@ -425,21 +300,15 @@ impl Body for Font {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
         self.tell(k.dark);
-        let page = el()
-            .key("font")
-            .label(if self.grid { "All characters" } else { "Sample text" })
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .fill(k.c.bg_base)
-            .native_view_under(&self.slot)
-            // A click in it doesn't reach the panel.
-            .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
-                if on {
-                    let w = s.window_of(tx.window_key());
-                    s.use_pane(w, id);
-                }
-            });
+        let page = el().key("font").label(if self.grid { "All characters" } else { "Sample text" }).w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base);
+        let page = if let Some(v) = &self.view { v.under(page, &self.slot, id, k) } else { page };
+        // A click in it doesn't reach the panel.
+        let page = page.on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
+            if on {
+                let w = s.window_of(tx.window_key());
+                s.use_pane(w, id);
+            }
+        });
         let mut out = row()
             .key("font-parts")
             .w_full()
@@ -458,7 +327,7 @@ impl Body for Font {
         if self.faces.len() > 1 {
             out += &format!("  ·  {} of {}", self.face + 1, self.faces.len());
         }
-        let shown = self.now.shown.max(0) as usize;
+        let shown = self.now.shown;
         if self.grid && shown < face.glyphs.saturating_sub(1) && shown > 0 {
             return format!("{out}  ·  {} shown", thousands(shown));
         }
@@ -519,36 +388,42 @@ impl Body for Font {
 
     fn search(&mut self, needle: &str) {
         self.grid |= !needle.is_empty();
-        if let (Some(v), Ok(text)) = (&self.view, CString::new(needle.trim())) {
-            unsafe { font_find(v.raw, text.as_ptr()) };
+        if let Some(v) = &self.view {
+            v.find(needle.trim());
         }
     }
 
-    fn on_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
+    fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let way = match ev.key {
             Key::Command('=' | '+') => return self.zoomed(1.18),
             Key::Command('-') => return self.zoomed(0.85),
             Key::Command('0') => return self.zoomed(0.0),
+            _ if self.view.as_ref().is_some_and(|v| v.key(ev, tx)) => return true,
             _ if !self.grid => return false,
-            Key::Left => b'l',
-            Key::Right => b'r',
-            Key::Up => b'u',
-            Key::Down => b'd',
+            Key::Left => 'l',
+            Key::Right => 'r',
+            Key::Up => 'u',
+            Key::Down => 'd',
             _ => return false,
         };
         if let Some(v) = &self.view {
-            unsafe { font_move(v.raw, way as c_char) };
+            v.step(way);
         }
         true
     }
 
     fn poll(&mut self) -> bool {
         let Some(v) = &self.view else { return false };
-        let mut now = NOTHING;
-        unsafe { font_state(v.raw, &mut now) };
-        let changed = now != self.now;
-        self.now = now;
-        changed
+        let now = v.now();
+        now != std::mem::replace(&mut self.now, now.clone())
+    }
+
+    fn frame(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.view.as_ref().is_some_and(|v| v.frame(now, tx))
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        self.view.as_ref().is_some_and(|v| v.paste(text))
     }
 
     fn resume(&mut self, old: &mut dyn Any) {
@@ -579,10 +454,9 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: fonts")]
     fn a_font_says_what_it_is() {
         let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/samples/shapes.ttf")).unwrap();
-        let (_, faces) = read(&bytes).unwrap();
+        let (_, faces) = Read::open(&bytes).unwrap();
         assert_eq!((faces.len(), &*faces[0].name, faces[0].glyphs), (1, "AB Shapes", 6));
         let axes: Vec<_> = faces[0].axes.iter().map(|a| (&*a.name, a.least, a.usual, a.most)).collect();
         assert_eq!(axes, [("Weight", 100.0, 400.0, 900.0)]);
@@ -594,19 +468,9 @@ mod tests {
             } else {
                 bad.iter_mut().skip(n).step_by(37 + n * 7).for_each(|b| *b ^= 0x5a)
             }
-            if let Err(e) = read(&bad) {
+            if let Err(e) = Read::open(&bad) {
                 assert!(e.contains("damaged"));
             }
         }
-    }
-
-    #[test]
-    fn lines_of_another_shape_are_left_out() {
-        let f = Face::parse(
-            "name\tA\naxis\t1\tWeight\tx\t2\t3\naxis\t1\tFlat\t3\t3\t3\nfeature\tliga\tLigatures\t1\nodd\nlicense\tB\nfamily\tC\nglyphs\t7",
-        );
-        assert_eq!((f.axes.len(), f.glyphs), (0, 7));
-        assert_eq!(f.features, [Feature { tag: "liga".into(), name: "Ligatures".into(), on: true }]);
-        assert_eq!(f.facts, [("Family", "C".into()), ("License", "B".into())]);
     }
 }

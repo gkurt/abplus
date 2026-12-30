@@ -23,6 +23,9 @@ const SHOWN: &[&str] = &[
     "tif", "tiff", "ttf", "usdz", "webp", "xls", "xlsx",
 ];
 
+/// More of them where AB+ draws them itself. macOS has none of these.
+const OURS: &[&str] = if crate::system::IS_MACOS { &[] } else { &["3mf", "glb", "gltf", "otc", "ply", "ttc", "woff", "woff2"] };
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn ab_thumbnail(path: *const std::ffi::c_char, side: usize, rgba: *mut u8, width: *mut usize, height: *mut usize) -> bool;
@@ -122,7 +125,7 @@ impl Thumbs {
 
     /// The picture of a file, if there is one yet. Otherwise a worker looks for it.
     pub fn get(&self, path: &Path, changed: i64, ending: &str) -> Option<Pixels> {
-        if !SHOWN.contains(&ending) {
+        if !SHOWN.contains(&ending) && !OURS.contains(&ending) {
             return None;
         }
         let mut now = self.shared.now.lock().unwrap();
