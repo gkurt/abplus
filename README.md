@@ -252,19 +252,36 @@ looking. Nothing moves when you do: text, code, PDFs and bytes look the same in 
 Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
 file and its permissions stay, too. Tables can have up to 200 MB.
 
-**Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can be drawn on, cropped, rotated, flipped and resized. The tools are those of
-[drawzee](https://github.com/gkurt/drawzee): pens, a highlighter, arrows, shapes, text, counters, stamps, blur, a spotlight, a magnifier,
-other pictures and an eraser. Hold a button with a corner mark for the tools behind it. What is drawn can be moved and changed until the
-picture is rotated, flipped or resized, which makes it part of the picture. Undo brings it back.
+**Pictures and PDFs** are marked with the same bar of tools. Its left part is the same for both: the tools, the colours and the size of lines
+and text. What only one of them has comes after it. In a narrow panel the rest is behind a button.
 
 | Keys | |
 | --- | --- |
-| V, P, H, A, R, O, T, M, E | Select, pen, highlighter, arrow, rectangle, ellipse, text, blur, eraser. Tooltips show the others |
+| V | Select. Drag a mark to move it, its handles to change it, and double-click text to write in it |
+| P, H | Pen, highlighter |
+| Shift-A, A, R, O | Line, arrow, rectangle, ellipse. Shift keeps them straight, square or round |
+| T, K | Text, a picture from a file |
+| D | Delete marks: click them, or drag across them |
+| 1 to 7, `[` and `]` | The colours, a smaller and a larger size |
+| The arrows, with Shift for more | Move the selected mark |
+| Return, Cmd-D, Backspace | Edit, duplicate, delete the selected mark |
+| Esc | Back to selecting |
+
+A colour or a size goes to the selected mark, or else to the next one. The size of a line is in thousandths of the width of the picture or
+page, so 4 looks the same on a photo and on a letter.
+
+**Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can also be cropped, rotated, flipped and resized. The tools are those of
+[drawzee](https://github.com/gkurt/drawzee). What is drawn can be changed until the picture is rotated, flipped or resized, which makes it part
+of the picture. Undo brings it back.
+
+| Keys | |
+| --- | --- |
+| B, Shift-T, C, Shift-C | Brush, callout, counter, stamp |
+| M, Shift-R, Shift-K, E | Blur, spotlight, magnifier, eraser |
 | X, then Return or Esc | Crop, or not |
 | Cmd-L, Cmd-R | Rotate left or right |
 | Shift-H, Shift-V | Flip horizontally or vertically |
 | I | Resize |
-| 1 to 7, `[` and `]` | The colours, a smaller and a larger line |
 | Pinch, or Cmd with the wheel; Cmd-plus and Cmd-minus | Zoom |
 | 0, Cmd-0 | The whole picture, its actual size |
 | Two fingers, the wheel, or Space and a drag | Move the view |
@@ -275,17 +292,19 @@ only rotated or flipped, which changes no pixels. WebP is written without loss, 
 colours. Drawing on a photo leaves out its HDR and depth data. Pictures of up to 64 megapixels can be edited. Animations, files with
 many pages, RAW, Photoshop, AVIF, CMYK and HDR pictures can't, but a copy as PNG can.
 
-**PDFs** can get marks, new text on their pages, and a picture of a signature. Their forms can be filled in and their pages arranged.
+**PDFs** can also get marks on their text, notes, and a picture of a signature. Their forms can be filled in and their pages arranged.
 
 | Keys | |
 | --- | --- |
-| V | Select text, marks and form fields. Drag a mark to move it, and press Backspace to remove it |
-| H, U, S | Highlight, underline or strike out text |
-| N, T | A note, or text on the page |
-| P, R, A | Draw by hand, a rectangle, an arrow |
+| V | Also selects text and fills in form fields |
+| L, U, S | Highlight, underline or strike out text. H does the first with text that is selected |
+| N | A note |
 | G | Place a signature |
 
-The button at the left shows the pages. Drag them to another place, or duplicate, rotate and delete them. Drop PDFs or pictures between
+Marks are annotations, which other programs show and can change. Those that another program made can be moved and removed. They can get another
+size and colour when AB+ can draw all of them, but not with dashes, clouds or other ends of lines, for example.
+
+"Show the pages" opens a list of the pages. Drag them to another place, or duplicate, rotate and delete them. Drop PDFs or pictures between
 them to insert these. "Extract" puts the chosen pages into a new PDF beside the file, and "Split" makes a new PDF of each part.
 
 A signature is drawn or taken from a picture. It is a picture on the page, not a digital signature with a certificate. It is kept, in

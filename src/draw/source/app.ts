@@ -24,8 +24,20 @@ export interface Setup {
   clear: boolean;
 }
 
-/** The app's own calls into the page. */
+export type Act = 'crop' | 'resize' | 'turn-left' | 'turn-right' | 'flip-x' | 'flip-y';
+
+/** The app's own calls into the page. The bar of tools is the app's, and hears back with `bar/…` and `crop/…`. */
 export interface Calls {
+  /** By the name that drawzee has for it. */
+  tool(id: string): void;
+  /** For what is selected, or else for the next mark. */
+  color(hex: string): void;
+  size(value: number): void;
+  act(what: Act): void;
+  resize(w: number, h: number): void;
+  /** The shape of a crop, by its place in the list. */
+  shape(at: number): void;
+  endCrop(keep: boolean): void;
   look(colors: Record<string, string>, dark: boolean): void;
   zoom(how: 'in' | 'out' | 'fit' | 'actual'): void;
   undo(): void;

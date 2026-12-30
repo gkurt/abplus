@@ -9,6 +9,7 @@ pub mod picture;
 pub mod pixels;
 mod sheet;
 pub mod text;
+pub mod tools;
 
 use std::path::{Path, PathBuf};
 

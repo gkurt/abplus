@@ -43,6 +43,7 @@ use self::pages::Picture;
 use self::work::Worker;
 use super::file::{Kept, Trouble, read_bytes};
 use super::grid::{REDO, UNDO};
+use super::tools::{self, BAR, Bar, LETTERS, Marks, Own, SIZES, Shown};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::pdf::{Line, Now, Place, Read, Spot, View, is_headless};
@@ -56,18 +57,13 @@ const MOST: u64 = 512 << 20;
 /// Steps that can be undone, and pages that all of them hold together.
 const STEPS: usize = 200;
 const HELD: usize = 1_000_000;
-/// The height of the tools, which cover the top of the pages so that nothing moves when editing starts.
-const BAR: f32 = 40.0;
-
-/// The colours of the picture editor.
-const COLOURS: [u32; 7] = [0xc8102e, 0xffd400, 0x2e7dee, 0x22b573, 0xec008c, 0x111111, 0xf6f2ec];
-/// Widths of lines, and sizes of text.
-const SIZES: [(&str, f64, f64); 4] = [("S", 1.5, 11.0), ("M", 3.0, 14.0), ("L", 5.0, 20.0), ("XL", 9.0, 32.0)];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tool {
     Select,
     Mark(Kind),
+    Image,
+    Deleter,
     /// A signature is placed with the next click.
     Sign,
 }
@@ -77,6 +73,8 @@ enum Made {
     /// The draft with pages from elsewhere, and where they are.
     Pages(Box<Draft>, std::ops::Range<usize>),
     Files(Vec<PathBuf>),
+    /// A picture, and the page and point where it goes.
+    Picture(Box<Picture>, usize, marks::Point),
 }
 
 struct Task {
@@ -84,6 +82,9 @@ struct Task {
     stop: Arc<AtomicBool>,
     done: Receiver<Result<Made, String>>,
 }
+
+/// A page, the place of a mark in its list, and what is changed about it.
+type Fold = (usize, usize, &'static str);
 
 /// The marks and fields of a page, by what the page looks like.
 type Known = Arc<(Vec<Mark>, Vec<Field>)>;
@@ -110,13 +111,19 @@ pub struct Editor {
     places: Vec<Place>,
     known: RefCell<HashMap<u64, Known>>,
     tool: Tool,
-    /// The colour of marks, and the one of the highlighter.
-    colours: [usize; 2],
-    size: usize,
+    /// The colour of marks, and the one of highlighters.
+    colours: [u32; 2],
+    /// The width of lines, in thousandths of a page's width.
+    size: f64,
+    bar: Bar,
     /// The lines of the text that is selected.
     lines: Vec<Line>,
     /// The mark in use: its page, and its place in the page's list.
     picked: Option<(usize, usize)>,
+    /// It was only just written, so the next click writes again.
+    quiet: bool,
+    /// The mark and the kind of change that further ones of the same kind belong to, as one step.
+    folding: Option<Fold>,
     gesture: Option<Gesture>,
     writing: Option<Writing>,
     /// The field whose options show.
@@ -179,10 +186,13 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             places: Vec::new(),
             known: RefCell::default(),
             tool: Tool::Select,
-            colours: [0, 1],
-            size: 1,
+            colours: tools::FIRST,
+            size: tools::SIZE,
+            bar: Bar::default(),
             lines: Vec::new(),
             picked: None,
+            quiet: false,
+            folding: None,
             gesture: None,
             writing: None,
             menu: None,
@@ -269,8 +279,23 @@ impl Editor {
         self.show_draft();
     }
 
+    /// Changes a mark. Further changes of the same kind, as from a slider, are one step to undo.
+    fn fold(&mut self, key: Fold, f: impl FnOnce(&mut Draft)) {
+        if self.folding == Some(key) {
+            f(&mut self.draft);
+            self.ahead.clear();
+            self.mark = next_version();
+            self.show_draft();
+        } else {
+            self.change(f);
+        }
+        self.folding = Some(key);
+        self.picked = Some((key.0, key.1));
+    }
+
     fn show_draft(&mut self) {
         self.picked = None;
+        self.folding = None;
         self.menu = None;
         self.unselect();
         self.strip.keep_to(self.draft.pages.len());
@@ -333,65 +358,21 @@ impl Editor {
     fn pick_tool(&mut self, tool: Tool) {
         self.finish();
         // Text that is selected already gets the mark at once.
-        if let Tool::Mark(kind @ (Kind::Highlight | Kind::Underline | Kind::Strike)) = tool
+        if let Tool::Mark(kind @ (Kind::Highlight | Kind::Marker | Kind::Underline | Kind::Strike)) = tool
             && !self.lines.is_empty()
         {
-            return self.mark_lines(kind);
+            return self.mark_lines(if kind == Kind::Marker { Kind::Highlight } else { kind });
         }
         self.unselect();
-        self.picked = None;
         if tool == Tool::Sign {
+            self.picked = None;
             return self.start_signing();
         }
-        self.tool = if self.tool == tool { Tool::Select } else { tool };
+        self.tool = tool;
     }
 
     fn ink(&self, kind: Kind) -> [f64; 3] {
-        let c = COLOURS[self.colours[usize::from(kind == Kind::Highlight)]];
-        [16, 8, 0].map(|by| f64::from(c >> by & 0xff) / 255.0)
-    }
-
-    fn tool_bar(&self, id: PaneId, k: &Kit) -> El {
-        let button = |icon: &'static Icon, help: &str, letter: &'static str, tool: Tool| {
-            let b = IconButton::new(icon).variant(IconButtonVariant::Ghost).help(help).shortcut(letter).pressed(self.tool == tool);
-            b.on_press(with(id, move |e| e.pick_tool(tool))).build(k).key(format!("tool-{help}"))
-        };
-        let line = || el().w(1.0).h(18.0).mx(6.0).shrink_by(0.0).fill(k.c.border_muted);
-        let pages = IconButton::new(&icons::STRIP)
-            .variant(IconButtonVariant::Ghost)
-            .help(if self.strip.open { "Hide the pages" } else { "Show the pages" })
-            .pressed(self.strip.open)
-            .on_press(with(id, Editor::toggle_strip))
-            .build(k)
-            .key("pages-strip");
-        let mut bar = row().key("pdf-tools").role("toolbar").label("Tools").w_full().h(BAR - 1.0).px(8.0).gap(2.0).center_y().scroll_x();
-        // At the edge, so that it stays under the pointer when the pages open.
-        bar = bar.child(pages).child(el().grow(1.0));
-        for (icon, help, letter, tool) in icons::TOOLS {
-            bar = bar.child(button(icon, help, letter, tool));
-        }
-        bar = bar.child(line());
-        let marker = usize::from(self.tool == Tool::Mark(Kind::Highlight));
-        for (i, c) in COLOURS.into_iter().enumerate() {
-            let dot = el().size(14.0, 14.0).radius(7.0).fill(rune::Color::srgb(c)).border(1.0, k.c.border_base);
-            let ring = if i == self.colours[marker] { k.c.text_accent } else { k.c.page.alpha(0.0) };
-            let name = ["Red", "Yellow", "Blue", "Green", "Pink", "Black", "White"][i];
-            bar = bar.child(
-                el().key(format!("colour-{i}"))
-                    .role("button")
-                    .label(name)
-                    .help(name)
-                    .size(22.0, 22.0)
-                    .radius(11.0)
-                    .center()
-                    .border(2.0, ring)
-                    .child(dot)
-                    .on_press(with(id, move |e| e.colours[marker] = i)),
-            );
-        }
-        let size = Button::new(SIZES[self.size].0).variant(ButtonVariant::Ghost).help("Size of lines and text");
-        bar = bar.child(size.on_press(with(id, |e| e.size = (e.size + 1) % SIZES.len())).build(k).key("pdf-size")).child(el().grow(1.0));
-        col().key("pdf-bar").w_full().h(BAR).fill(k.c.page).child(bar).child(el().w_full().h(1.0).fill(k.c.border_muted))
+        shares(self.colours[usize::from(matches!(kind, Kind::Highlight | Kind::Marker))])
     }
 
     /// What the editor has to say, under the tools.
@@ -467,11 +448,12 @@ impl Body for Editor {
             .min_h(0.0)
             .children(self.strip.open.then(|| self.strip_view(id, k).pt(BAR)))
             .child(pages)
-            .child(el().key("pdf-bar-place").absolute(0.0, 0.0).w_full().h(BAR).child(self.tool_bar(id, k)))
+            .child(el().key("pdf-bar-place").absolute(0.0, 0.0).w_full().h(BAR).child(tools::view(self, &self.bar, id, k)))
     }
 
     fn over(&self, pane: &Pane, k: &Kit, layer: &mut Vec<El>) {
         self.options(pane.id, k, layer);
+        tools::over(self, &self.bar, pane.id, k, layer);
         self.sign_dialog(pane.id, k, layer);
         if self.asks {
             self.ask_signed(pane.id, k, layer);
@@ -528,6 +510,7 @@ impl Body for Editor {
             Key::Command('z') if shift => return self.did(Editor::redo),
             Key::Command('z') => return self.did(Editor::undo),
             Key::Command('c') if !self.lines.is_empty() => return self.view.as_ref().is_some_and(|v| v.copy(tx)),
+            Key::Command('d') if self.picked.is_some() => return self.did(Editor::duplicate_picked),
             Key::Command('a') if self.strip.open => return self.did(|e| e.strip.choose_all(e.draft.pages.len())),
             Key::Command('=' | '+') => '+',
             Key::Command('-') => '-',
@@ -540,6 +523,7 @@ impl Body for Editor {
             }
             Key::Backspace | Key::Delete if self.picked.is_some() => return self.did(Editor::remove_picked),
             Key::Backspace | Key::Delete if self.strip.open => return self.did(Editor::delete_chosen),
+            Key::Escape if tools::on_key(self, ev) => return true,
             Key::Escape => {
                 let had = self.gesture.take().is_some() || self.picked.take().is_some() || self.tool != Tool::Select || !self.lines.is_empty();
                 self.tool = Tool::Select;
@@ -553,9 +537,20 @@ impl Body for Editor {
                     'd'
                 }
             }
-            Key::Text(t) if !ev.mods.ctrl && !ev.mods.alt => {
-                let tool = icons::TOOLS.iter().find(|(_, _, letter, _)| t.eq_ignore_ascii_case(letter)).map(|t| t.3);
-                return tool.is_some_and(|tool| self.did(|e| e.pick_tool(tool)));
+            Key::Text(_) => return tools::on_key(self, ev),
+            Key::Up | Key::Down | Key::Left | Key::Right if self.picked.is_some() => {
+                let far = if shift { 10.0 } else { 1.0 };
+                let by = match ev.key {
+                    Key::Up => [0.0, -far],
+                    Key::Down => [0.0, far],
+                    Key::Left => [-far, 0.0],
+                    _ => [far, 0.0],
+                };
+                return self.did(|e| e.nudge(by));
+            }
+            Key::Enter => {
+                let Some((page, m)) = self.used().filter(|u| u.1.free && matches!(u.1.kind, Kind::Note | Kind::Text)) else { return false };
+                return self.did(|e| e.reword(page, m));
             }
             Key::PageUp | Key::Left => 'u',
             Key::PageDown | Key::Right => 'd',
@@ -686,7 +681,121 @@ impl Body for Editor {
     }
 }
 
+impl Marks for Editor {
+    fn bar(&mut self) -> &mut Bar {
+        &mut self.bar
+    }
+
+    fn current(&self) -> Shown {
+        let used = self.used().and_then(|(page, m)| Some((self.unit(page), m.look?)));
+        let tool = match self.tool {
+            Tool::Select => Some(tools::Tool::Select),
+            Tool::Mark(Kind::Ink) => Some(tools::Tool::Pen),
+            Tool::Mark(Kind::Marker) => Some(tools::Tool::Highlighter),
+            Tool::Mark(Kind::Line) => Some(tools::Tool::Line),
+            Tool::Mark(Kind::Arrow) => Some(tools::Tool::Arrow),
+            Tool::Mark(Kind::Box) => Some(tools::Tool::Box),
+            Tool::Mark(Kind::Ellipse) => Some(tools::Tool::Ellipse),
+            Tool::Mark(Kind::Text) => Some(tools::Tool::Text),
+            Tool::Image => Some(tools::Tool::Image),
+            Tool::Deleter => Some(tools::Tool::Deleter),
+            Tool::Mark(_) | Tool::Sign => None,
+        };
+        let kind = used.as_ref().map(|u| u.1.kind).or(if let Tool::Mark(kind) = self.tool { Some(kind) } else { None });
+        let (colour, size) = match &used {
+            Some((unit, look)) => {
+                let by = if look.kind == Kind::Text { LETTERS } else { 1.0 };
+                (whole(look.colour), if sizeless(look.kind) { self.size } else { look.width / unit / by })
+            }
+            None => (self.colours[self.slot()], self.size),
+        };
+        let number = if kind == Some(Kind::Text) { size * LETTERS } else { size };
+        Shown { tool, colour, size: size.clamp(SIZES[0], SIZES[1]), range: SIZES, number }
+    }
+
+    fn own(&self) -> Vec<Own> {
+        let own = |id, icon, name, key, tool, apart| Own { id, icon, name, key, on: self.tool == tool, apart };
+        let pages = if self.strip.open { "Hide the pages" } else { "Show the pages" };
+        vec![
+            Own { id: "pages", icon: &icons::STRIP, name: pages, key: "", on: self.strip.open, apart: false },
+            own("mark", &icons::HIGHLIGHT, "Highlight text", "L", Tool::Mark(Kind::Highlight), true),
+            own("underline", &icons::UNDERLINE, "Underline text", "U", Tool::Mark(Kind::Underline), false),
+            own("strike", &icons::STRIKE, "Strike out text", "S", Tool::Mark(Kind::Strike), false),
+            own("note", &icons::NOTE, "Note", "N", Tool::Mark(Kind::Note), true),
+            own("sign", &icons::SIGN, "Signature", "G", Tool::Sign, false),
+        ]
+    }
+
+    fn take(&mut self, tool: tools::Tool) {
+        self.pick_tool(match tool {
+            tools::Tool::Select => Tool::Select,
+            tools::Tool::Pen => Tool::Mark(Kind::Ink),
+            tools::Tool::Highlighter => Tool::Mark(Kind::Marker),
+            tools::Tool::Line => Tool::Mark(Kind::Line),
+            tools::Tool::Arrow => Tool::Mark(Kind::Arrow),
+            tools::Tool::Box => Tool::Mark(Kind::Box),
+            tools::Tool::Ellipse => Tool::Mark(Kind::Ellipse),
+            tools::Tool::Text => Tool::Mark(Kind::Text),
+            tools::Tool::Image => Tool::Image,
+            tools::Tool::Deleter => Tool::Deleter,
+        });
+    }
+
+    fn colour(&mut self, colour: u32) {
+        if let Some(w) = self.writing.as_mut().filter(|w| w.takes_colour()) {
+            w.colour = shares(colour);
+        } else if self.restyle(|l, _| l.colour = shares(colour)) {
+            return;
+        }
+        let slot = self.slot();
+        self.colours[slot] = colour;
+    }
+
+    fn size(&mut self, size: f64) {
+        let done = self.restyle(|l, unit| match l.kind {
+            Kind::Text => l.width = size * LETTERS * unit,
+            kind if sizeless(kind) => {}
+            _ => l.width = size * unit,
+        });
+        if !done {
+            self.size = size;
+        }
+    }
+
+    fn press(&mut self, id: &str) {
+        let tool = match id {
+            "pages" => return self.toggle_strip(),
+            "mark" => Tool::Mark(Kind::Highlight),
+            "underline" => Tool::Mark(Kind::Underline),
+            "strike" => Tool::Mark(Kind::Strike),
+            "note" => Tool::Mark(Kind::Note),
+            "sign" => Tool::Sign,
+            _ => return,
+        };
+        self.pick_tool(tool);
+    }
+}
+
+/// Marks whose size nobody picks.
+fn sizeless(kind: Kind) -> bool {
+    matches!(kind, Kind::Note | Kind::Highlight | Kind::Underline | Kind::Strike)
+}
+
+/// A colour as PDFs have it, and back.
+fn shares(colour: u32) -> marks::Colour {
+    [16, 8, 0].map(|by| f64::from(colour >> by & 0xff) / 255.0)
+}
+
+fn whole(colour: marks::Colour) -> u32 {
+    colour.iter().fold(0, |all, c| all << 8 | (c * 255.0).round() as u32)
+}
+
 impl Editor {
+    /// The place in `colours` that the tool in use has.
+    fn slot(&self) -> usize {
+        usize::from(matches!(self.tool, Tool::Mark(Kind::Highlight | Kind::Marker)))
+    }
+
     /// Runs `f`, for a key that is used up by it.
     fn did(&mut self, f: impl FnOnce(&mut Editor)) -> bool {
         f(self);

@@ -91,7 +91,7 @@ pub fn look(da: &[u8]) -> (f64, Colour) {
     (size, colour)
 }
 
-fn shade(n: &[f64]) -> Option<Colour> {
+pub fn shade(n: &[f64]) -> Option<Colour> {
     let c = match n {
         [g] => [*g; 3],
         [r, g, b] => [*r, *g, *b],
