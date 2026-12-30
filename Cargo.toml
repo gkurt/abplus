@@ -29,12 +29,20 @@ rune-update = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708b
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+# Draws the pages of PDFs.
+hayro = "0.10"
+rune-unicode = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
 
 [dev-dependencies]
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", default-features = false, features = ["manifest-sign"] }
+
+# macOS shows PDFs with PDFKit, and only the tests compare the two there.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+hayro = "0.10"
+rune-unicode = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 
 [profile.release]
 debug = false

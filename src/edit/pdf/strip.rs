@@ -20,6 +20,7 @@ use crate::State;
 use crate::convert::{Folder, free, native, settle};
 use crate::load::file_name;
 use crate::pane::PaneId;
+use crate::system::NAME;
 use crate::view::{Tone, count};
 
 const WIDTH: f32 = 190.0;
@@ -375,8 +376,8 @@ fn insert(draft: &mut Draft, path: &Path, at: usize) -> Result<(), String> {
         let all: Vec<usize> = (0..from.pages.len()).collect();
         return draft.insert_pages(&from, &all, at).map_err(|_| "it is damaged".into());
     }
-    let picture =
-        picture_of(&bytes, crate::viewer::extension(&file_name(path)) == "svg").ok_or("it is not a PDF or a picture that macOS can read")?;
+    let picture = picture_of(&bytes, crate::viewer::extension(&file_name(path)) == "svg")
+        .ok_or_else(|| format!("it is not a PDF or a picture that {NAME} can read"))?;
     draft.insert_picture(&picture, at);
     Ok(())
 }
@@ -415,7 +416,7 @@ fn write_parts(draft: &Draft, path: &Path, parts: &[Vec<usize>], stop: &AtomicBo
         }
         let bytes = draft.extract(pages)?;
         if crate::pdf::Read::new(&bytes).map(|r| r.1) != Some(pages.len()) {
-            return Err("macOS can't read the new file".into());
+            return Err(format!("{NAME} can't read the new file"));
         }
         let part = work.path().join(i.to_string());
         std::fs::write(&part, bytes).map_err(|e| format!("The new file can't be written: {e}"))?;
@@ -431,7 +432,7 @@ fn write_parts(draft: &Draft, path: &Path, parts: &[Vec<usize>], stop: &AtomicBo
     Ok(out)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -455,10 +456,10 @@ mod tests {
         assert_eq!(file_name(&write_parts(&draft, &path, &parts[..1], &stop).unwrap()[0]), "four page 1 2.pdf");
         insert(&mut draft, &made[1], 1).unwrap();
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
-        for name in ["dot.png", "dot.heic", "page.pdf"] {
+        for name in ["dot.png", "dot.heic", "page.pdf"].into_iter().filter(|n| crate::picture::WORKS || n.ends_with("pdf")) {
             insert(&mut draft, &samples.join(name), 0).unwrap();
         }
-        assert!(draft.pages.len() >= 10);
+        assert!(draft.pages.len() >= 8);
         draft.verify(&draft.write().unwrap()).unwrap();
         assert!(insert(&mut draft, &samples.join("people.csv"), 0).is_err());
         stop.store(true, Ordering::Relaxed);

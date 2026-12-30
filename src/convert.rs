@@ -193,11 +193,11 @@ pub struct Work {
 }
 
 impl Work {
-    fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) { Err("Stopped".into()) } else { Ok(()) }
     }
 
-    fn part(&self, done: f32) {
+    pub fn part(&self, done: f32) {
         self.done.store((done.clamp(0.0, 1.0) * 1000.0) as u32, Ordering::Relaxed);
     }
 }
@@ -393,14 +393,15 @@ impl Source {
     fn can_become(&self, id: &str) -> bool {
         let printed = matches!(id, "pdf" | "png" | "jpg");
         match self.class {
-            Class::Picture | Class::Svg => picture::WORKS && (id != "pdf" || pdf::WORKS),
-            Class::Pdf => pdf::WORKS && (id != "docx" || office::WORKS),
+            Class::Picture | Class::Svg => picture::WORKS,
+            Class::Pdf if id == "docx" => office::WORKS,
+            Class::Pdf => picture::WORKS || matches!(id, "png" | "rtf" | "txt"),
             Class::Film | Class::Sound => media::WORKS || film::ffmpeg().is_some(),
             Class::Model => model::WORKS,
             Class::Font => font::WORKS,
             Class::Web if self.ending == "webarchive" => web::WORKS,
             Class::Word if office::is_old(&self.ending) => office::WORKS && (web::WORKS || !printed),
-            _ if printed => web::WORKS && (id == "pdf" || pdf::WORKS),
+            _ if printed => web::WORKS,
             _ => office::WORKS || !matches!(id, "odt" | "rtf"),
         }
     }
@@ -609,7 +610,7 @@ pub fn join(paths: &[PathBuf], o: &Options, folder: &Path, work: &Work) -> Resul
     let first = paths.first().map(|p| stem(&file_name(p))).unwrap_or_default();
     let name = format!("{}.pdf", free(folder, &format!("{first} and {} more", paths.len() - 1), "pdf"));
     let out = hidden.path().join("all.pdf");
-    native::join_pdfs(&parts, &out)?;
+    pdf::make::join(&parts, &out)?;
     settle(&out, &folder.join(&name))?;
     Ok(Made { path: folder.join(name), note: notes.join(" ") })
 }
@@ -821,7 +822,7 @@ fn picture(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, S
     let note = if s.preview.is_some() { "Only the preview in the file is converted." } else { "" };
     match to.format.id {
         "webp" => web_picture(s.bytes(), svg, &to.file(), o)?,
-        "pdf" => native::picture_pdf(s.bytes(), svg, &to.file(), o, work)?,
+        "pdf" => pdf::make::from_picture(s.bytes(), svg, &to.file(), o, work)?,
         id => native::picture(s.bytes(), svg, picture_type(id), &to.file(), o, work)?,
     }
     Ok(note.into())
@@ -847,11 +848,11 @@ fn web_picture(bytes: &[u8], svg: bool, out: &Path, o: &Options) -> Result<(), S
 fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, String> {
     let note = if s.preview.is_some() { "Only the preview in the file is converted." } else { "" };
     match to.format.id {
-        "txt" => native::pdf_text(s.bytes(), false, &to.file(), work)?,
-        "rtf" => native::pdf_text(s.bytes(), true, &to.file(), work)?,
+        "txt" => pdf::make::text(s.bytes(), false, &to.file(), work)?,
+        "rtf" => pdf::make::text(s.bytes(), true, &to.file(), work)?,
         "docx" => {
             let rich = to.with("rtf");
-            native::pdf_text(s.bytes(), true, &rich, work)?;
+            pdf::make::text(s.bytes(), true, &rich, work)?;
             office::native::rewrite(&rich, "docx", &to.file())?;
             let _ = fs::remove_file(rich);
         }
@@ -859,7 +860,8 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
             let folder = to.many()?;
             // A page is a picture, so WebP goes by way of another.
             let (kind, ending) = if id == "webp" { (c"public.png", "png") } else { (picture_type(id), to.format.ending) };
-            let count = native::pdf_pages(s.bytes(), kind, &folder.join(format!("{} %d.{ending}", to.base.replace("%d", "d"))), o, work)?;
+            let (count, wrong) = pdf::make::pictures(s.bytes(), kind, &folder.join(format!("{} %d.{ending}", to.base.replace("%d", "d"))), o, work)?;
+            let wrong: String = wrong.iter().map(|w| format!("{w}. ")).collect();
             if id == "webp" {
                 for p in fs::read_dir(&folder).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())) {
                     work.check()?;
@@ -872,10 +874,12 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
                 let only = fs::read_dir(&folder).map_err(|e| e.to_string())?.find_map(|e| Some(e.ok()?.path())).ok_or("Nothing was made")?;
                 fs::rename(only, to.file()).map_err(|e| e.to_string())?;
                 fs::remove_dir(&folder).map_err(|e| e.to_string())?;
-                return Ok(note.into());
+                return Ok(format!("{note} {wrong}").trim().to_owned());
             }
-            return Ok(format!("{} {note}", crate::view::count(count, "page")).trim().to_owned()
-                + if note.is_empty() { ", each a picture of its own." } else { "" });
+            let pages = crate::view::count(count, "page");
+            return Ok(if note.is_empty() { format!("{pages}, each a picture of its own. {wrong}") } else { format!("{pages} {note} {wrong}") }
+                .trim_end()
+                .to_owned());
         }
     }
     Ok(if note.is_empty() && to.format.id != "txt" { "The text with its fonts, without pictures and columns.".into() } else { note.into() })
@@ -1238,7 +1242,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs and pictures")]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn many_files_become_one_pdf() {
         let f = folder();
         let made = join(&[sample("page.pdf"), sample("dot.png"), sample("text.svg")], &Options::default(), f.path(), &Work::default()).unwrap();

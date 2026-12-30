@@ -155,7 +155,7 @@ impl Side {
         }
         let folder = Folder::new(&env::temp_dir())?;
         let out = folder.path().join("a.txt");
-        native::pdf_text(s.bytes(), false, &out, &Work::default())?;
+        crate::pdf::make::text(s.bytes(), false, &out, &Work::default())?;
         fs::read_to_string(out).map_err(|e| e.to_string())
     }
 
@@ -782,7 +782,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs")]
     fn text_words_and_bytes() {
         let f = Files::new();
         let a = f.put("a.txt", "one\r\ntwo\r\n");

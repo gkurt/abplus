@@ -25,10 +25,14 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 AB+ builds and starts on Linux. The Windows version compiles, but nobody has run it.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
+bytes, with a note that says so: web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
 pictures that macOS reads. Videos and most sound don't play. The picture editor, "Open in", copying files to the clipboard,
 the Trash and small pictures in folders are missing too, and so are conversions that go through any of these. Tables, data, logs, code, Markdown,
-archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
+PDFs and their editor, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
+
+PDFs are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some of a page can't be drawn,
+such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much memory, has a message in its place. PDFs with a
+password don't open. A PDF becomes PNG pictures, text or RTF there, and the text in scanned pages can't be recognized.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
 Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
@@ -617,3 +621,6 @@ The file icons and the look of the file tree come from [Pierre's trees](https://
 
 The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), under the MIT License. `src/draw/page/LICENSES.txt` has its
 licence, and those of the libraries and the font that come with it.
+
+On Linux and Windows, [hayro](https://github.com/LaurenzV/hayro) draws PDFs, under the MIT License or the Apache License 2.0. The fonts in it, for PDFs
+without their own, are those of PDFium, under the BSD License.

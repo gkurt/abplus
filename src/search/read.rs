@@ -13,7 +13,7 @@ use super::matcher::{Found, Matcher, Query};
 use crate::archive::{refusal, through_bsdtar};
 use crate::book::{epub, markup};
 use crate::compare::folders::{in_cloud, open_plain};
-use crate::convert::{native, page};
+use crate::convert::page;
 use crate::core::{Bytes, Doc, Kind, Listing, MemberKind, Mode, Tree, unpack, unpack_start};
 use crate::load::file_name;
 use crate::viewer::{Source, Viewer, extension, plain_name};
@@ -449,7 +449,7 @@ fn pdf(bytes: Vec<u8>, name: &str, sink: &mut Sink) -> Result<(), Trouble> {
         bytes
     };
     let (mut stopped, mut said) = (false, false);
-    native::pdf_pages_text(&bytes, |n, text| {
+    crate::pdf::make::each_page(&bytes, |n, text| {
         said |= !text.trim().is_empty();
         sink.begin();
         stopped = !text.lines().all(|l| sink.paragraph(l, &|| Place::Page(n)));

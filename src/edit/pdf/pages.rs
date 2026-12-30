@@ -134,6 +134,10 @@ impl Draft {
     /// Adds a page with a picture on it, as wide as the page beside it.
     pub fn insert_picture(&mut self, picture: &Picture, at: usize) {
         let wide = if self.pages.is_empty() { 612.0 } else { self.size(at.saturating_sub(1).min(self.pages.len() - 1))[0] };
+        self.insert_picture_as(picture, at, wide);
+    }
+
+    pub fn insert_picture_as(&mut self, picture: &Picture, at: usize, wide: f64) {
         let tall = (wide * f64::from(picture.size[1]) / f64::from(picture.size[0].max(1))).clamp(3.0, 14400.0);
         let image = picture.add(self);
         let content = Data::new(format!("q {wide:.3} 0 0 {tall:.3} 0 0 cm /Im0 Do Q").into_bytes());

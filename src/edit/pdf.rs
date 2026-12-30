@@ -1,6 +1,6 @@
 //! Editing PDFs: `file.rs` finds the objects of a file and `object.rs` reads and writes them. `draft.rs` has the changes, which are
-//! written after the last byte of the file. `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` has the letters. `shown.rs` is
-//! the system's view of the pages, `canvas.rs` what is drawn over it and what the mouse does, `strip.rs` the list of small pages
+//! written after the last byte of the file. `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` has the letters. `canvas.rs` is
+//! what is drawn over the pages and what the mouse does, `strip.rs` the list of small pages
 //! and `sign.rs` signatures. `work.rs` runs beside the window.
 
 mod canvas;
@@ -9,15 +9,16 @@ mod file;
 mod font;
 mod forms;
 mod icons;
-mod marks;
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod make;
+pub mod marks;
 mod object;
 mod pages;
-pub mod shown;
 mod sign;
 mod strip;
-// Nothing else can check the pages yet.
-#[cfg(all(test, target_os = "macos"))]
-mod tests;
+#[cfg(test)]
+pub mod tests;
 mod work;
 
 use std::any::Any;
@@ -39,13 +40,13 @@ use self::file::{DAMAGED, Pdf};
 use self::forms::{Field, Form};
 use self::marks::{Kind, Mark};
 use self::pages::Picture;
-use self::shown::{Line, Place, Spot};
 use self::work::Worker;
 use super::file::{Kept, Trouble, read_bytes};
 use super::grid::{REDO, UNDO};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
-use crate::pdf::{Now, Read, View};
+use crate::pdf::{Line, Now, Place, Read, Spot, View, is_headless};
+use crate::system::{IS_MACOS, NAME};
 use crate::view::{Tone, banner, count};
 use crate::viewer::{Body, Make, Source};
 use crate::web::Broken;
@@ -153,9 +154,8 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         let slot = NativeView::new();
         let worker = Worker::new(&waker);
         worker.show(0, draft.clone());
-        // A run without a window has nothing to put a view in, and shows pictures of the pages.
-        let headless = cfg!(test) || cfg!(feature = "tooling") && std::env::args_os().any(|a| a == "--snap" || a == "--tree");
-        let view = if headless { None } else { View::new(&slot, read, waker.clone()) };
+        // On macOS a run without a window has nothing to put a view in, and shows pictures of the pages.
+        let view = if is_headless() && IS_MACOS { None } else { View::new(&slot, read, waker.clone()) };
         if let Some(v) = &view {
             v.follow(f64::from(BAR));
         }
@@ -231,6 +231,12 @@ fn notes(form: &Form) -> Option<&'static str> {
 /// Where the pages of an editor are, for the viewer that takes its place.
 pub fn place_of(old: &dyn Any) -> Option<Spot> {
     old.downcast_ref::<Editor>()?.view.as_ref().map(|v| v.spot())
+}
+
+/// The view that an editor shows its pages in.
+#[cfg(not(target_os = "macos"))]
+pub fn view_of(s: &State, id: PaneId) -> Option<&View> {
+    s.body::<Editor>(id)?.view.as_ref()
 }
 
 /// Makes a handler for the editor of a panel.
@@ -516,12 +522,12 @@ impl Body for Editor {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
+    fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let shift = ev.mods.shift;
         let key = match &ev.key {
             Key::Command('z') if shift => return self.did(Editor::redo),
             Key::Command('z') => return self.did(Editor::undo),
-            Key::Command('c') if !self.lines.is_empty() => return self.view.as_ref().is_some_and(View::copy),
+            Key::Command('c') if !self.lines.is_empty() => return self.view.as_ref().is_some_and(|v| v.copy(tx)),
             Key::Command('a') if self.strip.open => return self.did(|e| e.strip.choose_all(e.draft.pages.len())),
             Key::Command('=' | '+') => '+',
             Key::Command('-') => '-',
@@ -566,7 +572,7 @@ impl Body for Editor {
     fn poll(&mut self) -> bool {
         // Headless frames don't take real time, so there the window waits for its workers.
         let from = Instant::now();
-        while self.view.is_none() && self.worker.is_busy() && from.elapsed() < Duration::from_secs(5) {
+        while is_headless() && self.worker.is_busy() && from.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(1));
         }
         let mut changed = self.take_made();
@@ -574,7 +580,6 @@ impl Body for Editor {
         match self.worker.ready() {
             Some((mark, Ok(read))) => {
                 self.seen = mark;
-                self.fresh.retain(|(m, _)| *m > mark);
                 // The view opens the file itself first.
                 let touched = mark != 0 || !self.past.is_empty() || !self.ahead.is_empty();
                 if let Some(v) = self.view.as_ref().filter(|_| touched) {
@@ -590,6 +595,14 @@ impl Body for Editor {
             None => {}
         }
         changed |= self.worker.news();
+        if let Some(v) = self.view.as_ref().filter(|_| is_headless()) {
+            v.wait();
+        }
+        // Until the view shows them itself.
+        if !self.fresh.is_empty() && self.view.as_ref().is_none_or(View::is_current) {
+            let seen = self.seen;
+            self.fresh.retain(|(m, _)| *m > seen);
+        }
         if let Some(v) = &self.view {
             let (now, places) = (v.now(), v.places());
             changed |= now != self.now || places != self.places;
@@ -600,6 +613,12 @@ impl Body for Editor {
             self.places = places;
         }
         changed
+    }
+
+    fn frame(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(v) = self.view.as_ref().filter(|v| v.frame(now, tx)) else { return false };
+        self.places = v.places();
+        true
     }
 
     fn resume(&mut self, old: &mut dyn Any) {
@@ -644,7 +663,7 @@ impl Body for Editor {
             draft.verify(&bytes).map_err(failed)?;
             // The system has to agree.
             if Read::new(&bytes).map(|r| r.1) != Some(draft.pages.len()) {
-                return Err(failed("macOS can't read the new file".into()));
+                return Err(failed(format!("{NAME} can't read the new file")));
             }
             Ok(Saved { kept: kept.save_bytes(&bytes, over)?, mark, text: None })
         }))

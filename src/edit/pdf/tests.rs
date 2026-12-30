@@ -1,5 +1,5 @@
-//! PDFs of every build that the editor has to cope with, and what must stay the same in them. macOS draws the pages before and
-//! after, as a second opinion. `ABP_TRY=folder` keeps the files.
+//! PDFs of every build that the editor has to cope with, and what must stay the same in them. PDFKit, or
+//! what takes its place elsewhere, draws the pages before and after. `ABP_TRY=folder` keeps the files.
 
 use std::sync::Arc;
 
@@ -10,8 +10,7 @@ use super::forms::{Control, Field, Form, look};
 use super::marks::Kind;
 use super::object::Obj;
 use super::pages::Picture;
-use super::shown::draw;
-use crate::pdf::Read;
+use crate::pdf::{Read, draw};
 use crate::viewer::Body;
 
 /// Builds a PDF from the text of its objects, which count from 1.
@@ -138,7 +137,7 @@ pub fn keep(name: &str, bytes: &[u8]) {
     }
 }
 
-/// The pages as macOS draws them, at half their size.
+/// The pages as they are shown, at half their size.
 pub fn pictures(bytes: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
     let (read, count) = Read::new(bytes).unwrap();
     let d = draft(bytes);
@@ -425,7 +424,7 @@ fn forms_are_filled_in() {
         d.choose(&field(&d, 0, "days"), &[1, 3]);
         assert!(field(&d, 0, "fixed").locked && field(&d, 0, "sign").control == Control::Other);
         let new = written(&d, "form.pdf");
-        let _ = look_at(&new, 0, "form-macos.png");
+        let _ = look_at(&new, 0, "form-shown.png");
         let own = as_pictures(&new);
         let at = look_at(&own, 0, "form-0.png");
         let _ = look_at(&own, 1, "form-1.png");
@@ -433,6 +432,7 @@ fn forms_are_filled_in() {
         let back = draft(&new);
         assert_eq!((&*field(&back, 0, "Full name").value, &*field(&back, 1, "Full name").value), ("Işıl Öğüt", "Işıl Öğüt"));
         assert_eq!((&*field(&back, 0, "land").value, &*field(&back, 0, "days").value), ("Türkiye", "Tue, Thu"));
+        #[cfg(target_os = "macos")]
         assert_eq!(macos_values(&new), ["Işıl Öğüt", "Once upon a time there was a long line.\nAnd another", "AB12", "Türkiye"]);
         // A second click turns a box off, but not a radio button.
         d.check(&field(&d, 0, "agree"));
@@ -465,8 +465,9 @@ fn as_pictures(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The values of the text fields and menus of the first page, as macOS reads them.
+#[cfg(target_os = "macos")]
 fn macos_values(bytes: &[u8]) -> Vec<String> {
-    super::shown::values(&Read::new(bytes).unwrap().0, 0)
+    crate::pdf::values(&Read::new(bytes).unwrap().0, 0)
 }
 
 #[test]

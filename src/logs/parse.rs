@@ -25,7 +25,7 @@ pub struct Head {
 }
 
 /// Days from 1970 to a date.
-fn days(y: i64, m: i64, d: i64) -> i64 {
+pub fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let of_era = y - era * 400;

@@ -63,7 +63,7 @@ impl Sign {
         self.coming = None;
         match came {
             Some(p) => (self.picture, self.lines) = (Some(p), Vec::new()),
-            None => self.why = "macOS can't read this picture.".into(),
+            None => self.why = format!("{} can't read this picture.", crate::system::NAME),
         }
         true
     }
