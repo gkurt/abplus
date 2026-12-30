@@ -343,7 +343,14 @@ impl State {
 
 pub fn place(path: &Path) -> String {
     let folder = path.parent().unwrap_or(path);
-    folder.strip_prefix(home()).map_or_else(|_| id(folder), |p| if p.as_os_str().is_empty() { "~".into() } else { format!("~/{}", p.display()) })
+    short(folder)
+}
+
+/// A folder as it is shown, with `~` for the home folder.
+pub fn short(folder: &Path) -> String {
+    folder
+        .strip_prefix(home())
+        .map_or_else(|_| folder.display().to_string(), |p| if p.as_os_str().is_empty() { "~".into() } else { format!("~/{}", p.display()) })
 }
 
 pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {

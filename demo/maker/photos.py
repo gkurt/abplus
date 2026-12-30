@@ -1,6 +1,7 @@
 """Maya's photos, each with a camera, a date and a place."""
 
 import io
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -8,8 +9,11 @@ from PIL.TiffImagePlugin import IFDRational
 
 from . import core
 from .core import DT, place, stamp
-from .places import Alps, Coast, Dunes, Fjord, Hills, Light
+from .places import Alps, Coast, Dunes, Fjord, Light
 from .scene import rgb
+
+# Pictures from an image model, for what can't be computed well. A photo without a scene names one of them.
+GENERATED = Path(__file__).parent.parent / "photos"
 
 CAMERA = ("Vesper", "Vesper V3", "Vesper 23mm f/2", 23)
 PHONE = ("Halden", "Halden 9", "Halden 9 back camera 5.7mm f/1.6", 26)
@@ -46,19 +50,24 @@ PHOTOS = [
     (KELDA + "KP_0031 stacks.jpg", Coast, dict(seed=26, cloud=0.6, stacks=((70, 330, 26, 62), (118, 420, 15, 40), (20, 560, 20, 30)), **{**DAWN, "sun": (0.55, 0.16)}), "2025-09-19 07:20:13", None, 5, CAMERA, 1 / 250, ""),
     (KELDA + "KP_0044 aurora.jpg", Fjord, dict(seed=21, aurora=1.3, snow=2000.0, peak=420.0, **NIGHT), "2025-09-20 23:41:02", None, 10, CAMERA, 8.0, "Kp 6! Nobody slept"),
     (KELDA + "KP_0052.HEIC", Coast, dict(seed=31, eye=34.0, pitch=0.14, head=(-120.0, 80.0), **RAIN), "2025-09-21 12:09:27", None, 34, PHONE, 1 / 320, ""),
-    (NAMIBIA + "NAM_0113.jpg", Dunes, dict(seed=4), "2026-04-11 17:22:36", (-24.7302, 15.3410), 580, CAMERA, 1 / 800, ""),
-    (NAMIBIA + "NAM_0120.jpg", Dunes, dict(seed=35, eye=60.0, sun=(-1.1, 0.24)), "2026-04-12 07:02:11", (-24.7611, 15.2890), 612, CAMERA, 1 / 500, "Up before the wind"),
-    (NAMIBIA + "NAM_0134.jpg", Dunes, dict(seed=23, eye=90.0, sun=(1.2, 0.16)), "2026-04-12 18:14:55", (-24.7555, 15.2920), 655, DRONE, 1 / 400, ""),
+    (KELDA + "KP_0058 puffin.jpg", None, "puffin", "2025-09-21 17:48:05", None, 52, CAMERA, 1 / 800, "The last one of the year"),
+    (KELDA + "KP_0061 sheep.jpg", None, "sheep", "2025-09-22 10:15:37", None, 41, CAMERA, 1 / 500, "They own the place"),
+    (NAMIBIA + "NAM_0113.jpg", None, "dune", "2026-04-11 17:22:36", (-24.7302, 15.3410), 580, CAMERA, 1 / 800, ""),
+    (NAMIBIA + "NAM_0120.jpg", None, "oryx", "2026-04-12 07:02:11", (-24.7611, 15.2890), 612, CAMERA, 1 / 500, "Up before the wind, and not the only one"),
+    (NAMIBIA + "NAM_0134.jpg", None, "dunes", "2026-04-12 18:14:55", (-24.7555, 15.2920), 655, DRONE, 1 / 400, ""),
     (NAMIBIA + "NAM_0141 milky way.jpg", Dunes, dict(seed=4, pitch=-0.24, eye=60.0, **{**NIGHT, "stars": 1.8, "ambient": rgb("8a9cc8") * 0.22}), "2026-04-12 22:36:19", (-24.5010, 15.8010), 840, CAMERA, 20.0, ""),
-    (DOLOMITES + "DOL_0021.jpg", Alps, dict(seed=3, sun=(-0.9, 0.6)), "2026-07-04 11:08:40", (46.6943, 12.0854), 1496, CAMERA, 1 / 640, "The lake before the buses came"),
+    (DOLOMITES + "DOL_0021.jpg", None, "lake", "2026-07-04 11:08:40", (46.6943, 12.0854), 1496, CAMERA, 1 / 640, "The lake before the buses came"),
     (DOLOMITES + "DOL_0029.jpg", Alps, dict(seed=14, **{**DAWN, "sun": (0.62, 0.17)}), "2026-07-05 05:58:12", (46.6138, 12.2958), 1756, CAMERA, 1 / 125, ""),
-    (DOLOMITES + "DOL_0046.jpg", Alps, dict(seed=8, eye=420.0, pitch=0.12, **NOON), "2026-07-05 13:44:03", (46.6187, 12.3027), 2405, CAMERA, 1 / 1000, ""),
+    (DOLOMITES + "DOL_0033 marmot.jpg", None, "marmot", "2026-07-05 09:21:46", (46.6152, 12.2990), 2180, CAMERA, 1 / 1000, ""),
+    (DOLOMITES + "DOL_0046.jpg", None, "pass", "2026-07-05 13:44:03", (46.6187, 12.3027), 2405, CAMERA, 1 / 1000, ""),
     (DOLOMITES + "IMG_4410.HEIC", Alps, dict(seed=19, cloud=0.7, sun=(0.8, 0.4)), "2026-07-06 17:31:25", (46.5405, 12.1357), 1224, PHONE, 1 / 900, ""),
-    (AUTUMN + "IMG_5127.jpg", Hills, dict(seed=5, autumn=True, eye=85.0, sun=(0.5, 0.25), haze_colour=rgb("d9cdbf")), "2026-10-17 15:36:08", None, 210, PHONE, 1 / 700, ""),
-    (AUTUMN + "IMG_5133.jpg", Hills, dict(seed=12, autumn=True, eye=70.0, haze=1 / 1500, **DAWN), "2026-10-18 08:12:30", None, 260, PHONE, 1 / 350, "Fog in the valley"),
-    (AUTUMN + "IMG_5140.jpg", Hills, dict(seed=31, trees=0.35, **NOON), "2026-10-18 12:20:57", None, 240, PHONE, 1 / 900, ""),
+    (AUTUMN + "IMG_5127.jpg", None, "beeches", "2026-10-17 15:36:08", None, 210, PHONE, 1 / 700, ""),
+    (AUTUMN + "IMG_5133.jpg", None, "fog", "2026-10-18 08:12:30", None, 260, PHONE, 1 / 350, "Fog in the valley"),
+    (AUTUMN + "IMG_5140.jpg", None, "dog", "2026-10-18 12:20:57", None, 240, PHONE, 1 / 900, ""),
     ("Pictures/Port Averil/Harbour, blue hour.jpg", Fjord, dict(seed=71, houses=HARBOUR, quay=184.0, eye=7.0, at=(26.0, 0.0), shore_w=6.0, fine=(180, 215, 0.1), snow=2500.0, peak=340.0, cloud=0.6, fov=44.0, **BLUE), "2025-12-06 16:49:31", None, 9, CAMERA, 1 / 8, "The quay from the last ferry"),
     ("Pictures/Port Averil/Harbour, July.jpg", Fjord, dict(seed=71, houses=HARBOUR, quay=184.0, eye=7.0, at=(26.0, 0.0), shore_w=6.0, fine=(180, 215, 0.1), snow=2500.0, peak=340.0, cloud=0.35, fov=44.0, **NOON), "2026-07-22 12:31:10", None, 9, CAMERA, 1 / 640, ""),
+    ("Pictures/Port Averil/Market, Saturday.jpg", None, "market", "2026-08-15 08:40:19", None, 3, PHONE, 1 / 450, ""),
+    ("Pictures/Port Averil/The desk.jpg", None, "desk", "2026-02-18 14:05:52", None, 12, PHONE, 1 / 120, "Sheet 14, third try"),
     ("Pictures/Port Averil/Moonrise.jpg", Coast, dict(seed=44, moon=(0.22, 0.24, 0.045), head=(-300.0, 70.0), **{**NIGHT, "stars": 0.5, "ambient": rgb("7f9cc8") * 0.28, "sky_low": rgb("2b4666") * 0.6}), "2026-11-24 18:20:45", None, 6, CAMERA, 1.0, ""),
 ]
 
@@ -106,8 +115,10 @@ def make_photo(i, quick=False):
         lon, lat = lonlat(x + r.normal(0, 0.4), y + r.normal(0, 0.4))
         at = (lat, lon)
     w, h = (900, 600) if quick else (2400, 1600)
-    a = kind(**settings).picture(w, h)
-    im = Image.fromarray(a)
+    if kind:
+        im = Image.fromarray(kind(**settings).picture(w, h))
+    else:
+        im = Image.open(GENERATED / f"{settings}.jpg").convert("RGB").resize((w, h), Image.LANCZOS)
     p = place(path)
     data = exif(camera, when, at, height, seconds, title, im.size)
     if p.suffix == ".HEIC":

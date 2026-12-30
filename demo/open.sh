@@ -17,8 +17,9 @@ fi
 case $program in /* | '') ;; *) program=$PWD/$program ;; esac
 [ -x "$program" ] || { echo "AB+ is not at ${program:-abp}. Set ABP to where it is" >&2; exit 1; }
 cd "$folder"
+mkdir -p "$folder/.cache/tmp"
 # Only what a program needs is handed on, because the rest can name the person.
-exec env -i HOME="$folder" ABP_SETTINGS="$settings" USER=maya LOGNAME=maya SHELL=/bin/zsh TZ=UTC \
-  PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin LANG="${LANG:-en_GB.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
+exec env -i HOME="$folder" ABP_SETTINGS="$settings" ABP_DEMO=1 USER=maya LOGNAME=maya SHELL=/bin/zsh TZ=UTC \
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin LANG="${LANG:-en_GB.UTF-8}" TMPDIR="$folder/.cache/tmp" \
   ${DISPLAY:+DISPLAY="$DISPLAY"} ${WAYLAND_DISPLAY:+WAYLAND_DISPLAY="$WAYLAND_DISPLAY"} ${XDG_RUNTIME_DIR:+XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"} \
   ${XAUTHORITY:+XAUTHORITY="$XAUTHORITY"} "$program" "$@"

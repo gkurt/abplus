@@ -11,7 +11,7 @@ use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::system::{IS_MACOS, open_address};
 use crate::view::{Fades, notice};
 use crate::window::WinId;
-use crate::{State, access, openin, update};
+use crate::{State, access, demo, openin, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -23,8 +23,8 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .child(looks(s, k))
         .child(if IS_MACOS { mac(s, k) } else { tray(s, k) })
         .child(update::view::section(s, w, k))
-        .children(IS_MACOS.then(|| file_access(s, w, k)))
-        .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
+        .children((IS_MACOS && !demo::is_on()).then(|| file_access(s, w, k)))
+        .children((settings::SETS_DEFAULTS && !demo::is_on()).then(|| defaults(s, k)))
         .children(settings::DEFAULTS_PAGE.map(|page| defaults_page(w, page, k)))
         .child(tips(k));
     col().key("settings-page").w_full().grow(1.0).min_h(0.0).scrolls().child(col().w_full().items_center().child(page))

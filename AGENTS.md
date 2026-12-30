@@ -96,6 +96,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.
 - `samples/`: a small file for each format. Tests read them, so don't reformat them.
+- `src/demo.rs`: the demo mode (`ABP_DEMO`), which `demo/open.sh` sets. Whatever shows something of the computer or its account, such as
+  installed apps, asks it first.
 - `demo/`: makes the home folder of an invented person, for videos and tests by hand. `demo/README.md` has its story. `maker/world.py` holds the people and
   invoices, `maker/notes.py` the texts, `maker/repos.py` the repositories, and `maker/build.py` starts everything. Nothing in it may be about a
   real person, and nobody's pictures, fonts or music may go in. Dates are written `{{2026-11-12}}`, so that `--today` can move them. After a change run

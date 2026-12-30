@@ -15,7 +15,7 @@ use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::system::{IS_MACOS, REVEAL, TRASH, disk, home};
 use crate::window::{Place, TabId, WinId};
-use crate::{APP, Done, Dragged, State, archive, keys};
+use crate::{APP, Done, Dragged, State, archive, demo, keys};
 
 #[cfg(target_os = "macos")]
 #[path = "fileops/macos.rs"]
@@ -504,7 +504,8 @@ fn tab_items(s: &State, w: WinId, tab: TabId, pane: Option<PaneId>, mut menu: Me
 fn paste(w: WinId, m: &FileMenu) -> MenuItem {
     let moving = m.alt || m.clip.cut;
     let verb = if moving { "Move" } else { "Paste" };
-    let what = match (&m.clip.names, m.clip.count) {
+    let names = m.clip.names.as_ref().filter(|names| names.iter().all(|p| demo::shows_file(p)));
+    let what = match (names, m.clip.count) {
         (_, 0) => String::new(),
         (Some(names), _) if names.len() == 1 => format!(" {}", quoted(&names[0])),
         (_, 1) => " 1 File".into(),
@@ -515,7 +516,7 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
     if !matches!(m.from, From::Tab(..)) {
         out = out.shortcut(Keybind::new(if m.alt { "mod+alt+v" } else { "mod+v" }).label());
     }
-    if let Some(names) = m.clip.names.as_ref().filter(|n| n.len() > 1) {
+    if let Some(names) = names.filter(|n| n.len() > 1) {
         let some: Vec<String> = names.iter().take(3).map(|p| file_name(p)).collect();
         out = out.description(some.join(", ") + if names.len() > 3 { "…" } else { "" });
     }

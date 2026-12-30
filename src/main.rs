@@ -13,6 +13,7 @@ mod convert;
 mod core;
 mod crumbs;
 mod data;
+mod demo;
 mod details;
 mod drag;
 mod edit;
@@ -881,6 +882,7 @@ impl State {
     }
 
     pub fn set_root(&mut self, w: WinId, root: PathBuf) {
+        let root = demo::root(root);
         self.win_mut(w).files.set_root(root.clone());
         self.win_mut(w).checkouts = false;
         self.settings.root = Some(root.clone());

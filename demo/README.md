@@ -1,8 +1,8 @@
 # The demo folder
 
-`demo/make.sh` writes the home folder of somebody who doesn't exist, for tests, screenshots and videos. Nothing in it is downloaded, and nothing
-in it is about a real person. AB+ takes its home folder from `HOME` and its settings from `ABP_SETTINGS`, so `demo/open.sh` shows this folder,
-its favorites, its recent files and its repositories in place of yours.
+`demo/make.sh` writes the home folder of somebody who doesn't exist, for tests, screenshots and videos. Nothing in it is about a real
+person, and no picture, font or piece of music in it belongs to somebody else. AB+ takes its home folder from `HOME` and its settings from
+`ABP_SETTINGS`, so `demo/open.sh` shows this folder, its favorites, its recent files and its repositories in place of yours.
 
 ```sh
 demo/make.sh                          # writes "/Users/Shared/AB+ Demo/maya"; elsewhere $TMPDIR/abplus-demo/maya
@@ -18,7 +18,7 @@ It takes about 250 MB. Most of the time goes into the frames of the films, so `-
 It needs Python 3.12 or newer and Git. The packages in `requirements.txt` go into `demo/.venv`, from PyPI. `ffmpeg` makes the films and packs the
 music; without it the films are missing. A few kinds of files need other programs: `.doc` and USDZ those of macOS, 7-Zip `bsdtar`, and `.zst` files `zstd`.
 
-Everything is made by the scripts in `maker/`: photos from height fields, maps from the same islands, music from numbers. The same command
+Everything is made by the scripts in `maker/`: most photos from height fields, maps from the same islands, music from numbers. The same command
 makes the same files again, apart from the details that ffmpeg and macOS's own programs decide. The output is not in Git.
 
 ## The story
@@ -107,18 +107,18 @@ installed, with your own settings. Make the folder again before a recording if t
 
 ## What still shows the real computer
 
-The scripts can't hide these. They need a change in the app, or care while recording:
+`demo/open.sh` sets `ABP_DEMO`, which hides what comes from the computer: "Open in" has only the apps of macOS, Settings leaves out default apps
+and file access, the side panel doesn't go above the demo folder, and "Paste" doesn't name files from elsewhere. These need care while recording:
 
-- The owner of the files, in the details of a file, is the account that ran `make.sh`.
-- "Open in" lists the installed apps, and Settings the default apps of each type. Settings also shows whether AB+ has full disk access.
 - The panels for opening and saving files are macOS's own, with its sidebar, recent places and iCloud.
-- The path of the folder starts at `/`, so its parents can be opened: the disk, `/Users` and the account's name in it.
-- A file opened from an archive is unpacked under `$TMPDIR`.
-- The list of repositories and a search from the home folder leave out Desktop, Documents and others, and say that AB+ has no full disk access.
-- Copied files that wait on the clipboard are named in "Paste".
 - "Show on a Map" and links open in the real browser.
+- The menu bar, the Dock and notifications. Record only the window of AB+.
 
-## Real photos in place of the drawn ones
+## Photos from an image model
 
-Each photo is one line of `PHOTOS` in `maker/photos.py`. To use a real one, put a file of the same name in its place after `make.sh`, take its own
-EXIF data out, and run `demo/check.sh`.
+The 13 pictures in `photos/`, such as the animals, the dunes and the desk, were generated with OpenAI's `gpt-image-2.6-flare`, from texts that
+name no person and no real photographer. They show no people and no writing. `make.sh` only gives them a date, a camera and a place, so it needs
+no key.
+
+Each photo is one line of `PHOTOS` in `maker/photos.py`: with a scene that is computed, or with `None` and the name of a file in `photos/`. For
+another picture put its file there and add a line, then run `demo/check.sh`.

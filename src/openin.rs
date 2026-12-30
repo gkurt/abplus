@@ -12,7 +12,7 @@ use crate::pane::{Open, PaneId};
 use crate::system::{REVEAL, why_no_dialog};
 use crate::viewer::{Viewer, plain_name};
 use crate::window::WinId;
-use crate::{Done, State};
+use crate::{Done, State, demo};
 
 /// Suggested apps in the menu itself. The rest go under "More".
 const SHORT: usize = 8;
@@ -175,7 +175,8 @@ fn look_up(file: &Path, text: bool, last: Option<&Path>) -> (Vec<Raw>, Vec<Raw>)
     // Editors and database tools open more than they tell macOS about.
     let more = groups.iter().filter(|g| **g == EDITORS || **g == DATABASES).flat_map(|g| g.iter().copied());
     let ids: Vec<&str> = more.chain(TERMINALS.iter().map(|t| t.0)).collect();
-    let all = apps(file, &ids, last.filter(|p| p.exists()));
+    let mut all = apps(file, &ids, last.filter(|p| p.exists()));
+    all.retain(|r| demo::shows_app(&r.id));
     let terminals = TERMINALS.iter().filter_map(|t| all.iter().find(|r| r.id.eq_ignore_ascii_case(t.0)).cloned());
     let terminals = terminals.chain(all.iter().filter(|r| r.flag == 't').cloned()).collect();
     (rank(&all, &groups, last), terminals)
