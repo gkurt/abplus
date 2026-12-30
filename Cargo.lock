@@ -193,8 +193,9 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "drawz"
-version = "0.7.0"
-source = "git+https://github.com/gkurt/drawz?rev=32a90b0f5a5cba7328d2ebe11b025557c7431321#32a90b0f5a5cba7328d2ebe11b025557c7431321"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08bd60fb5d5ef5ee571478faf716b8d7e0c45ab21805b9569d1d000e83105c1b"
 dependencies = [
  "serde",
  "serde_json",
