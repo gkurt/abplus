@@ -12,6 +12,7 @@ This file provides guidance to AI agents when working with code in this reposito
 gh workflow run build.yml   # Builds and signs it on GitHub, from main
 (cd core && blood test)
 cargo test --release
+macos/window.sh out.png copy.png -- key:h drag:350,260,436,313   # A real window behind all others, while the Mac is in use
 linux/run.sh cargo test --release -j 6                          # On Linux, in the container `abp-linux`
 linux/run.sh cargo clippy --release --all-targets -j 6 -- -D warnings
 linux/run.sh linux/web-check.sh                                 # What web pages may do on Linux, with a server that must hear nothing
@@ -100,6 +101,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/system/freedesktop.rs`: the types of files, the apps and the default apps of a Linux desktop.
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
   [Other systems](#other-systems).
+- `macos/window.sh`: opens abp behind all windows, clicks and presses keys in it, and takes a picture. `window.m` goes into the app for that.
+  What another app or the system has to do can't be tested with it, such as dragging between apps.
 - `linux/`: the container for Linux, `package.sh` and in `share/` what it installs. `icon/other.py` draws the icons for Linux and Windows.
   `release/licences.py` lists the licences of everything in the program, for the packages. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
 - `src/update.rs`: updates. `src/update/`: `mac.rs` sets up Rune's updater for the app bundle, `view.rs` is the strip and the settings, and
