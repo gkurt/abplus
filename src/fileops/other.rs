@@ -40,12 +40,12 @@ pub fn copy_to(from: &Path, to: &Path) -> Result<(), String> {
     copy_all(from, to).map_err(|e| e.to_string())
 }
 
-pub fn copy_file(path: &Path, cut: bool, tx: &mut Tx) {
-    let mut offer = ClipboardOffer::new().files([path.to_owned()]).text(path.to_string_lossy());
+pub fn copy_files(paths: &[PathBuf], cut: bool, tx: &mut Tx) {
+    let mut offer = ClipboardOffer::new().files(paths.to_vec()).text(super::lines(paths, crate::files::id));
     #[cfg(target_os = "linux")]
     {
         let word = if cut { "cut" } else { "copy" };
-        offer = offer.mime(GNOME, format!("{word}\n{}", crate::system::freedesktop::address(path)));
+        offer = offer.mime(GNOME, format!("{word}\n{}", super::lines(paths, crate::system::freedesktop::address)));
     }
     if cut {
         offer = offer.mime(KDE, "1");

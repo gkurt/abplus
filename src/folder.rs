@@ -5,6 +5,7 @@ mod thumbs;
 use std::any::Any;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rune::{Align, El, Key, KeyEvent, PointerPress, SurfaceFit, Tx, col, el, row, text};
@@ -35,8 +36,12 @@ struct Grid {
     needle: String,
     /// The items that show, for one choice about hidden files.
     shown: RefCell<Option<(bool, Vec<usize>)>>,
-    /// The chosen item.
+    /// The item that the keys are at.
     at: Option<usize>,
+    /// What is chosen, that one with it.
+    picked: BTreeSet<usize>,
+    /// Where a range starts.
+    anchor: Option<usize>,
     columns: Cell<usize>,
     /// The panel it is in.
     pane: Cell<PaneId>,
@@ -64,6 +69,8 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
                 needle: String::new(),
                 shown: RefCell::default(),
                 at: None,
+                picked: BTreeSet::new(),
+                anchor: None,
                 columns: Cell::new(1),
                 pane: Cell::new(0),
                 width: 0.0,
@@ -108,16 +115,38 @@ impl Grid {
     }
 
     fn choose(&mut self, item: Option<usize>) {
-        self.at = item;
+        (self.at, self.anchor, self.picked) = (item, item, item.into_iter().collect());
         self.version = next_version();
+    }
+
+    /// Chooses one more, or takes it out again.
+    fn toggle(&mut self, item: usize) {
+        if !self.picked.remove(&item) {
+            self.picked.insert(item);
+        }
+        (self.at, self.anchor, self.version) = (Some(item), Some(item), next_version());
+    }
+
+    /// Chooses everything from where the range starts to this one.
+    fn extend(&mut self, item: usize) {
+        let shown = self.listed();
+        let place = |i: usize| shown.iter().position(|s| *s == i);
+        let (Some(to), Some(from)) = (place(item), place(self.anchor.unwrap_or(item))) else { return self.choose(Some(item)) };
+        self.picked = shown[from.min(to)..=from.max(to)].iter().copied().collect();
+        (self.at, self.anchor, self.version) = (Some(item), Some(shown[from]), next_version());
     }
 
     fn chosen(&self) -> Option<PathBuf> {
         self.at.map(|i| self.path.join(&self.items[i].name))
     }
 
-    /// Goes `by` tiles from the chosen one.
-    fn step(&mut self, by: isize, tx: &mut Tx) {
+    /// All that is chosen and shows, in the order that it shows.
+    fn all_chosen(&self) -> Vec<PathBuf> {
+        self.listed().into_iter().filter(|i| self.picked.contains(i)).map(|i| self.path.join(&self.items[i].name)).collect()
+    }
+
+    /// Goes `by` tiles from the one in use, and chooses those on the way with `extend`.
+    fn step(&mut self, by: isize, extend: bool, tx: &mut Tx) {
         let shown = self.listed();
         let Some(last) = shown.len().checked_sub(1) else { return };
         let to = match self.at.and_then(|at| shown.iter().position(|i| *i == at)) {
@@ -128,7 +157,11 @@ impl Grid {
                 if by.abs() > 1 && by.abs() < isize::MAX / 4 && (to < 0 || to > last as isize) { at } else { to.clamp(0, last as isize) as usize }
             }
         };
-        self.choose(Some(shown[to]));
+        if extend {
+            self.extend(shown[to])
+        } else {
+            self.choose(Some(shown[to]))
+        }
         tx.scroll_into_view_in(format!("folder-{}", self.pane.get()), self.items[shown[to]].name.clone());
     }
 
@@ -136,7 +169,7 @@ impl Grid {
         let it = &self.items[item];
         let path = self.path.join(&it.name);
         let faded = if it.hidden { 0.5 } else { 1.0 };
-        let chosen = self.at == Some(item);
+        let chosen = self.picked.contains(&item);
         let going = s.win(w).is_going(&path);
         let face = if going {
             Spinner::new().size(28.0).build(k)
@@ -190,15 +223,23 @@ impl Grid {
         let (dir, to) = (it.dir, path.clone());
         let press = move |s: &mut State, tx: &mut Tx| {
             tx.blur();
+            let mods = tx.mods();
             if let Some(g) = s.body_mut::<Grid>(id) {
-                g.choose(Some(item));
+                match (mods.shift, mods.cmd) {
+                    (true, _) => g.extend(item),
+                    (_, true) => g.toggle(item),
+                    _ => g.choose(Some(item)),
+                }
             }
         };
         let open = move |s: &mut State, tx: &mut Tx| {
-            let apart = tx.mods().alt || tx.mods().cmd;
-            s.open_item(w, id, &to, dir, apart);
+            let mods = tx.mods();
+            if !(mods.cmd || mods.shift) {
+                s.open_item(w, id, &to, dir, mods.alt);
+            }
         };
-        grips(out.on_press(press).on_double_press(open), w, &path, &it.name, if dir { Kind::Folder } else { Kind::File }, From::Grid(id))
+        let label = if chosen { fileops::drag_label(s, w, &path, &it.name, From::Grid(id)) } else { it.name.clone() };
+        grips(out.on_press(press).on_double_press(open), w, &path, &label, if dir { Kind::Folder } else { Kind::File }, From::Grid(id))
     }
 }
 
@@ -273,7 +314,11 @@ impl Body for Grid {
         let folders = shown.iter().filter(|i| self.items[**i].dir).count();
         let parts = [(folders, "folder"), (shown.len() - folders, "file")];
         let said: Vec<String> = parts.into_iter().filter(|p| p.0 > 0).map(|(n, what)| count(n, what)).collect();
-        if said.is_empty() { "Empty".into() } else { said.join(", ") }
+        match self.picked.len() {
+            0 | 1 if said.is_empty() => "Empty".into(),
+            0 | 1 => said.join(", "),
+            n => format!("{n} of {} selected", shown.len()),
+        }
     }
 
     fn search_hint(&self) -> Option<&'static str> {
@@ -293,27 +338,41 @@ impl Body for Grid {
                 let Some(up) = self.path.parent().map(Path::to_owned) else { return false };
                 later(tx, move |s, w, _| s.enter(w, s.focused(w), &up));
             }
+            Key::Enter if self.picked.len() > 1 => {
+                let all = self.all_chosen();
+                later(tx, move |s, w, _| s.open_all(w, &all));
+            }
             Key::Enter => {
                 let Some(at) = self.at else { return false };
                 let (path, dir) = (self.path.join(&self.items[at].name), self.items[at].dir);
                 let apart = ev.mods.alt || ev.mods.cmd;
                 later(tx, move |s, w, _| s.open_item(w, s.focused(w), &path, dir, apart));
             }
+            Key::Escape if self.picked.len() > 1 => self.choose(self.at),
             Key::Escape if self.at.is_some() => self.choose(None),
-            Key::Left => self.step(-1, tx),
-            Key::Right => self.step(1, tx),
-            Key::Up => self.step(-columns, tx),
-            Key::Down => self.step(columns, tx),
-            Key::Home => self.step(isize::MIN / 2, tx),
-            Key::End => self.step(isize::MAX / 2, tx),
+            Key::Command('a') => {
+                (self.picked, self.version) = (self.listed().into_iter().collect(), next_version());
+                self.at = self.at.or(self.picked.first().copied());
+                self.anchor = self.at;
+            }
+            Key::Left => self.step(-1, ev.mods.shift, tx),
+            Key::Right => self.step(1, ev.mods.shift, tx),
+            Key::Up => self.step(-columns, ev.mods.shift, tx),
+            Key::Down => self.step(columns, ev.mods.shift, tx),
+            Key::Home => self.step(isize::MIN / 2, ev.mods.shift, tx),
+            Key::End => self.step(isize::MAX / 2, ev.mods.shift, tx),
             Key::Command(_) | Key::Backspace | Key::Delete => {
-                let path = self.chosen().unwrap_or_else(|| self.path.clone());
-                let ours = fileops::takes(ev) && (matches!(ev.key, Key::Command('c' | 'v')) || self.at.is_some());
+                let mut all = self.all_chosen();
+                let ours = fileops::takes(ev) && (matches!(ev.key, Key::Command('c' | 'v')) || !all.is_empty());
                 if !ours {
                     return false;
                 }
+                // With nothing chosen, the keys are about the folder itself.
+                if all.is_empty() {
+                    all.push(self.path.clone());
+                }
                 let ev = ev.clone();
-                later(tx, move |s, w, tx| _ = s.file_key(w, &path, &ev, tx));
+                later(tx, move |s, w, tx| _ = s.file_key(w, &all, &ev, tx));
             }
             _ => return false,
         }
@@ -331,8 +390,9 @@ impl Body for Grid {
 
     fn resume(&mut self, old: &mut dyn Any) {
         let Some(old) = old.downcast_mut::<Grid>() else { return };
-        let name = old.at.map(|i| &old.items[i].name);
-        self.at = self.items.iter().position(|i| Some(&i.name) == name);
+        let now = |i: usize| self.items.iter().position(|n| n.name == old.items[i].name);
+        let picked = old.picked.iter().filter_map(|i| now(*i)).collect();
+        (self.at, self.anchor, self.picked) = (old.at.and_then(now), old.anchor.and_then(now), picked);
         self.width = old.width;
         std::mem::swap(&mut self.thumbs, &mut old.thumbs);
     }
@@ -358,6 +418,11 @@ impl State {
         }
         self.load_as(id, path, 0, None);
         self.show_in_tree(w, path);
+    }
+
+    /// All that is chosen in the folder that a panel shows.
+    pub fn picked_in(&self, id: PaneId) -> Vec<PathBuf> {
+        self.body::<Grid>(id).map_or(Vec::new(), Grid::all_chosen)
     }
 
     /// What is chosen in the folder that is in front, and whether it is a folder.

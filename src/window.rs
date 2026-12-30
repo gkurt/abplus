@@ -93,8 +93,8 @@ pub struct Win {
     pub checkouts: bool,
     /// The one that the keys are at in that list.
     pub repo_at: Option<PathBuf>,
-    /// The person is asked whether to delete this for good.
-    pub deleting: Option<PathBuf>,
+    /// The person is asked whether to delete these for good.
+    pub deleting: Vec<PathBuf>,
     /// What is being done to files.
     pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
@@ -131,7 +131,7 @@ impl Win {
             menu: None,
             checkouts: false,
             repo_at: None,
-            deleting: None,
+            deleting: Vec::new(),
             acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
             wanted: None,
@@ -147,7 +147,7 @@ impl Win {
 
     /// It is being deleted, or on its way to the Trash.
     pub fn is_going(&self, path: &std::path::Path) -> bool {
-        self.acting.iter().any(|a| a.gone.as_deref() == Some(path))
+        self.acting.iter().any(|a| a.gone.iter().any(|g| g == path))
     }
 
     /// Puts a tab in front.
@@ -617,6 +617,18 @@ mod tests {
         s.drop_on_tree(w, dir.parent().unwrap());
         assert_eq!(s.win(w).files.root, dir.parent().unwrap());
         assert_eq!(shown(&s, first), Some(dir.join("samples")));
+    }
+
+    #[test]
+    fn several_dropped_files_open_beside_each_other_in_tabs() {
+        let (mut s, w, _) = state(&[1]);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let files = ["dot.png", "people.csv", "notes.md"].map(|n| dir.join(n));
+        let first = s.focused(w);
+        s.drop_files(w, &files, DockDropTarget::Leaf { pane: first, edge: DockEdge::Center });
+        let shown: Vec<_> = s.win(w).tabs.iter().filter_map(|t| s.pane(t.focus)?.path().cloned()).collect();
+        assert_eq!(shown, files);
+        assert_eq!(s.focused(w), first, "the first one is in front");
     }
 
     #[test]

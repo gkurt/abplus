@@ -7,12 +7,13 @@ bool ab_alt_down(void) {
 }
 
 // Puts a file on the clipboard as Finder does. Returns the number of this change.
-long ab_copy_file(const char *path) {
+long ab_copy_files(const char *const *paths, size_t count) {
     @autoreleasepool {
-        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        NSMutableArray *urls = [NSMutableArray array];
+        for (size_t i = 0; i < count; i++) [urls addObject:[NSURL fileURLWithFileSystemRepresentation:paths[i] isDirectory:NO relativeToURL:nil]];
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         [board clearContents];
-        [board writeObjects:@[url]];
+        [board writeObjects:urls];
         return board.changeCount;
     }
 }

@@ -54,6 +54,13 @@ pub struct Item {
     pub changed: i64,
 }
 
+/// Rows that are being selected by dragging from an icon.
+pub struct Sweep {
+    from: String,
+    /// What was selected already and stays, with Cmd or Shift.
+    before: Vec<String>,
+}
+
 /// What a favorite is on disk.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -96,6 +103,7 @@ pub struct Files {
     pub before: Vec<PathBuf>,
     /// What is being typed to go to a name, for as long as it shows.
     pub typed: Option<Typed>,
+    pub sweep: Option<Sweep>,
     /// The preview that the arrow keys have asked for.
     pub preview: Option<u64>,
     /// The favorites are folded.
@@ -157,6 +165,7 @@ impl Files {
     pub fn new(root: PathBuf) -> Files {
         let mut tree = TreeState::new();
         tree.set_key("files".into());
+        tree.set_multi(true);
         Files {
             root,
             tree,
@@ -171,6 +180,7 @@ impl Files {
             places: false,
             before: Vec::new(),
             typed: None,
+            sweep: None,
             preview: None,
             shown_from: None,
             folded: false,
@@ -192,6 +202,44 @@ impl Files {
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.get(self.tree.index_of(id)?)
+    }
+
+    /// What is selected and shows, from top to bottom.
+    pub fn picked(&self) -> Vec<PathBuf> {
+        let shows = |id: &&str| self.tree.visible_row(id).is_some();
+        self.tree.selected().filter(shows).map(PathBuf::from).collect()
+    }
+
+    /// Leaves one row selected, the one that the keys are at. Returns whether there were several.
+    pub fn pick_one(&mut self) -> bool {
+        let several = self.tree.selected().nth(1).is_some();
+        if let Some(at) = self.tree.cursor().map(str::to_owned).filter(|_| several) {
+            self.tree.select(&at);
+        }
+        several
+    }
+
+    /// Begins to select rows from one on.
+    pub fn sweep_from(&mut self, row: usize, adds: bool) {
+        let Some(from) = self.tree.visible_id(row).map(str::to_owned) else { return };
+        let before = if adds { self.tree.selected().map(str::to_owned).collect() } else { Vec::new() };
+        self.sweep = Some(Sweep { from, before });
+        self.sweep_to(row);
+    }
+
+    /// Selects what is between the first row and this one. Returns the row, which can be the last one there is.
+    pub fn sweep_to(&mut self, row: usize) -> Option<String> {
+        let last = self.tree.visible_len().checked_sub(1)?;
+        let sweep = self.sweep.as_ref()?;
+        let (from, to) = (self.tree.visible_row(&sweep.from)?, row.min(last));
+        let mut ids = sweep.before.clone();
+        ids.extend((from.min(to)..=from.max(to)).filter_map(|i| self.tree.visible_id(i)).map(str::to_owned));
+        self.tree.clear_selection();
+        ids.iter().for_each(|i| self.tree.set_selected(i, true));
+        // The keys go on from here.
+        let to = self.tree.visible_id(to)?.to_owned();
+        self.tree.set_selected(&to, true);
+        Some(to)
     }
 
     /// The folders whose rows a row is in, from the nearest.
@@ -314,6 +362,7 @@ impl Files {
             self.entries.iter().filter(|e| e.dir && self.tree.is_expanded(&id(&e.path))).map(|e| e.path.clone()).collect();
         open.extend(self.joined.iter().filter(|(_, row)| open.contains(*row)).map(|(d, _)| d.clone()).collect::<Vec<_>>());
         let chosen = self.tree.cursor().map(PathBuf::from);
+        let picked: Vec<String> = self.tree.selected().map(str::to_owned).collect();
         self.tree.clear();
         self.entries.clear();
         self.joined.clear();
@@ -362,8 +411,18 @@ impl Files {
         if let Some(c) = chosen {
             let row = id(self.row_of(&c));
             self.tree.select(&row);
+            if picked.len() > 1 {
+                self.tree.clear_selection();
+                picked.iter().chain([&row]).filter(|i| **i != row || picked.contains(&row)).for_each(|i| self.tree.set_selected(i, true));
+            }
         }
     }
+}
+
+/// Without what is in one of the others, which goes where that goes.
+pub fn outermost(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let all: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    paths.iter().filter(|p| !p.ancestors().skip(1).any(|a| all.contains(a))).cloned().collect()
 }
 
 pub fn id(path: &Path) -> String {
@@ -465,6 +524,38 @@ mod tests {
         assert_eq!(which(|i| i.repo), ["repo"]);
         assert_eq!(list(f.path(), false).unwrap().len(), 5);
         assert_eq!(list(&home(), false).unwrap().iter().filter(|i| i.repo).count(), 0, "macOS would ask");
+    }
+
+    #[test]
+    fn a_drag_from_an_icon_selects_what_it_passes() {
+        let dir = Path::new("/x");
+        let mut f = Files::new(dir.into());
+        let item = |name: &str| Item { name: name.into(), ..Item::default() };
+        let names = |f: &Files| f.picked().iter().map(|p| file_name(p)).collect::<String>();
+        f.arrived(dir.into(), Ok("abcde".chars().map(|c| item(&c.to_string())).collect()));
+        f.sweep_from(1, false);
+        assert_eq!(names(&f), "b");
+        f.sweep_to(3);
+        assert_eq!(names(&f), "bcd");
+        // Going back takes rows out again, and past the first one it goes the other way.
+        f.sweep_to(0);
+        assert_eq!((names(&f), f.tree.cursor()), ("ab".into(), Some("/x/a")));
+        f.sweep_from(3, true);
+        assert_eq!(f.sweep_to(99).as_deref(), Some("/x/e"));
+        assert_eq!(names(&f), "abde");
+        // Reading the folder again keeps it, without what is gone.
+        f.arrived(dir.into(), Ok("abcd".chars().map(|c| item(&c.to_string())).collect()));
+        assert_eq!(names(&f), "abd");
+        f.tree.select("/x/c");
+        assert!(!f.pick_one() && names(&f) == "c");
+        f.tree.select_range("/x/a");
+        assert!(f.pick_one() && names(&f) == "a");
+    }
+
+    #[test]
+    fn what_is_in_a_selected_folder_goes_with_it() {
+        let all = ["/x/a", "/x/a/b/c", "/x/ab", "/x/d"].map(PathBuf::from);
+        assert_eq!(outermost(&all), ["/x/a", "/x/ab", "/x/d"].map(PathBuf::from));
     }
 
     #[test]

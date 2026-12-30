@@ -24,7 +24,12 @@ mod native;
 #[path = "fileops/other.rs"]
 pub mod native;
 pub use native::trash;
-use native::{CUTS, ab_alt_down, copy_file, copy_to, with_clip};
+use native::{CUTS, ab_alt_down, copy_files, copy_to, with_clip};
+
+/// More tabs than this are not opened at once.
+const MOST_TABS: usize = 30;
+/// How many names a question about several files has.
+const NAMED: usize = 8;
 
 /// Where a menu was asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +47,8 @@ pub enum From {
 pub struct FileMenu {
     /// Empty for a tab that is not one file or folder.
     pub path: PathBuf,
+    /// The one in `path`, or all that are selected with it.
+    all: Vec<PathBuf>,
     pub kind: Kind,
     pub from: From,
     at: PointerPress,
@@ -75,15 +82,15 @@ pub struct Doing {
     id: u64,
     what: String,
     /// What it removes.
-    pub gone: Option<PathBuf>,
+    pub gone: Vec<PathBuf>,
 }
 
 /// Something that takes a worker.
 pub enum Act {
     Copy(Vec<PathBuf>, PathBuf),
     Move(Vec<PathBuf>, PathBuf),
-    Trash(PathBuf),
-    Delete(PathBuf),
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
 }
 
 fn delete(path: &Path) -> Result<(), String> {
@@ -143,28 +150,48 @@ fn put(files: &[PathBuf], into: &Path, moving: bool) -> Result<PathBuf, String> 
     Ok(last)
 }
 
+/// Goes through all of them, and says afterwards which could not be done.
+fn each(all: &[PathBuf], act: impl Fn(&Path) -> Result<(), String>) -> Result<Option<PathBuf>, String> {
+    let mut wrong: Vec<String> = all.iter().filter_map(|p| act(p).err()).collect();
+    if wrong.is_empty() {
+        return Ok(None);
+    }
+    let more = wrong.len() - 1;
+    let first = wrong.swap_remove(0);
+    Err(if more == 0 { first } else { format!("{first}. The same happened to {more} more") })
+}
+
+/// A line for each path.
+pub fn lines<T: AsRef<str>>(paths: &[PathBuf], what: impl Fn(&Path) -> T) -> String {
+    paths.iter().map(|p| what(p).as_ref().to_owned()).collect::<Vec<_>>().join("\n")
+}
+
+/// A name, or how many there are.
+fn some(files: &[PathBuf]) -> String {
+    match files {
+        [one] => file_name(one),
+        more => format!("{} items", more.len()),
+    }
+}
+
 impl Act {
     fn run(&self) -> Result<Option<PathBuf>, String> {
         let on = |path: &Path, what: &str, e: String| format!("{} can't be {what}: {e}", file_name(path));
         match self {
             Act::Copy(files, into) => put(files, into, false).map(Some),
             Act::Move(files, into) => put(files, into, true).map(Some),
-            Act::Trash(path) => trash(path).map(|()| None).map_err(|e| on(path, &format!("moved to the {TRASH}"), e)),
-            Act::Delete(path) => delete(path).map(|()| None).map_err(|e| on(path, "deleted", e)),
+            Act::Trash(all) => each(all, |p| trash(p).map_err(|e| on(p, &format!("moved to the {TRASH}"), e))),
+            Act::Delete(all) => each(all, |p| delete(p).map_err(|e| on(p, "deleted", e))),
         }
     }
 
     /// What the side panel says while it goes on.
     fn doing(&self) -> String {
-        let some = |files: &[PathBuf]| match files {
-            [one] => file_name(one),
-            more => format!("{} items", more.len()),
-        };
         match self {
             Act::Copy(files, into) => format!("Copying {} to {}…", some(files), file_name(into)),
             Act::Move(files, into) => format!("Moving {} to {}…", some(files), file_name(into)),
-            Act::Trash(path) => format!("Moving {} to the {TRASH}…", file_name(path)),
-            Act::Delete(path) => format!("Deleting {}…", file_name(path)),
+            Act::Trash(all) => format!("Moving {} to the {TRASH}…", some(all)),
+            Act::Delete(all) => format!("Deleting {}…", some(all)),
         }
     }
 }
@@ -198,10 +225,10 @@ impl State {
 
     pub fn act(&mut self, w: WinId, act: Act) {
         let gone = match &act {
-            Act::Trash(p) | Act::Delete(p) => Some(p.clone()),
-            _ => None,
+            Act::Trash(all) | Act::Delete(all) => all.clone(),
+            _ => Vec::new(),
         };
-        if gone.as_ref().is_some_and(|p| self.win(w).is_going(p)) {
+        if gone.iter().any(|p| self.win(w).is_going(p)) {
             return;
         }
         let id = next_version();
@@ -214,7 +241,11 @@ impl State {
     pub fn acted(&mut self, w: WinId, id: u64, result: Result<Option<PathBuf>, String>) {
         self.win_mut(w).acting.retain(|a| a.id != id);
         match result {
-            Err(why) => self.tell(w, format!("{why}.")),
+            Err(why) => {
+                // Some of several can be done.
+                self.refresh(w);
+                self.tell(w, format!("{why}."));
+            }
             Ok(new) => {
                 self.refresh(w);
                 let Some(new) = new.filter(|n| n.starts_with(&self.win(w).files.root)) else { return };
@@ -225,9 +256,28 @@ impl State {
         }
     }
 
+    /// A file or folder with those that are selected with it. One that is not selected is alone.
+    pub fn together(&self, w: WinId, from: From, path: &Path) -> Vec<PathBuf> {
+        let all = match from {
+            From::Tree => self.win(w).files.picked(),
+            From::Grid(id) => self.picked_in(id),
+            _ => Vec::new(),
+        };
+        if all.iter().any(|p| p == path) { all } else { vec![path.to_owned()] }
+    }
+
+    /// Opens each in a tab that stays.
+    pub fn open_all(&mut self, w: WinId, all: &[PathBuf]) {
+        if all.len() > MOST_TABS {
+            return self.tell(w, format!("More than {MOST_TABS} items can't be opened at once."));
+        }
+        all.iter().for_each(|p| self.open_kept(w, p));
+    }
+
     pub fn open_menu(&mut self, w: WinId, path: &Path, kind: Kind, from: From, at: PointerPress, tx: &mut Tx) {
         let watch = next_version();
-        self.win_mut(w).menu = Some(FileMenu { path: path.to_owned(), kind, from, at, alt: ab_alt_down(), clip: Clip::default(), watch });
+        let all = self.together(w, from, path);
+        self.win_mut(w).menu = Some(FileMenu { path: path.to_owned(), all, kind, from, at, alt: ab_alt_down(), clip: Clip::default(), watch });
         with_clip(self, false, tx, move |s, clip, _| {
             if let Some(m) = s.win_mut(w).menu.as_mut().filter(|m| m.watch == watch) {
                 m.clip = clip;
@@ -263,22 +313,21 @@ impl State {
         self.open_menu(w, &path, files::kind(&path), From::Tab(tab, pane), at, tx);
     }
 
-    /// The keys for files, in the tree and in the grid of a folder. `path` is what is chosen.
-    pub fn file_key(&mut self, w: WinId, path: &Path, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if !takes(ev) {
-            return false;
-        }
+    /// The keys for files, in the tree and in the grid of a folder. `all` is what is selected.
+    pub fn file_key(&mut self, w: WinId, all: &[PathBuf], ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(last) = all.last().filter(|_| takes(ev)) else { return false };
+        let outer = files::outermost(all);
         match ev.key {
-            Key::Command('c') => copy_file(path, false, tx),
-            Key::Command('x') => copy_file(path, true, tx),
+            Key::Command('c') => copy_files(&outer, false, tx),
+            Key::Command('x') => copy_files(&outer, true, tx),
             Key::Command('v') => {
-                let into = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+                let into = if last.is_dir() { last } else { last.parent().unwrap_or(last) };
                 self.paste_files(w, into, ev.mods.alt, tx);
             }
             _ => match removal(ev) {
-                Some(_) if !removable(path) => return false,
-                Some(true) => self.win_mut(w).deleting = Some(path.to_owned()),
-                Some(false) => self.act(w, Act::Trash(path.to_owned())),
+                Some(_) if !outer.iter().all(|p| removable(p)) => return false,
+                Some(true) => self.win_mut(w).deleting = outer,
+                Some(false) => self.act(w, Act::Trash(outer)),
                 None => return false,
             },
         }
@@ -309,12 +358,22 @@ pub fn takes(ev: &KeyEvent) -> bool {
     }
 }
 
-/// What every row and tile of a file does: it can be dragged, and has a menu.
-pub fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, from: From) -> El {
-    let (drag, out, menu) = (path.to_owned(), path.to_owned(), path.to_owned());
-    e.drag_out(move |_: &State| Some(crate::drag::file_item(out.clone())))
-        .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone()))))
-        .drag_preview_label(name)
+/// What a drag from a selected row or tile says: how many go with it.
+pub fn drag_label(s: &State, w: WinId, path: &Path, name: &str, from: From) -> String {
+    let all = files::outermost(&s.together(w, from, path));
+    if all.len() > 1 { some(&all) } else { name.to_owned() }
+}
+
+/// What every row and tile of a file does: it can be dragged, with those that are selected with it, and has a menu.
+pub fn grips(e: El, w: WinId, path: &Path, label: &str, kind: Kind, from: From) -> El {
+    let (menu, all) = (path.to_owned(), {
+        let path = path.to_owned();
+        move |s: &State| files::outermost(&s.together(w, from, &path))
+    });
+    let drag = all.clone();
+    e.drag_out(move |s: &State| Some(crate::drag::file_items(all(s))))
+        .on_drag_payload(move |s: &State| Some(DragPayload::new(Dragged::Files(drag(s)))))
+        .drag_preview_label(label)
         .on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_menu(w, &menu, kind, from, at, tx))
 }
 
@@ -348,27 +407,34 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
         layer.push(menu(s, w, m, k, &mut over));
         layer.extend(over);
     }
-    let Some(path) = &s.win(w).deleting else { return };
-    let close = move |s: &mut State| s.win_mut(w).deleting = None;
-    let gone = path.clone();
+    let gone = s.win(w).deleting.clone();
+    if gone.is_empty() {
+        return;
+    }
+    let close = move |s: &mut State| s.win_mut(w).deleting.clear();
+    let title = if let [one] = &gone[..] { quoted(one) } else { some(&gone) };
+    let named = |n: usize| gone.iter().take(n).map(|p| file_name(p)).collect::<Vec<_>>().join(", ");
+    let names = (gone.len() > 1).then(|| named(NAMED) + if gone.len() > NAMED { "…" } else { "" });
+    let names = names.map(|n| text(n).key("names").font(k.ty.text_small).color(k.c.text_base).wrap().w_full());
     let foot = row().w_full().gap(8.0).child(el().grow(1.0)).child(Button::new("Cancel").on_press(close).build(k).key("cancel").autofocus()).child(
         Button::new("Delete")
             .variant(ButtonVariant::Danger)
             .on_press(move |s: &mut State| {
-                s.win_mut(w).deleting = None;
-                s.act(w, Act::Delete(gone.clone()));
+                let gone = std::mem::take(&mut s.win_mut(w).deleting);
+                s.act(w, Act::Delete(gone));
             })
             .build(k)
             .key("delete"),
     );
-    let why = format!("It is not moved to the {TRASH} and can't be restored.");
-    Dialog::new("delete-file", format!("Delete {} permanently?", quoted(path)))
+    let why = if gone.len() == 1 { "It is" } else { "They are" };
+    let why = format!("{why} not moved to the {TRASH} and can't be restored.");
+    Dialog::new("delete-file", format!("Delete {title} permanently?"))
         .open(true)
         .width(440.0)
         .fit()
         .body_padded(true)
         .on_close(close)
-        .child(text(why).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+        .child(col().w_full().gap(8.0).children(names).child(text(why).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full()))
         .footer(foot)
         .build(k, layer);
 }
@@ -385,6 +451,9 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
         context_menu("file-menu", el(), Some(m.at)).label("File actions").min_width(230.0).on_close(move |s: &mut State| s.win_mut(w).menu = None);
     if m.from == From::Tree {
         menu = menu.focus_return("files");
+    }
+    if m.all.len() > 1 {
+        return several(w, m, menu).build(k, layer);
     }
     let there = m.kind != Kind::Missing;
     let of_tab = matches!(m.from, From::Tab(..));
@@ -421,10 +490,10 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
         menu = menu.item(if m.alt {
             item("Copy Path", |_, _, p, tx| tx.copy(id(p)))
         } else {
-            hint(item("Copy", |_, _, p, tx| copy_file(p, false, tx)), "mod+c")
+            hint(item("Copy", |_, _, p, tx| copy_files(&[p.to_owned()], false, tx)), "mod+c")
         });
         if CUTS && removable(&m.path) {
-            menu = menu.item(hint(item("Cut", |_, _, p, tx| copy_file(p, true, tx)), "mod+x"));
+            menu = menu.item(hint(item("Cut", |_, _, p, tx| copy_files(&[p.to_owned()], true, tx)), "mod+x"));
         }
         menu = menu.item(paste(w, m)).separator();
     }
@@ -459,12 +528,68 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
         menu = menu.separator().item(if m.alt {
-            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), REMOVES[1]).danger(true)
+            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = vec![p.to_owned()]), REMOVES[1]).danger(true)
         } else {
-            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), REMOVES[0])
+            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(vec![p.to_owned()]))), REMOVES[0])
         });
     }
     menu.build(k, layer)
+}
+
+/// The commands for several files and folders.
+fn several(w: WinId, m: &FileMenu, mut menu: Menu) -> Menu {
+    let outer = files::outermost(&m.all);
+    let item = |name: String, all: &[PathBuf], act: fn(&mut State, WinId, &[PathBuf], &mut Tx)| {
+        let all = all.to_vec();
+        MenuItem::new(name).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.win_mut(w).menu = None;
+            act(s, w, &all, tx);
+        })
+    };
+    let hint = |item: MenuItem, keys: &str| item.shortcut(Keybind::new(keys).label());
+    let (n, count) = (m.all.len(), some(&outer));
+    let count = if outer.len() == 1 { quoted(&outer[0]) } else { count.replace("items", "Items") };
+    let open = if m.alt {
+        item(format!("Open {n} Items in New Window"), &m.all, |s, _, all, tx| {
+            let new = s.open_window(None, Place::Beside, tx);
+            s.open_all(new, all);
+        })
+    } else {
+        item(format!("Open {n} Items in New Tabs"), &m.all, |s, w, all, _| s.open_all(w, all))
+    };
+    menu = menu.item(open.aria_disabled(n > MOST_TABS)).separator();
+    menu = menu.item(if m.alt {
+        item(format!("Copy {n} Paths"), &m.all, |_, _, all, tx| tx.copy(lines(all, id)))
+    } else {
+        hint(item(format!("Copy {count}"), &outer, |_, _, all, tx| copy_files(all, false, tx)), "mod+c")
+    });
+    let removable = outer.iter().all(|p| removable(p));
+    if CUTS && removable {
+        menu = menu.item(hint(item(format!("Cut {count}"), &outer, |_, _, all, tx| copy_files(all, true, tx)), "mod+x"));
+    }
+    menu = menu.separator().item(item("Add to Favorites".into(), &m.all, |s, _, all, _| s.star_all(all)));
+    let plain: Vec<PathBuf> = m.all.iter().filter(|p| !p.is_dir()).cloned().collect();
+    if n == 2 && (plain.len() == 2 || plain.is_empty()) {
+        let name = format!("Compare {} and {}", quoted(&m.all[0]), quoted(&m.all[1]));
+        menu = menu.item(item(name, &m.all, |s, w, all, _| s.compare(w, &all[0], &all[1])));
+    }
+    if !plain.is_empty() {
+        let name = if plain.len() == 1 { "Convert 1 File…".into() } else { format!("Convert {} Files…", plain.len()) };
+        menu = menu.item(item(name, &plain, |s, w, all, _| s.ask_convert(w, all.to_vec())));
+    }
+    menu = menu.separator().item(if m.alt {
+        item(format!("Copy {n} Names"), &m.all, |_, _, all, tx| tx.copy(lines(all, file_name)))
+    } else {
+        item(format!("Copy {n} Paths"), &m.all, |_, _, all, tx| tx.copy(lines(all, id)))
+    });
+    if !removable {
+        return menu;
+    }
+    menu.separator().item(if m.alt {
+        hint(item(format!("Delete {count} Immediately…"), &outer, |s, w, all, _| s.win_mut(w).deleting = all.to_vec()), REMOVES[1]).danger(true)
+    } else {
+        hint(item(format!("Move {count} to {TRASH}"), &outer, |s, w, all, _| s.act(w, Act::Trash(all.to_vec()))), REMOVES[0])
+    })
 }
 
 type Run = Box<dyn Fn(&mut State, &mut Tx)>;
@@ -583,6 +708,20 @@ mod tests {
         assert!(f.path().join("real/file").exists());
         delete(&f.path().join("real")).unwrap();
         assert_eq!(fs::read_dir(f.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn several_are_removed_though_one_fails() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let at = |n: &str| f.path().join(n);
+        for n in ["a", "c"] {
+            fs::write(at(n), "").unwrap();
+        }
+        let why = Act::Delete(vec![at("a"), at("b"), at("c")]).run().unwrap_err();
+        assert!(why.starts_with("b can't be deleted") && !why.contains("more"), "{why}");
+        assert!(!at("a").exists() && !at("c").exists());
+        assert!(Act::Delete(vec![at("a"), at("c")]).run().unwrap_err().ends_with("The same happened to 1 more"));
+        assert_eq!(lines(&[at("a"), at("c")], file_name), "a\nc");
     }
 
     #[test]

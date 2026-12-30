@@ -4,6 +4,7 @@
 # macos/window.sh out.png copy.png -- key:h wait drag:350,260,436,313 key:cmd+s
 #
 # One step a second: wait, click:x,y double:x,y right:x,y move:x,y drag:x,y,x,y, hold:x,y,x,y (waits before it moves) and key:name.
+# Those with the mouse can hold keys, as in cmd+click:x,y.
 # WINDOW_SETTINGS has more lines for the settings, such as "theme=dark". Files that are edited are changed, so give it copies.
 set -euo pipefail
 cd "${0:A:h}/.."

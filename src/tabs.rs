@@ -68,11 +68,7 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: [f32; 2], 
             s.win_mut(w).strip_drop = None;
             match what {
                 Dragged::Tab(t) => s.move_tab(*t, w, at),
-                Dragged::File(path) => {
-                    s.open_kept(w, path);
-                    let new = s.win(w).active;
-                    s.move_tab(new, w, at);
-                }
+                Dragged::Files(all) => s.drop_files_on_strip(w, all, at),
             }
         })
         .on_drop_move(move |s: &mut State, at, _| s.win_mut(w).strip_drop = Some(moves(at.x)))

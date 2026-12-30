@@ -571,7 +571,7 @@ A large MKV takes a few seconds to open, as every frame is looked up first.
 |---|---|
 | Click a file or folder in the side panel | It opens in a temporary tab with an italic name. The next opened file replaces it |
 | Double-click it, or that tab, or edit the file | The tab is kept |
-| Option-click or Cmd-click it, or drop it on the strip of tabs | A new tab |
+| Option-click it, or drop it on the strip of tabs | A new tab |
 | Drop a file or folder on a panel | It opens in that panel |
 | Drag it, or a tab, to the edge of a panel | A split |
 | Drag a tab out of the window | A new window |
@@ -622,6 +622,20 @@ path returns to the folder. Option-double-click opens a new tab. The arrow keys,
 down keys also show the selected file in the panel, and typing goes to the name that starts with those letters. They show at the top, with how many names have them. The same letter again goes to
 the next one. The list of repositories has the same keys. Pictures, films, PDFs and
 documents have previews.
+
+Several files and folders can be selected, in the tree and in the grid:
+
+| Do this | To get this |
+|---|---|
+| Cmd-click a row (Ctrl-click on Linux and Windows) | It is added to the selection, or removed from it |
+| Shift-click a row, or press Shift with the arrow keys | Everything up to there is selected |
+| Press the mouse on an icon in the tree and drag up or down | The rows that the pointer passes are selected. With Cmd or Shift they are added |
+| Cmd-A | Everything in the list is selected |
+| Escape | Only the last one stays selected |
+
+Commands, keys and drags then apply to all of them: open in new tabs, copy, move to the Trash, delete, add to the favorites, convert, compare two, and
+copy the paths or names. Return opens each in a tab, up to 30 at once. A right-click or a drag on a row that is not selected applies to that row alone. A selected folder
+takes along what is in it.
 
 Drop a folder on the tree to show it there.
 

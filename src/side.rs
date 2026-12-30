@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, Tx, col, el, icon, row, text};
+use rune::{Color, Drag, El, Icon, Key, KeyEvent, Mods, PayloadHoverPhase, Phase, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner, legible};
 
@@ -33,6 +33,8 @@ pub const PAD: f32 = 8.0;
 const MOST: f32 = 7.5;
 /// How strong a hidden file's name is.
 const FADED: f32 = 0.5;
+/// How far the pointer goes before a press on an icon is a drag.
+const SLACK: f32 = 4.0;
 /// How long the arrow keys have to rest before the panel follows.
 const PAUSE: Duration = Duration::from_millis(80);
 /// Letters typed within this time belong to one name.
@@ -299,14 +301,15 @@ fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
 
 /// Takes files dragged from the tree, or favorites that change places. `at` turns a height into a place in the list.
 fn drop_zone(e: El, w: WinId, at: impl Fn(f32) -> usize + Copy + 'static) -> El {
-    e.accepts_payload(|_: &State, p| matches!(p.downcast_ref(), Some(Dragged::File(_))))
+    e.accepts_payload(|_: &State, p| matches!(p.downcast_ref(), Some(Dragged::Files(_))))
         .on_payload_hover(move |s: &mut State, h, _| {
             let at = h.point().filter(|_| h.phase() != PayloadHoverPhase::Leave).map(|p| at(p.y));
             s.win_mut(w).files.drop_at = at;
         })
         .on_payload_drop(move |s: &mut State, p, point, _| {
-            if let Some(Dragged::File(path)) = p.downcast_ref() {
-                s.keep_favorite(path, at(point.y));
+            if let Some(Dragged::Files(all)) = p.downcast_ref() {
+                // Each goes before the last one, so that they keep their order.
+                all.iter().rev().for_each(|path| s.keep_favorite(path, at(point.y)));
             }
         })
 }
@@ -342,15 +345,17 @@ fn favorite(s: &State, w: WinId, path: &Path, look: Look, k: &Kit) -> El {
 fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let files = &s.win(w).files;
     let (count, kit) = (files.tree.visible_len(), k.clone());
-    let mut out = aria_tree(col().key("files"), Some("Files"), false, files.tree.cursor())
+    let mut out = aria_tree(col().key("files"), Some("Files"), true, files.tree.cursor())
         .w_full()
         .grow(1.0)
         .min_h(60.0)
         .hover_group_shared("files")
-        .accepts_payload(|_: &State, p| matches!(p.downcast_ref(), Some(Dragged::File(_))))
+        .accepts_payload(|_: &State, p| matches!(p.downcast_ref(), Some(Dragged::Files(_))))
         .on_payload_drop(move |s: &mut State, p, _, _| {
-            if let Some(Dragged::File(path)) = p.downcast_ref() {
-                s.drop_on_tree(w, path);
+            if let Some(Dragged::Files(all)) = p.downcast_ref()
+                && let Some(first) = all.first()
+            {
+                s.drop_on_tree(w, first);
             }
         })
         .on_drop_files(move |s: &mut State, files, _| {
@@ -394,20 +399,19 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     let Entry { path, name, parts, dir, empty, bare, repo, error } = entry;
     let pointed = s.win(w).menu.as_ref().is_some_and(|m| m.from == From::Tree && m.path == *path);
     let mut out = TreeItemAria::from_row(&r).label(name).apply(line(id(path), r.depth, r.selected, pointed, look));
+    if r.selected {
+        // Selected rows that touch are one shape.
+        let corner = |j: Option<usize>| if j.and_then(|j| files.tree.visible_id(j)).is_some_and(|id| files.tree.is_selected(id)) { 0.0 } else { 6.0 };
+        let (top, bottom) = (corner(i.checked_sub(1)), corner(Some(i + 1)));
+        out = out.corners([top, top, bottom, bottom]);
+    }
     let last = parts.last().expect("a row stands for something");
     let art = if *dir { folder_icons::of(path, r.expanded == Some(true) && !empty) } else { icons::of(name) };
     let going = s.win(w).is_going(path);
     let art = look.art(art).opacity(if last.hidden { FADED } else { 1.0 });
-    let toggled = path.clone();
-    out = out.child(match (going, *dir) {
-        (true, _) => Spinner::new().size(ICON).build(k).key("going"),
-        (_, false) => art.key("icon"),
-        // It opens and closes the folder here, and the rest of the row also shows it in a panel.
-        _ => row().key("icon").h(ROW).shrink_by(0.0).center_y().focusable(false).child(art).on_press(move |s: &mut State, tx: &mut Tx| {
-            tx.focus("files", false);
-            let open = s.win(w).files.tree.is_expanded(&id(&toggled));
-            s.fold(w, &toggled, open);
-        }),
+    out = out.child(match going {
+        true => Spinner::new().size(ICON).build(k).key("going"),
+        false => handle(w, i, path, *dir, art),
     });
     let font = k.ty.text_small;
     let ink = if r.selected { k.c.text_base } else { look.ink };
@@ -461,13 +465,12 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     out = out
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus("files", false);
-            if tx.mods().cmd || tx.mods().alt {
-                s.win_mut(w).files.tree.select(&id(&to));
-                return s.open_kept(w, &to);
-            }
-            s.press_row(w, &to, dir);
+            s.click_row(w, &to, dir, tx.mods());
         })
-        .on_double_press(move |s: &mut State| {
+        .on_double_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.mods().cmd || tx.mods().shift {
+                return;
+            }
             if dir {
                 s.fold(w, &kept, false);
                 return s.open_kept(w, &kept);
@@ -477,7 +480,47 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
             }
         });
     out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, folder, level, look)));
-    grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, From::Tree)
+    let label = if r.selected { fileops::drag_label(s, w, path, name, From::Tree) } else { name.clone() };
+    grips(out, w, path, &label, if dir { Kind::Folder } else { Kind::File }, From::Tree)
+}
+
+/// The icon of a row. A click opens and closes a folder in the tree, while the rest of the row also shows it in a panel. A drag selects
+/// the rows that it passes.
+fn handle(w: WinId, i: usize, path: &Path, dir: bool, art: El) -> El {
+    let path = path.to_owned();
+    row().key("icon").w(ICON).h(ROW).shrink_by(0.0).center_y().focusable(false).child(art).on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+        let mods = d.press_mods();
+        let files = &mut s.win_mut(w).files;
+        match d.phase {
+            Phase::Down => files.sweep = None,
+            Phase::Move => {
+                if files.sweep.is_none() && d.dx.hypot(d.dy) > SLACK {
+                    tx.focus("files", false);
+                    files.preview = None;
+                    files.sweep_from(i, mods.cmd || mods.shift);
+                }
+                let by = (d.y / ROW).floor() as isize;
+                if let Some(to) = files.sweep_to(i.saturating_add_signed(by)) {
+                    tx.scroll_into_view_in("files", to);
+                }
+            }
+            Phase::Up if files.sweep.take().is_some() || d.cancelled => {}
+            Phase::Up => {
+                tx.focus("files", false);
+                let plain = !(mods.cmd || mods.shift || mods.alt);
+                if dir && plain {
+                    let open = files.tree.is_expanded(&id(&path));
+                    s.fold(w, &path, open);
+                } else if plain && d.clicks > 1 {
+                    if !s.pick(w, &path) {
+                        s.keep_tab(w);
+                    }
+                } else {
+                    s.click_row(w, &path, dir, mods);
+                }
+            }
+        }
+    })
 }
 
 /// The part of a row on the line of an open folder above it. A click closes that folder.
@@ -576,13 +619,20 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let before = files.tree.cursor().map(|c| (c.to_owned(), files.tree.is_expanded(c)));
     if let Some((id, _)) = &before
         && fileops::takes(ev)
-        && s.file_key(w, Path::new(id), ev, tx)
+        && s.file_key(w, &s.together(w, From::Tree, Path::new(id)), ev, tx)
     {
         return true;
     }
     let files = &mut s.win_mut(w).files;
-    if ev.key == Key::Escape && files.typed.take().is_some() {
+    if ev.key == Key::Escape && (files.typed.take().is_some() || files.pick_one()) {
         return true;
+    }
+    if ev.key == Key::Enter && !ev.mods.alt {
+        let all = files.picked();
+        if all.len() > 1 {
+            s.open_all(w, &all);
+            return true;
+        }
     }
     if let Key::Text(letter) = &ev.key
         && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
@@ -619,7 +669,7 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
             if ev.key == Key::Enter {
                 s.peek(w, Path::new(&id), true);
             }
-            if matches!(ev.key, Key::Up | Key::Down) {
+            if matches!(ev.key, Key::Up | Key::Down) && !ev.mods.shift {
                 s.preview_next(w, Path::new(&id));
             }
         }
@@ -684,6 +734,21 @@ impl State {
         }
     }
 
+    /// A click on a row with the keys that were held.
+    fn click_row(&mut self, w: WinId, path: &Path, dir: bool, mods: Mods) {
+        let files = &mut self.win_mut(w).files;
+        if mods.alt {
+            files.tree.select(&id(path));
+            return self.open_kept(w, path);
+        }
+        if mods.cmd || mods.shift {
+            files.preview = None;
+            files.tree.click(&id(path), mods);
+            return;
+        }
+        self.press_row(w, path, dir);
+    }
+
     /// A click on a row. It shows a file, and opens or closes a folder in the tree.
     pub fn press_row(&mut self, w: WinId, path: &Path, dir: bool) {
         self.win_mut(w).files.preview = None;
@@ -702,6 +767,14 @@ impl State {
     pub fn fold(&mut self, w: WinId, dir: &Path, closed: bool) {
         self.win_mut(w).files.tree.set_expanded(&id(dir), !closed);
         if closed {
+            let tree = &mut self.win_mut(w).files.tree;
+            let inside: Vec<String> = tree.selected().filter(|i| tree.is_descendant(&id(dir), i)).map(str::to_owned).collect();
+            if !inside.is_empty() {
+                let at = tree.cursor().filter(|c| !inside.iter().any(|i| i == c)).map_or_else(|| id(dir), str::to_owned);
+                let kept: Vec<String> = tree.selected().filter(|i| !inside.iter().any(|x| x == i)).map(str::to_owned).collect();
+                tree.select(&at);
+                kept.iter().chain([&at]).for_each(|i| tree.set_selected(i, true));
+            }
             self.win_mut(w).files.closed(dir);
         } else {
             self.unfold(w, dir);
@@ -746,6 +819,14 @@ impl State {
             self.save_settings();
         } else {
             self.keep_favorite(path, usize::MAX);
+        }
+    }
+
+    pub fn star_all(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            if !self.settings.favorites.contains(path) {
+                self.keep_favorite(path, usize::MAX);
+            }
         }
     }
 

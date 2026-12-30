@@ -107,6 +107,8 @@ fn tips(k: &Kit) -> El {
         ("↑ and ↓ in the file tree", "Select another file and show it in the panel"),
         ("Double-click a tab", "Keep a tab with an italic name. The next opened file replaces it otherwise"),
         ("⌥-click a file or folder", "Open it in a new tab"),
+        ("⌘-click or ⇧-click files and folders", "Select several"),
+        ("Drag from an icon in the file tree", "Select the rows that the pointer passes"),
         ("⌥-click a viewer in the list", "Open the file in that viewer in a new tab"),
         ("⌥-click a fold in a tree of data", "Fold or unfold everything inside"),
         ("⌥ in the menu of a file", "Change to Copy Path, Move Here, Copy Name, Delete Immediately and Open in New Window"),

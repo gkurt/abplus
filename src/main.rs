@@ -186,7 +186,7 @@ pub enum Done {
 
 /// What can be dragged onto the panels and the tabs.
 pub enum Dragged {
-    File(PathBuf),
+    Files(Vec<PathBuf>),
     Tab(TabId),
 }
 
@@ -489,8 +489,20 @@ impl State {
     pub fn drop_at(&mut self, w: WinId, what: &Dragged, target: DockDropTarget<PaneId>) {
         self.win_mut(w).hover = None;
         match what {
-            Dragged::File(path) => self.drop_file(w, path, target),
+            Dragged::Files(all) => self.drop_files(w, all, target),
             Dragged::Tab(tab) => self.drop_tab(w, *tab, target),
+        }
+    }
+
+    /// Opens the first file where it was dropped, and the others in tabs.
+    pub fn drop_files(&mut self, w: WinId, files: &[PathBuf], target: DockDropTarget<PaneId>) {
+        let Some((first, more)) = files.split_first() else { return };
+        self.drop_file(w, first, target);
+        if !more.is_empty() {
+            let shown = self.win(w).active;
+            self.keep(shown);
+            self.open_all(w, more);
+            self.show_tab(w, shown);
         }
     }
 
@@ -1290,9 +1302,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.win(w).convert.is_some() {
         return false;
     }
-    if s.win(w).deleting.is_some() {
+    if !s.win(w).deleting.is_empty() {
         if ev.key == Key::Escape {
-            s.win_mut(w).deleting = None;
+            s.win_mut(w).deleting.clear();
         }
         return ev.key == Key::Escape;
     }

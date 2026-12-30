@@ -15,7 +15,7 @@ unsafe extern "C" {
     pub safe fn ab_alt_down() -> bool;
     safe fn ab_clipboard_change() -> c_long;
     safe fn ab_clipboard_count() -> c_long;
-    fn ab_copy_file(path: *const c_char) -> c_long;
+    fn ab_copy_files(paths: *const *const c_char, count: usize) -> c_long;
     fn ab_clipboard_files(ask: bool, length: *mut usize) -> *mut c_char;
     fn ab_copy_to(from: *const c_char, to: *const c_char) -> *mut c_char;
     fn ab_trash(path: *const c_char) -> *mut c_char;
@@ -25,8 +25,8 @@ unsafe extern "C" {
 /// The menu of a file has "Cut". Finder moves what was copied instead.
 pub const CUTS: bool = false;
 
-/// The file that was copied here, and the number that macOS gave to that.
-static COPIED: Mutex<Option<(c_long, PathBuf)>> = Mutex::new(None);
+/// The files that were copied here, and the number that macOS gave to that.
+static COPIED: Mutex<Option<(c_long, Vec<PathBuf>)>> = Mutex::new(None);
 
 /// `why` is null, or a text that is ours to free.
 fn answer(why: *mut c_char) -> Result<(), String> {
@@ -50,11 +50,11 @@ pub fn copy_to(from: &Path, to: &Path) -> Result<(), String> {
     answer(unsafe { ab_copy_to(c(from)?.as_ptr(), c(to)?.as_ptr()) })
 }
 
-pub fn copy_file(path: &Path, _cut: bool, _: &mut Tx) {
-    if let Ok(p) = c(path) {
-        // SAFETY: the path outlives the call.
-        *COPIED.lock().unwrap() = Some((unsafe { ab_copy_file(p.as_ptr()) }, path.to_owned()));
-    }
+pub fn copy_files(paths: &[PathBuf], _cut: bool, _: &mut Tx) {
+    let Ok(all) = paths.iter().map(|p| c(p)).collect::<Result<Vec<_>, _>>() else { return };
+    let pointers: Vec<_> = all.iter().map(|p| p.as_ptr()).collect();
+    // SAFETY: the paths outlive the call.
+    *COPIED.lock().unwrap() = Some((unsafe { ab_copy_files(pointers.as_ptr(), pointers.len()) }, paths.to_vec()));
 }
 
 /// Hands over what is on the clipboard. Without `ask` it leaves out the names when macOS would ask the person.
@@ -67,8 +67,8 @@ fn clip(ask: bool) -> Clip {
     if count == 0 {
         return Clip::default();
     }
-    if let Some((_, path)) = COPIED.lock().unwrap().as_ref().filter(|c| c.0 == ab_clipboard_change()) {
-        return Clip { count, names: Some(vec![path.clone()]), cut: false };
+    if let Some((_, paths)) = COPIED.lock().unwrap().as_ref().filter(|c| c.0 == ab_clipboard_change()) {
+        return Clip { count, names: Some(paths.clone()), cut: false };
     }
     let mut length = 0;
     // SAFETY: the answer is null, or `length` bytes that are ours to free.

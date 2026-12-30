@@ -40,11 +40,14 @@ static void after(double seconds, void (^what)(void)) {
     dispatch_after(dispatch_time(0, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), what);
 }
 
+/// The keys that are held during a click or a drag.
+static NSEventModifierFlags holding;
+
 static void mouse(NSEventType type, NSPoint at, NSInteger clicks) {
     NSWindow *w = window();
     [w sendEvent:[NSEvent mouseEventWithType:type
                                     location:NSMakePoint(at.x, w.frame.size.height - at.y)
-                               modifierFlags:0
+                               modifierFlags:holding
                                    timestamp:NSProcessInfo.processInfo.systemUptime
                                 windowNumber:w.windowNumber
                                      context:nil
@@ -74,6 +77,21 @@ static void drag(NSPoint from, NSPoint to, double held) {
     }
 }
 
+/// The last part of `cmd+shift+a`, and the flags of those before it. `nil` when one of them is no such key.
+static NSString *without_flags(NSString *what, NSEventModifierFlags *flags) {
+    NSDictionary *held = @{
+        @"cmd" : @(NSEventModifierFlagCommand), @"shift" : @(NSEventModifierFlagShift), @"alt" : @(NSEventModifierFlagOption),
+        @"ctrl" : @(NSEventModifierFlagControl),
+    };
+    NSArray<NSString *> *parts = [what componentsSeparatedByString:@"+"];
+    *flags = 0;
+    for (NSString *part in [parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]) {
+        if (!held[part]) return nil;
+        *flags |= [held[part] unsignedIntegerValue];
+    }
+    return parts.lastObject;
+}
+
 /// A letter, a digit or a name, after `cmd+`, `shift+`, `alt+` or `ctrl+`.
 static BOOL key(NSString *what) {
     NSDictionary *names = @{
@@ -81,19 +99,11 @@ static BOOL key(NSString *what) {
         @"escape" : @[ @53, @"\x1b" ], @"left" : @[ @123, @"\uF702" ], @"right" : @[ @124, @"\uF703" ], @"down" : @[ @125, @"\uF701" ],
         @"up" : @[ @126, @"\uF700" ],
     };
-    NSDictionary *held = @{
-        @"cmd" : @(NSEventModifierFlagCommand), @"shift" : @(NSEventModifierFlagShift), @"alt" : @(NSEventModifierFlagOption),
-        @"ctrl" : @(NSEventModifierFlagControl),
-    };
     // By their places on the keyboard.
     NSString *letters = @"asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
-    NSArray<NSString *> *parts = [what componentsSeparatedByString:@"+"];
-    NSEventModifierFlags flags = 0;
-    for (NSString *part in [parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]) {
-        if (!held[part]) return NO;
-        flags |= [held[part] unsignedIntegerValue];
-    }
-    NSString *text = parts.lastObject;
+    NSEventModifierFlags flags;
+    NSString *text = without_flags(what, &flags);
+    if (!text) return NO;
     NSArray *named = names[text];
     NSUInteger code = named ? [named[0] unsignedIntegerValue] : text.length == 1 ? [letters rangeOfString:text].location : NSNotFound;
     if (code == NSNotFound) return NO;
@@ -119,7 +129,7 @@ static BOOL key(NSString *what) {
 
 static BOOL step(NSString *what) {
     NSRange colon = [what rangeOfString:@":"];
-    NSString *name = colon.length ? [what substringToIndex:colon.location] : what;
+    NSString *name = without_flags(colon.length ? [what substringToIndex:colon.location] : what, &holding);
     NSString *rest = colon.length ? [what substringFromIndex:colon.location + 1] : @"";
     double n[4] = {0};
     int count = sscanf(rest.UTF8String, "%lf,%lf,%lf,%lf", &n[0], &n[1], &n[2], &n[3]);

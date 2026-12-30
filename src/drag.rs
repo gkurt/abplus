@@ -36,9 +36,9 @@ fn pointer() -> (f64, f64) {
     (x, y)
 }
 
-/// A row of the file tree is the file itself everywhere outside this app.
-pub fn file_item(path: PathBuf) -> DragItem {
-    DragItem::new().file(path).files_only().within_app()
+/// Rows of the file tree are the files themselves everywhere outside this app.
+pub fn file_items(paths: Vec<PathBuf>) -> DragItem {
+    paths.into_iter().fold(DragItem::new(), DragItem::file).files_only().within_app()
 }
 
 impl State {
