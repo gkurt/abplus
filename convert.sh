@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 abp="${CARGO_TARGET_DIR:-$PWD/target}/release/abp"
+[ -x "$abp" ] || { echo "Run cargo build --release first." >&2; exit 1; }
 out="${1:-}"
 if [ -z "$out" ]; then
   out=$(mktemp -d "${TMPDIR:-/tmp}/abplus-convert.XXXXXX")

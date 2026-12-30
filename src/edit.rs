@@ -45,6 +45,7 @@ pub enum Then {
     ClosePane(PaneId),
     CloseWindow(WinId),
     Quit,
+    Update,
 }
 
 /// A question about files with edits that are not saved.
@@ -208,6 +209,7 @@ impl State {
                 }
             }
             Then::Quit => tx.request_quit(),
+            Then::Update => self.restart_for_update(tx),
         }
         true
     }
@@ -251,11 +253,14 @@ pub fn on_close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
 }
 
 pub fn on_quit_request(s: &mut State, _: &mut Tx) -> QuitResponse {
+    let update = s.takes_restart();
     let panes: Vec<PaneId> = s.panes.iter().map(|p| p.id).collect();
-    let Some(first) = panes.iter().find(|p| s.pane(**p).is_some_and(Pane::unsaved)).copied() else { return QuitResponse::Quit };
+    let Some(first) = panes.iter().find(|p| s.pane(**p).is_some_and(Pane::unsaved)).copied() else {
+        return if update && !s.start_replacing() { QuitResponse::Defer } else { QuitResponse::Quit };
+    };
     // The question goes where a file with edits is.
     let win = s.window_with(first).unwrap_or(s.front);
-    s.ask_first(win, panes, Then::Quit);
+    s.ask_first(win, panes, if update { Then::Update } else { Then::Quit });
     s.raise(win);
     QuitResponse::Defer
 }

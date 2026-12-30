@@ -25,7 +25,7 @@ use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
     Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
-    tabs,
+    tabs, update,
 };
 
 /// The height of the strip at the top of each panel.
@@ -86,22 +86,22 @@ fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
     convert::dialog::view(s, w, &k, &mut layer);
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
+    let update = (!alone).then(|| update::view::strip(s, w, &k)).flatten();
+    let page = col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().grow(1.0).min_h(0.0)).children(update);
     let covered = !layer.is_empty();
-    let all = root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste_content(
-        move |s: &mut State, what, tx| {
-            let id = s.focused(w);
-            // Files go to the folder that is chosen in the tree, or that is in front.
-            let in_tree = tx.focused() == Some("files");
-            let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
-            if let Some(path) = folder {
-                let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
-                return s.paste_files(w, &into, false);
-            }
-            if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
-                b.paste(what.text());
-            }
-        },
-    );
+    let all = root(page, layer).on_paste_content(move |s: &mut State, what, tx| {
+        let id = s.focused(w);
+        // Files go to the folder that is chosen in the tree, or that is in front.
+        let in_tree = tx.focused() == Some("files");
+        let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
+        if let Some(path) = folder {
+            let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
+            return s.paste_files(w, &into, false);
+        }
+        if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
+            b.paste(what.text());
+        }
+    });
     (all, covered)
 }
 

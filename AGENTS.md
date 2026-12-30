@@ -77,6 +77,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
   [Other systems](#other-systems).
 - `linux/`: the container for Linux. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
+- `src/update.rs`: updates. `src/update/`: `mac.rs` sets up Rune's updater for the app bundle, `view.rs` is the strip and the settings, and
+  `trial.rs` is only for `release/try.py`.
+- `release/`: `version.sh`, `notes.sh` and `manifest.sh` are what `release.yml` runs. `try.py` tries whole updates on this Mac.
 - `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
   colours, `check.sh` tests both without Finder.
 - `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
@@ -214,6 +217,18 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - After a change to web pages run `linux/web-check.sh`. The container needs `linux/seccomp.json`, Docker's own rules plus the calls that bubblewrap makes.
 - `src/web/windows.rs` is WebView2 through the crate `webview2-com`, which brings Microsoft's loader. `windows/shim/` has what that loader
   takes from Microsoft's C library.
+
+Updates use `rune-update`, but not its `UpdaterService`, which downloads before the person agrees and hands over no notes.
+
+- `Cargo.toml` has the only version. `bundle.sh` puts it in every `Info.plist`, with `version.sh number` as `CFBundleVersion`, because
+  macOS takes the extension with the highest one.
+- `release.yml` makes a draft. The key `UPDATE_SIGNING_KEY` is only in its step "Sign", where `manifest.sh` runs with `jq` and OpenSSL. Never
+  give a secret to a job that builds something or runs code from a pull request.
+- The signature covers the name of the artifact but not the notes, so that name has the checksum of the notes, which `Releases::check` compares.
+- Only builds with `ABP_RELEASE` set update themselves, and `ABP_SETTINGS` turns that off too.
+- The new version runs with `--stage-warm` before it is installed and with `--apply-update` to take the old one's place. `help_if_asked`
+  handles both and has to stay before anything else that starts the app.
+- After a change here or in how AB+ starts and quits, run `release/try.py`, whose first lines say how.
 
 ## Testing on someone's Mac
 

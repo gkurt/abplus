@@ -281,7 +281,7 @@ impl State {
         self.recent = session.recent;
         self.saved = Some(String::new());
         let mut windows = session.windows.into_iter();
-        if let (true, Some(first)) = (self.settings.reopen, windows.next()) {
+        if let (true, Some(first)) = (self.settings.reopen | crate::update::has_restarted(), windows.next()) {
             self.fill(self.windows[0].id, first);
             self.to_restore = windows.collect();
         }
