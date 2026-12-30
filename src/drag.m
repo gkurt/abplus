@@ -1,5 +1,6 @@
-// What is under the pointer while a tab is dragged outside the app's windows.
+// What is under the pointer while a tab is dragged outside the app's windows, and windows that are dragged themselves.
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 
 // Where the pointer is, in points from the top left of the main screen.
 void ab_pointer(double *x, double *y) {
@@ -31,4 +32,42 @@ bool ab_over_other_app(void) {
 // macOS reports a drop that nothing took and Escape in the same way.
 bool ab_escape_down(void) {
     return CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, 53);
+}
+
+// How long macOS gets to show that it moves a window. It reports the new place only about every 0.1 seconds.
+static const NSTimeInterval PATIENCE = 0.5;
+static void (*move_window)(id, SEL, NSEvent *);
+static __weak NSWindow *moving;
+static NSPoint moved_from;
+static NSTimeInterval moving_since;
+
+static void begin_move(NSWindow *window, SEL name, NSEvent *event) {
+    moving = window;
+    moved_from = window.frame.origin;
+    moving_since = NSProcessInfo.processInfo.systemUptime;
+    move_window(window, name, event);
+}
+
+// Rune moves a window itself when macOS seems not to, but it decides that after three mouse events. Then both move the window, and it
+// flickers. Rune gets no drags here until macOS has moved the window or had its time.
+void ab_let_macos_move_windows(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method method = class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:));
+        move_window = (void (*)(id, SEL, NSEvent *))method_setImplementation(method, (IMP)begin_move);
+        NSEventMask which = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+        [NSEvent addLocalMonitorForEventsMatchingMask:which handler:^NSEvent *(NSEvent *event) {
+            NSWindow *window = moving;
+            if (!window) return event;
+            if (event.type != NSEventTypeLeftMouseDragged) {
+                moving = nil;
+                return event;
+            }
+            BOOL took = !NSEqualPoints(window.frame.origin, moved_from);
+            BOOL late = NSProcessInfo.processInfo.systemUptime - moving_since > PATIENCE;
+            if (!took && !late) return nil;
+            moving = nil;
+            return event;
+        }];
+    });
 }

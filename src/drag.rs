@@ -15,6 +15,7 @@ use crate::{APP, State};
 unsafe extern "C" {
     safe fn ab_over_other_app() -> bool;
     safe fn ab_escape_down() -> bool;
+    pub safe fn ab_let_macos_move_windows();
     fn ab_pointer(x: *mut f64, y: *mut f64);
 }
 

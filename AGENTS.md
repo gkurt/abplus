@@ -31,7 +31,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/core.rs`: binds that library, which `build.rs` compiles.
 - `src/main.rs`: `State`, which every window shares, and the menus.
 - `src/window.rs`, `src/tabs.rs`, `src/pane.rs`: windows, tabs, and one open file.
-- `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files.
+- `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files, and windows that macOS moves.
 - `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
 - `src/archive.rs`, `src/code.rs`, `src/data.rs`, `src/logs.rs`, `src/picture.rs`, `src/pdf.rs`, `src/web.rs`, `src/office.rs`,
   `src/book.rs`, `src/notebook.rs`, `src/model.rs`, `src/font.rs`,
@@ -131,6 +131,8 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Selectable text needs `.selection_color(selection())`, because Rune's own colour can't be seen on a light page.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
+- macOS reports where a dragged window is only about every 0.1 seconds. Rune takes that for a refusal and moves the window too, which
+  flickers, so `ab_let_macos_move_windows` holds the mouse events back. Injected events don't show this. It takes a real drag.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.
 
 - With the icon in the menu bar there can be no window at all. `State::win` then gives an empty one, and `some_window` opens one.
