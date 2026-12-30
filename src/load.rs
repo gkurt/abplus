@@ -13,7 +13,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, folder, git, html, logs, media, model, picture};
+use crate::{archive, edit, folder, git, html, logs, media, model, picture, search};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -76,6 +76,9 @@ impl Loaded {
 /// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
 pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
     if path.is_dir() {
+        if want == Some(Viewer::Search) {
+            return search::load(path);
+        }
         if want != Some(Viewer::Repo) {
             return folder::load(path);
         }

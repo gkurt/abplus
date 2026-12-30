@@ -83,7 +83,7 @@ pub fn choices(path: &Path) -> Vec<Viewer> {
 }
 
 /// Does something with the whole state after a key, which a viewer can't reach.
-fn later(tx: &Tx, f: impl FnOnce(&mut State, WinId) + Send + 'static) {
+pub fn later(tx: &Tx, f: impl FnOnce(&mut State, WinId) + Send + 'static) {
     let key = tx.window_key().map(str::to_owned);
     if let Some(app) = APP.get() {
         app.update(move |s, _| {

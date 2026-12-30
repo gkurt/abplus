@@ -376,6 +376,21 @@ char *pdf_words(const uint8_t *bytes, size_t length, bool rich, const char *out,
     }
 }
 
+/// Hands over the text of each page, until `each` says no.
+char *pdf_each(const uint8_t *bytes, size_t length, void *to, bool (*each)(void *to, uint32_t page, const char *text)) {
+    @autoreleasepool {
+        char *why = NULL;
+        PDFDocument *d = open_pdf(bytes, length, &why);
+        if (!d) return why;
+        for (NSUInteger i = 0; i < d.pageCount; i++) {
+            @autoreleasepool {
+                if (!each(to, (uint32_t)i + 1, [d pageAtIndex:i].string.UTF8String ?: "")) return NULL;
+            }
+        }
+        return NULL;
+    }
+}
+
 char *pdf_join(const char *const *files, size_t count, const char *out) {
     @autoreleasepool {
         PDFDocument *all = [PDFDocument new];

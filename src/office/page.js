@@ -85,8 +85,8 @@
             root.style.setProperty('--zoom', to);
             go(now);
         },
-        find(text, back) {
-            finder.find(text, back, slides[now]);
+        find(text, back, skip) {
+            finder.find(text, back, slides[now], skip);
             show();
             tell();
         },

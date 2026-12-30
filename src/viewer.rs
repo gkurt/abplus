@@ -10,6 +10,7 @@ use rune_kit::Kit;
 use crate::core::{Doc, Info, Kind};
 use crate::edit::{Job, Saved};
 use crate::pane::Pane;
+use crate::search::Seek;
 use crate::{State, archive, book, code, data, edit, font, logs, media, model, notebook, office, pdf, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +50,8 @@ pub enum Viewer {
     Folder,
     /// Two files, with what differs.
     Compare,
+    /// What a search in the files of a folder found.
+    Search,
     /// Text that can be changed.
     Edit,
     /// The cells of delimited text, which can be changed.
@@ -59,7 +62,7 @@ pub enum Viewer {
     Draw,
 }
 
-pub const ALL: [Viewer; 25] = [
+pub const ALL: [Viewer; 26] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -81,6 +84,7 @@ pub const ALL: [Viewer; 25] = [
     Viewer::Repo,
     Viewer::Folder,
     Viewer::Compare,
+    Viewer::Search,
     Viewer::Edit,
     Viewer::Cells,
     Viewer::Bytes,
@@ -111,6 +115,7 @@ impl Viewer {
             Viewer::Repo => "Repository",
             Viewer::Folder => "Folder",
             Viewer::Compare => "Comparison",
+            Viewer::Search => "Search",
             Viewer::Edit => "Edit text",
             Viewer::Cells => "Edit cells",
             Viewer::Bytes => "Edit bytes",
@@ -268,6 +273,9 @@ pub trait Body: Any {
 
     /// The text in the filter field changed.
     fn search(&mut self, _needle: &str) {}
+
+    /// Goes to what a search in files found. `search` was given its text just before.
+    fn go_to(&mut self, _to: &Seek) {}
 
     /// A key that nothing else took, while this panel is in use.
     fn on_key(&mut self, _ev: &KeyEvent, _tx: &mut Tx) -> bool {

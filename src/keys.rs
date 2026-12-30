@@ -12,6 +12,8 @@ pub const CONVERT: &str = "cmd+shift+s";
 pub const SAVE: &str = "cmd+s";
 pub const EDIT: &str = "cmd+e";
 pub const FIND: &str = "cmd+f";
+/// Cmd-Shift-F is taken by full screen.
+pub const SEARCH: &str = "cmd+alt+f";
 pub const COMPARE: &str = "cmd+shift+d";
 pub const OPEN_LAST: &str = "cmd+shift+e";
 pub const TERMINAL: &str = "cmd+ctrl+t";

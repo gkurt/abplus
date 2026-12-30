@@ -24,6 +24,7 @@ use crate::State;
 use crate::core::{Doc, Node, NodeKind, Tree};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
+use crate::search::{Place, Seek};
 use crate::view::{count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 
@@ -125,6 +126,25 @@ pub fn reads_file(name: &str) -> bool {
 /// Some files with these endings have a format of their own, so a tree isn't the first choice.
 pub fn is_loose(name: &str) -> bool {
     matches!(&*extension(name), "conf" | "cfg" | "config")
+}
+
+/// Adds a key, or a place in a list, to the path of what holds it.
+pub fn step(out: &mut String, n: &Node, key: &str) {
+    if n.in_list() {
+        *out += &format!("[{}]", n.key_at);
+        return;
+    }
+    let plain = !key.is_empty() && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    if n.attribute() {
+        *out += &format!("[\"@{key}\"]");
+    } else if plain {
+        *out += if out.is_empty() { "" } else { "." };
+        *out += key;
+    } else {
+        out.push('[');
+        quote(key, out);
+        out.push(']');
+    }
 }
 
 /// What was read, which a search on a worker reads too.
@@ -231,23 +251,7 @@ impl Data {
         }
         for i in self.above(node).into_iter().chain([node]) {
             let n = &self.nodes()[i];
-            if n.in_list() {
-                out += &format!("[{}]", n.key_at);
-                continue;
-            }
-            let key = String::from_utf8_lossy(self.key(n));
-            let plain =
-                !key.is_empty() && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
-            if n.attribute() {
-                out += &format!("[\"@{key}\"]");
-            } else if plain {
-                out += if out.is_empty() { "" } else { "." };
-                out += &key;
-            } else {
-                out.push('[');
-                quote(&key, &mut out);
-                out.push(']');
-            }
+            step(&mut out, n, &String::from_utf8_lossy(self.key(n)));
         }
         out
     }
@@ -558,6 +562,8 @@ struct TreeView {
     /// The key of what scrolls the rows.
     key: String,
     picked: Option<usize>,
+    /// The number of a request to scroll to the picked row.
+    reach: Option<u64>,
     /// The path of the picked row.
     place: String,
     copied: Option<&'static str>,
@@ -587,6 +593,7 @@ impl TreeView {
             version,
             key: format!("data-rows-{version}"),
             picked: None,
+            reach: None,
             place: String::new(),
             copied: None,
             needle: Needle::new(""),
@@ -825,6 +832,14 @@ impl Body for TreeView {
                     .virtual_document_copy(self.version, self.copier()),
             ),
         );
+        if let Some((go, node)) = self.reach.zip(self.picked).filter(|_| !self.waiting) {
+            // Only handlers can scroll, and this one runs as soon as it is drawn.
+            out = out.child(el().key(format!("go-{go}")).size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
+                let Some(v) = s.body_mut::<TreeView>(id) else { return };
+                v.reach = None;
+                tx.scroll_into_view_in(v.key.clone(), node.to_string());
+            }));
+        }
         match self.picked {
             Some(p) => out.child(self.detail(id, p, k)),
             None => out,
@@ -890,6 +905,15 @@ impl Body for TreeView {
                 self.flags[i] |= OPEN;
             }
             self.relist();
+        }
+    }
+
+    fn go_to(&mut self, to: &Seek) {
+        if let Place::Value { node, .. } = to.place
+            && node < self.data.nodes().len()
+        {
+            self.pick(node);
+            self.reach = Some(next_version());
         }
     }
 

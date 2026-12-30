@@ -145,6 +145,9 @@ fn art(s: &State, id: PaneId, ink: Color, k: &Kit) -> El {
     if p.viewer() == Some(Viewer::Repo) {
         return own(&repo::BRANCH);
     }
+    if p.viewer() == Some(Viewer::Search) {
+        return own(&rune_kit::glyphs::SEARCH);
+    }
     if p.viewer() == Some(Viewer::Folder)
         && let Some(path) = p.path()
     {

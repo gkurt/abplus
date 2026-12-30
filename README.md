@@ -220,6 +220,46 @@ fills while that goes on. A folder that only one side has is one row. Links are 
 iCloud and what can't be read are marked "?" and not compared. `.git` folders and `.DS_Store` files are left out. Folders are not
 watched: the round arrow compares them again. Together they can have up to 500,000 files.
 
+## Searching in files
+
+Option-Cmd-F opens a page that finds text in all files of the side panel's folder. The button beside "Filter files" and "Search in Files…" in
+the menu of a folder do the same. It searches the text in these:
+
+| Files | Where a result is |
+|---|---|
+| Text, code, logs and data | Its line. Data that writes characters in codes, and binary property lists, are searched by their values too |
+| PDF and Pages | The page |
+| Word, RTF, OpenDocument text, mail, saved web pages | The paragraph, or the subject, sender and so on of a mail |
+| PowerPoint and OpenDocument presentations, with their notes | The slide |
+| EPUB and Jupyter notebooks | The chapter, or the cell |
+| CSV, Excel, OpenDocument spreadsheets, SQLite, Parquet | The sheet or table, row and column. Names of columns count too |
+| ZIP, TAR, 7-Zip, RAR, JAR and the like | The text file in it, and its line |
+| Text and tables in gzip, zstd and xz | As in the file itself |
+
+Text and code come first, and the rest follows while the results already show. A click opens the file at that place, with the text in its find
+field, and Option- or Cmd-click opens it in a tab that stays. The up and down arrows and Return do that from the field, and the left and
+right arrows fold a file in the list.
+
+- **Aa** matches capitals, **Word** only whole words, and **.\*** takes a regular expression, in the syntax of Rust's
+  [regex](https://docs.rs/regex/latest/regex/#syntax). A match never goes over the end of a line.
+- The list of names takes endings (`rs, md`), patterns (`*.test.ts`, `src/**`) and, after a `!`, what to leave out (`!tests`).
+- Hidden files, what `.gitignore` names, and folders such as `node_modules` and `target` are left out until you turn on **Hidden files** and
+  **Ignored files**. `.git` folders are always left out.
+- Links are not followed, and other disks are not searched. Documents, Desktop, Downloads and other folders that macOS protects are searched
+  only from within them. The page says when it leaves some out.
+- The footer counts what was not searched: files that are protected, can't be read, are only in iCloud (they are not downloaded), or are too
+  large. That is over 4 GB for text, and 256 MB for everything else, also once it is unpacked.
+- The list ends at 20,000 results, with up to 1,000 of one file.
+
+In a terminal, `abp --search` prints every result as `path:place: text`. It returns 0 when there are some and 1 when there are none:
+
+```sh
+abp --search "unpaid invoice" ~/Work
+abp --search --regex --only "rs, !tests" 'fn \w+_file' .
+```
+
+The other options are `--case`, `--words`, `--hidden`, `--ignored` and `--kind text|documents|tables|archives`.
+
 ## Logs
 
 Each entry has its line number, time, level and message. Lines that belong to it, such as a stack trace, open with a click,

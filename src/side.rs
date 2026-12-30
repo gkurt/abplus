@@ -510,7 +510,14 @@ fn gear(s: &State, w: WinId, k: &Kit) -> El {
 /// Filters what the side panel lists.
 fn search(s: &State, w: WinId, k: &Kit) -> El {
     let win = s.win(w);
-    row().key("side-search").w_full().px(PAD).pb(6.0).child(
+    let inside = IconButton::new(&crate::search::IN_FILES)
+        .variant(IconButtonVariant::Ghost)
+        .help("Search in files")
+        .shortcut(crate::keys::SEARCH)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.search_in_files(w, Some(&s.win(w).files.root.clone()), tx))
+        .build(k)
+        .key("search-in-files");
+    let field = row().key("side-search").w_full().px(PAD).pb(6.0).gap(2.0).center_y().child(
         TextInput::new(&win.files.filter)
             .placeholder(if win.checkouts { "Filter repositories" } else { "Filter files" })
             .leading_icon(&rune_kit::glyphs::SEARCH)
@@ -531,7 +538,8 @@ fn search(s: &State, w: WinId, k: &Kit) -> El {
             .grow(1.0)
             .min_w(0.0)
             .key("file-filter"),
-    )
+    );
+    if win.checkouts { field } else { field.child(inside) }
 }
 
 fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {

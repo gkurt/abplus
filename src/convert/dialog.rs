@@ -122,7 +122,7 @@ impl State {
     pub fn convert_open(&mut self, w: WinId, tx: &mut Tx) {
         let focus = self.focused(w);
         let Some(p) = self.pane(focus) else { return };
-        let Some(o) = p.open.as_ref().filter(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Folder)) else {
+        let Some(o) = p.open.as_ref().filter(|o| !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Search)) else {
             return self.choose_convert(w, false, tx);
         };
         let table = o.viewer == Viewer::Table;

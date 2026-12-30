@@ -93,8 +93,8 @@
                    body :not(img, svg, svg *, video, math) { color: inherit !important; background-color: transparent !important; border-color: #fff3 !important; }
                    body a[href] { color: #6aa6ff !important; } ::highlight(found), ::highlight(now) { color: #000 !important; }`);
         },
-        find(text, back) {
-            finder.find(text, back);
+        find(text, back, skip) {
+            finder.find(text, back, null, skip);
             finder.now?.startContainer.parentElement.scrollIntoView({ block: 'center' });
             tell();
         },

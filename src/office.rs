@@ -17,6 +17,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 use crate::State;
 use crate::core::{Info, Office};
 use crate::pane::{Pane, PaneId};
+use crate::search::{Place, Seek};
 use crate::view::message;
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
@@ -87,6 +88,7 @@ pub fn shown(read: Result<Read, String>) -> Make {
             needle: String::new(),
             strip: None,
             start: None,
+            skip: 0,
             notes: false,
             on_screen: true,
             dressed: Cell::new(None),
@@ -175,6 +177,8 @@ struct Paper {
     strip: Option<bool>,
     /// The slide to go to once the page has loaded.
     start: Option<usize>,
+    /// Matches to pass over in the next search.
+    skip: u32,
     notes: bool,
     on_screen: bool,
     /// The theme that the page was last told. `None` while it loads.
@@ -195,9 +199,10 @@ impl Paper {
         }
     }
 
-    fn find(&self, back: bool) {
+    fn find(&mut self, back: bool) {
+        let skip = std::mem::take(&mut self.skip);
         // Rust's quotes and escapes are JavaScript's too.
-        self.run(&format!("ab.find({:?},{back})", self.needle));
+        self.run(&format!("ab.find({:?},{back},{skip})", self.needle));
     }
 
     fn step(&self, by: isize) {
@@ -331,6 +336,21 @@ impl Body for Paper {
 
     fn search(&mut self, needle: &str) {
         self.needle = needle.to_owned();
+        self.find(false);
+    }
+
+    fn go_to(&mut self, to: &Seek) {
+        let slide = if let Place::Slide(n) = to.place { Some(n as usize - 1) } else { None };
+        self.skip = to.before;
+        if self.now.loading {
+            self.start = slide;
+            return;
+        }
+        // The same text again would go to its next match.
+        self.run("ab.find('',false)");
+        if let Some(at) = slide {
+            self.run(&format!("ab.go({at})"));
+        }
         self.find(false);
     }
 
