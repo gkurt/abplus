@@ -192,6 +192,7 @@ fn read(
         | Viewer::Cells
         | Viewer::Bytes
         | Viewer::Draw
+        | Viewer::Paper
         | Viewer::Hex
         | Viewer::Media
         | Viewer::Pages

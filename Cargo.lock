@@ -12,9 +12,11 @@ dependencies = [
  "regex-syntax",
  "rune",
  "rune-deflate",
+ "rune-font",
  "rune-headless",
  "rune-kit",
  "rune-markdown",
+ "rune-text-fonts",
 ]
 
 [[package]]

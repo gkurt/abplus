@@ -1,9 +1,10 @@
 //! Editing and saving. `file.rs` reads and writes, `text.rs` edits text and `grid.rs` the cells of delimited text, which `sheet.rs`
-//! holds. `picture.rs` edits pictures and `pixels.rs` writes them. This file has what they share: saving, and asking before edits are lost.
+//! holds. `picture.rs` edits pictures and `pixels.rs` writes them. `pdf.rs` edits PDFs. This file has what they share: saving, and asking before edits are lost.
 
 pub mod file;
 pub mod grid;
 pub mod hex;
+pub mod pdf;
 pub mod picture;
 pub mod pixels;
 mod sheet;
@@ -72,14 +73,15 @@ pub fn editors(path: &Path, info: &Info, choices: &[Viewer]) -> Vec<Viewer> {
     // The same goes for the text in a compressed file.
     if info.kind == Kind::ForeignText || !choices.contains(&Viewer::Text) || plain_name(&name) != name {
         let picture = matches!(info.kind, Kind::Image | Kind::ForeignImage) && !viewer::is_preview(info) && picture::takes(path);
-        return picture.then_some(Viewer::Draw).into_iter().chain(bytes).collect();
+        let paper = info.kind == Kind::Pdf && !viewer::is_preview(info);
+        return picture.then_some(Viewer::Draw).or(paper.then_some(Viewer::Paper)).into_iter().chain(bytes).collect();
     }
     let cells = grid::delimiter(info).is_some().then_some(Viewer::Cells);
     cells.into_iter().chain([Viewer::Edit]).chain(bytes).collect()
 }
 
 pub fn is_editor(viewer: Viewer) -> bool {
-    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw)
+    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper)
 }
 
 impl Pane {
@@ -120,7 +122,14 @@ impl State {
 
     fn write(&mut self, id: PaneId, over: bool) {
         let Some(p) = self.pane_mut(id).filter(|p| !p.saving) else { return };
-        let Some(job) = p.open.as_mut().and_then(|o| o.body.as_mut()).and_then(|b| b.save()) else { return };
+        let Some(body) = p.open.as_mut().and_then(|o| o.body.as_mut()) else { return };
+        let Some(job) = body.save() else {
+            // Whatever waited for this must not happen after a later save.
+            if !body.asks() {
+                self.waiting = None;
+            }
+            return;
+        };
         p.saving = true;
         p.error = None;
         self.work(move || {
@@ -449,9 +458,10 @@ mod tests {
         for name in ["notes.md", "tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
             assert_eq!(editors(name), [Viewer::Edit, Viewer::Bytes], "{name}");
         }
-        for name in ["people.csv.gz", "book.xlsx", "letter.docx", "raw.bin", "files.zip", "page.pdf", "shop.sqlite"] {
+        for name in ["people.csv.gz", "book.xlsx", "letter.docx", "raw.bin", "files.zip", "letter.pages", "shop.sqlite"] {
             assert_eq!(editors(name), [Viewer::Bytes], "{name}");
         }
+        assert_eq!(editors("page.pdf"), [Viewer::Paper, Viewer::Bytes]);
         for name in ["dot.png", "dot.heic", "dot.tiff"] {
             assert_eq!(editors(name), [Viewer::Draw, Viewer::Bytes], "{name}");
         }

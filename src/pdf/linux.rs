@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 
 use super::Now;
 use crate::convert::native::Job;
+use crate::edit::pdf::shown::{Line, Place, Spot};
 use crate::system::given;
 
 /// Whether these files show here. `viewer::missing` takes the viewer out of the list otherwise.
@@ -70,4 +71,46 @@ pub unsafe fn pdf_each(
     _each: extern "C" fn(*mut c_void, u32, *const c_char) -> bool,
 ) -> *mut c_char {
     given(LATER)
+}
+
+// What the editor needs ---------------------------------------------------------------------------------------------
+
+pub unsafe fn pdf_spot(_pdf: *mut c_void, _out: *mut Spot) {}
+
+pub unsafe fn pdf_return(_pdf: *mut c_void, _spot: *const Spot) {}
+
+pub unsafe fn pdf_swap(_pdf: *mut c_void, _document: *mut c_void) {}
+
+pub unsafe fn pdf_places(_pdf: *mut c_void, _out: *mut Place, _room: i32) -> i32 {
+    0
+}
+
+pub unsafe fn pdf_follow(_pdf: *mut c_void, _top: f64) {}
+
+pub unsafe fn pdf_scroll(_pdf: *mut c_void, _dx: f64, _dy: f64) {}
+
+pub unsafe fn pdf_magnify(_pdf: *mut c_void, _by: f64, _x: f64, _y: f64) {}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pdf_select(
+    _pdf: *mut c_void,
+    _first: i32,
+    _x1: f64,
+    _y1: f64,
+    _last: i32,
+    _x2: f64,
+    _y2: f64,
+    _clicks: i32,
+    _out: *mut Line,
+    _room: i32,
+) -> i32 {
+    0
+}
+
+pub unsafe fn pdf_copy(_pdf: *mut c_void) -> bool {
+    false
+}
+
+pub unsafe fn pdf_draw(_document: *mut c_void, _page: i32, _width: i32, _height: i32, _rgba: *mut u8) -> bool {
+    false
 }

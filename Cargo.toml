@@ -17,9 +17,12 @@ memmap2 = "0.9"
 regex = "1"
 regex-syntax = "0.8"
 rune = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", features = ["native-file-dialog", "ogg-audio", "svg-text"] }
+rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+rune-font = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", features = ["markdown"] }
 rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+rune-text-fonts = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
