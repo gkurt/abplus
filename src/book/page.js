@@ -85,13 +85,17 @@
             else return false;
             return true;
         },
-        dark(on) {
-            const back = on ? '#1b1b1d' : '#ffffff';
-            theme.replaceSync(FIXED ? `html { background: ${on ? back : '#e8e8ea'} !important; }`
-                : !on ? `:where(html) { background: ${back}; } :root { color-scheme: light; }`
-                : `:root { color-scheme: dark; } html, body { background: ${back} !important; color: #d8d8dc !important; }
-                   body :not(img, svg, svg *, video, math) { color: inherit !important; background-color: transparent !important; border-color: #fff3 !important; }
-                   body a[href] { color: #6aa6ff !important; } ::highlight(found), ::highlight(now) { color: #000 !important; }`);
+        /// `colours` are CSS variables of a theme. The light and the dark one have none, and theirs are here.
+        dress(colours, dark) {
+            const of = (name, other) => colours[`--${name}`] ?? other;
+            const back = of('back', dark ? '#1b1b1d' : '#ffffff'), desk = of('desk', dark ? back : '#e8e8ea');
+            theme.replaceSync(FIXED ? `html { background: ${desk} !important; }`
+                : !dark && !colours['--back'] ? `:where(html) { background: ${back}; } :root { color-scheme: light; }`
+                // A book's own colours were chosen for white, and are also right on a pale page.
+                : !dark ? `:root { color-scheme: light; } html, body { background: ${back} !important; } :where(html) { color: ${of('ink')}; } :where(a[href]) { color: ${of('mark')}; }`
+                : `:root { color-scheme: dark; } html, body { background: ${back} !important; color: ${of('ink', '#d8d8dc')} !important; }
+                   body :not(img, svg, svg *, video, math) { color: inherit !important; background-color: transparent !important; border-color: ${of('line', '#fff3')} !important; }
+                   body a[href] { color: ${of('mark', '#6aa6ff')} !important; } ::highlight(found), ::highlight(now) { color: #000 !important; }`);
         },
         find(text, back, skip) {
             finder.find(text, back, null, skip);

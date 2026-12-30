@@ -12,6 +12,7 @@ use crate::finder::{Hit, Index, find, read, score};
 use crate::keys::{self, in_words};
 use crate::pane::next_version;
 use crate::settings::side_file;
+use crate::theme::Theme;
 use crate::view::{Fades, thousands};
 use crate::viewer::Viewer;
 use crate::window::WinId;
@@ -113,6 +114,7 @@ fn entries(s: &State, w: WinId) -> Vec<Entry> {
     }
     let fixed = ALL.iter().filter(|c| c.keys != keys::COMMANDS);
     out.extend(fixed.map(|c| Entry { keys: c.keys, ..Entry::new(c.name, Rc::new(|s, tx| c.go(s, tx))) }));
+    out.extend(Theme::ALL.map(|t| Entry::new(format!("Theme: {}", t.name()), Rc::new(move |s: &mut State, _: &mut Tx| s.use_theme(t)))));
     out
 }
 

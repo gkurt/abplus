@@ -5,7 +5,7 @@
     const main = document.querySelector('main');
     const slides = [...main.querySelectorAll('.slide')];
     const links = [...document.querySelectorAll('nav a')];
-    let now = 0, zoom = 1;
+    let now = 0, zoom = 1, worn = [];
     const tell = () => webkit.messageHandlers.ab.postMessage([slides.length ? now + 1 : 0, finder.at + 1, finder.count]);
 
     const mark = () => {
@@ -75,7 +75,13 @@
             if (name === 'Home') go(0); else if (name === 'End') go(slides.length - 1); else if (by) go(now + by); else return false;
             return true;
         },
-        dark: (on) => root.classList.toggle('dark', on),
+        /// `colours` are CSS variables that take the place of those of the light or the dark page.
+        dress(colours, dark) {
+            root.classList.toggle('dark', dark);
+            for (const name of worn) root.style.removeProperty(name);
+            worn = Object.keys(colours);
+            for (const name of worn) root.style.setProperty(name, colours[name]);
+        },
         strip(on) {
             document.body.classList.toggle('strip', on);
             document.body.classList.toggle('no-strip', !on);

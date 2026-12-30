@@ -519,8 +519,8 @@ impl Body for Hex {
         if self.width == 0.0 {
             return out;
         }
-        let red = rune::Color::srgb(if k.dark { 0xff8a65 } else { 0xc2410c });
-        let look = Look { font: k.ty.mono, ink: k.c.text_base, faint: k.c.text_faint, accent: k.c.text_accent, changed: red };
+        let look =
+            Look { font: k.ty.mono, ink: k.c.text_base, faint: k.c.text_faint, accent: k.c.text_accent, changed: crate::theme::hues(k).edited };
         let rows = col().key("rows").w_full().py(8.0).virtual_rows(
             self.lines(),
             LINE,

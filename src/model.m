@@ -991,11 +991,12 @@ void model_stand(void *model, bool third, bool dark) {
 }
 
 /// `edges` draws the lines of the triangles, alone with `bare`.
-void model_show(void *model, bool on, bool dark, bool ground, int edges) {
+/// `back` is a colour as `0xRRGGBB`, or 0 for the usual one.
+void model_show(void *model, bool on, bool dark, uint32_t back, bool ground, int edges) {
     @autoreleasepool {
         AbModel *m = (__bridge AbModel *)model;
         m->view.hidden = !on;
-        m->view.backgroundColor = dark ? [NSColor colorWithSRGBRed:0.10 green:0.105 blue:0.12 alpha:1] : [NSColor colorWithSRGBRed:0.93 green:0.935 blue:0.95 alpha:1];
+        m->view.backgroundColor = back ? [NSColor colorWithSRGBRed:(back >> 16) / 255.0 green:(back >> 8 & 255) / 255.0 blue:(back & 255) / 255.0 alpha:1] : dark ? [NSColor colorWithSRGBRed:0.10 green:0.105 blue:0.12 alpha:1] : [NSColor colorWithSRGBRed:0.93 green:0.935 blue:0.95 alpha:1];
         m->grid.hidden = !ground;
         m->grid.geometry.firstMaterial.diffuse.contents = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.16 : 0.13];
         m->view.debugOptions = edges == 1 ? SCNDebugOptionShowWireframe : edges == 2 ? SCNDebugOptionRenderAsWireframe : 0;

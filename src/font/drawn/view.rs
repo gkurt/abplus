@@ -13,6 +13,7 @@ use super::names;
 use crate::State;
 use crate::font::{Now, Picked};
 use crate::pane::PaneId;
+use crate::theme::Paint;
 
 /// Around the sample.
 const INSET: f32 = 24.0;
@@ -58,7 +59,7 @@ struct Sheet {
     /// Shows all characters rather than the sample.
     grid: bool,
     size: f32,
-    dark: bool,
+    paint: Paint,
     area: [f32; 2],
     /// Of the sample and of the grid.
     scrolls: [Scroll; 2],
@@ -309,7 +310,7 @@ impl Sheet {
     // How it is drawn -------------------------------------------------------------------------------
 
     fn ink(&self) -> Color {
-        if self.dark { Color::srgb(0xededed) } else { Color::srgb(0x141414) }
+        self.paint.ink_or(0x141414, 0xededed)
     }
 
     fn run(&self, size: f32, glyphs: impl Into<Arc<[ExternalGlyph]>>) -> Option<GlyphRun> {
@@ -354,7 +355,7 @@ impl Sheet {
             let row = (i / across) as f32 * cell - y;
             let x = ((i % across) as f32 + 0.5) * cell - side / 2.0;
             let top = if row - side - 6.0 < 4.0 { row + cell + 6.0 } else { row - side - 6.0 };
-            let face = if self.dark { Color::srgb(0x333333) } else { Color::WHITE };
+            let face = if self.paint.dark { Color::srgb(0x333333) } else { Color::WHITE };
             let mut one = el().key("bubble").absolute(x.min(self.area[0] - side - 6.0).max(6.0), top).size(side, side).instant_changes();
             one = one.radius(12.0).fill(face).border(1.0, accent.alpha(0.6));
             out.push(one.children(self.alone(c.1, side * 0.6, [side, side]).map(|r| el().absolute(0.0, 0.0).size(side, side).glyph_run(r))));
@@ -439,7 +440,7 @@ impl View {
             picked: None,
             grid: false,
             size: 48.0,
-            dark: false,
+            paint: Paint::default(),
             area: [0.0; 2],
             scrolls: [Scroll::default(); 2],
             dragging: None,
@@ -475,11 +476,11 @@ impl View {
         }
     }
 
-    pub fn show(&self, _: bool, grid: bool, dark: bool, size: f32) {
+    pub fn show(&self, _: bool, grid: bool, paint: Paint, size: f32) {
         let mut s = self.sheet();
         // What is in the middle stays there.
         let by = if s.grid == grid && s.size > 0.0 { size / s.size } else { 1.0 };
-        (s.grid, s.dark, s.size) = (grid, dark, size);
+        (s.grid, s.paint, s.size) = (grid, paint, size);
         if by != 1.0 {
             let half = s.area[1] / 2.0;
             let y = (s.scroll().y + half) * by - half;
@@ -579,7 +580,7 @@ impl View {
                 }
             });
         };
-        let back = if s.dark { Color::srgb(0x1c1c1f) } else { Color::WHITE };
+        let back = s.paint.sheet_or(0xffffff, 0x1c1c1f);
         let page = el_.fill(back).clip_rounded(0.0).on_layout_tx(sized);
         if s.area[0] < 1.0 {
             return page;
@@ -623,7 +624,7 @@ mod tests {
     fn view(bytes: &[u8], grid: bool) -> View {
         let v = View::new(&NativeView::new(), Read::open(bytes).unwrap().0, Arc::new(|| {})).unwrap();
         v.face(0, &[], &[]);
-        v.show(true, grid, false, 48.0);
+        v.show(true, grid, Paint::default(), 48.0);
         v.sheet().area = [600.0, 400.0];
         v
     }
@@ -658,7 +659,7 @@ mod tests {
     #[test]
     fn characters_are_found_and_picked() {
         let v = inter();
-        v.show(true, true, false, 48.0);
+        v.show(true, true, Paint::default(), 48.0);
         let all = v.now().shown;
         assert!(all > 1000);
         for (needle, wants) in [("A", 'A'), ("u+e9", 'é'), ("latin capital letter q", 'Q')] {
@@ -710,7 +711,7 @@ mod tests {
                 v.face(0, &axes, &[("liga".into(), false)]);
                 v.sheet().area = [600.0, 400.0];
                 for grid in [false, true] {
-                    v.show(true, grid, true, 48.0);
+                    v.show(true, grid, Paint { dark: true, ..Paint::default() }, 48.0);
                     v.step('r');
                     v.now();
                     let _ = v.under(el(), &NativeView::new(), PaneId::default(), &k);

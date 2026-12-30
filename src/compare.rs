@@ -698,6 +698,7 @@ impl Body for Compare {
             Shown::Lines(d) if d.files().first().is_none_or(|f| f.hunks.is_empty()) => out.child(message("Nothing differs here.", k)),
             Shown::Lines(_) => {
                 let view = DiffView::new(move |s: &State| seen_lines(s, id), move |s: &mut State| lines_of(s, id))
+                    .syntax_theme(crate::theme::syntax(k))
                     .header_height(0.0)
                     .file_header(|_, _, _| el())
                     .decorate_row(move |s: &State, row, line| narrow_numbers(seen_lines(s, id).files().get(row.file), line));

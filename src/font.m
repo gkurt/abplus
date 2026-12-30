@@ -27,6 +27,10 @@ typedef struct {
 }
 @end
 
+static NSColor *rgb(uint32_t c) {
+    return [NSColor colorWithSRGBRed:(c >> 16) / 255.0 green:(c >> 8 & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
+}
+
 @class AbFont;
 
 @interface AbGrid : NSView
@@ -58,6 +62,8 @@ typedef struct {
     int picked;
     double size;
     bool typed, dark, on, as_grid;
+    /// Of a theme, as `0xRRGGBB`, or 0.
+    uint32_t own_back, own_ink;
     Wake wake;
     void *context;
 }
@@ -167,8 +173,8 @@ static NSString *character_name(uint32_t c) {
 }
 
 - (void)dress {
-    NSColor *back = dark ? [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.12 alpha:1] : NSColor.whiteColor;
-    NSColor *ink = dark ? [NSColor colorWithWhite:0.93 alpha:1] : [NSColor colorWithWhite:0.08 alpha:1];
+    NSColor *back = own_back ? rgb(own_back) : dark ? [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.12 alpha:1] : NSColor.whiteColor;
+    NSColor *ink = own_back ? rgb(own_ink) : dark ? [NSColor colorWithWhite:0.93 alpha:1] : [NSColor colorWithWhite:0.08 alpha:1];
     grid_scroll.backgroundColor = sample_scroll.backgroundColor = sample.backgroundColor = back;
     in.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     sample.textColor = sample.insertionPointColor = ink;
@@ -317,7 +323,7 @@ static NSString *character_name(uint32_t c) {
     shadow.shadowBlurRadius = 14;
     shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.35];
     [shadow set];
-    [(f->dark ? [NSColor colorWithWhite:0.2 alpha:1] : NSColor.whiteColor) setFill];
+    [(f->own_back ? f->grid_scroll.backgroundColor : f->dark ? [NSColor colorWithWhite:0.2 alpha:1] : NSColor.whiteColor) setFill];
     [shape fill];
     [NSGraphicsContext restoreGraphicsState];
     [[accent colorWithAlphaComponent:0.6] setStroke];
@@ -475,11 +481,13 @@ void font_face(void *font, int face, const double *axes, size_t count, const cha
     }
 }
 
-void font_show(void *font, bool on, bool grid, bool dark, double size) {
+void font_show(void *font, bool on, bool grid, bool dark, uint32_t back, uint32_t ink, double size) {
     AbFont *f = (__bridge AbFont *)font;
     BOOL sized = f->size != size;
     f->size = size;
     f->dark = dark;
+    f->own_back = back;
+    f->own_ink = ink;
     f->grid_scroll.hidden = !on || !grid;
     f->sample_scroll.hidden = !on || grid;
     [f dress];

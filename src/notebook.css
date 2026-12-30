@@ -7,7 +7,7 @@ body { font: 15px/1.55 -apple-system, sans-serif; color: var(--ink); -webkit-tex
 main { max-width: 900px; margin: 0 auto; padding: 24px 32px 64px 0; }
 ::highlight(found) { background: #ffe066; color: #000; }
 ::highlight(now) { background: #ff9f2e; color: #000; }
-::selection { background: #2f7bf64d; }
+::selection { background: var(--chosen, #2f7bf64d); }
 .cell { display: grid; grid-template-columns: 72px minmax(0, 1fr); margin: 0 0 18px; }
 .n { font: 11.5px/20px ui-monospace, monospace; color: var(--soft); text-align: right; padding: 9px 10px 0 0; -webkit-user-select: none; }
 .cell > div:not(.n) { grid-column: 2; min-width: 0; }

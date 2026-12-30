@@ -12,6 +12,7 @@ use super::{About, Facts, LARGEST};
 use crate::core::{Bytes, Listing, MemberKind, unpack};
 use crate::pane::PaneId;
 use crate::system::{c_path, holder};
+use crate::theme::Paint;
 
 #[repr(C)]
 struct File {
@@ -30,7 +31,7 @@ unsafe extern "C" {
     fn model_about(scene: *mut c_void, out: *mut Facts) -> *mut c_char;
     fn model_new(holder: *mut c_void, scene: *mut c_void) -> *mut c_void;
     fn model_stand(model: *mut c_void, third: bool, dark: bool);
-    fn model_show(model: *mut c_void, on: bool, dark: bool, ground: bool, edges: i32);
+    fn model_show(model: *mut c_void, on: bool, dark: bool, back: u32, ground: bool, edges: i32);
     fn model_command(model: *mut c_void, key: c_char);
     fn model_play(model: *mut c_void, clip: i32, play: bool);
     fn model_close(model: *mut c_void);
@@ -162,8 +163,8 @@ impl View {
         unsafe { model_stand(self.0, third, dark) };
     }
 
-    pub fn show(&self, on: bool, dark: bool, ground: bool, edges: i32) {
-        unsafe { model_show(self.0, on, dark, ground, edges) };
+    pub fn show(&self, on: bool, paint: Paint, ground: bool, edges: i32) {
+        unsafe { model_show(self.0, on, paint.dark, paint.desk, ground, edges) };
     }
 
     pub fn command(&self, key: char) {

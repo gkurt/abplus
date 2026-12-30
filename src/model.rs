@@ -20,6 +20,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 use crate::State;
 use crate::pane::{Pane, PaneId};
 use crate::system::NAME;
+use crate::theme::{Paint, paint};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web::Broken;
@@ -251,7 +252,7 @@ struct Model {
     on_screen: bool,
     stood: Cell<bool>,
     /// What `View::show` was last told.
-    told: Cell<Option<(bool, bool, bool, i32)>>,
+    told: Cell<Option<(bool, Paint, bool, i32)>>,
     /// How many pictures of it there were when the panel was last drawn.
     seen: u64,
 }
@@ -281,13 +282,13 @@ impl Model {
         }
     }
 
-    fn tell(&self, dark: bool) {
+    fn tell(&self, paint: Paint) {
         let Some(v) = &self.view else { return };
         if !self.stood.replace(true) {
-            v.stand(self.third, dark);
+            v.stand(self.third, paint.dark);
             self.told.set(None);
         }
-        let now = (self.on_screen, dark, self.ground, self.edges);
+        let now = (self.on_screen, paint, self.ground, self.edges);
         if self.told.replace(Some(now)) != Some(now) {
             v.show(now.0, now.1, now.2, now.3);
         }
@@ -315,7 +316,7 @@ impl Model {
 impl Body for Model {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.tell(k.dark);
+        self.tell(paint(k));
         let page = el().key("model").label("3D model").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_deep);
         let page = if let Some(v) = &self.view { v.under(page, &self.slot, id, k) } else { page };
         page
@@ -480,8 +481,8 @@ impl Body for Model {
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
         self.play();
-        if let Some((_, dark, ..)) = self.told.get() {
-            self.tell(dark);
+        if let Some((_, paint, ..)) = self.told.get() {
+            self.tell(paint);
         }
     }
 }

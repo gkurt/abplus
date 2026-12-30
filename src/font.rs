@@ -9,6 +9,7 @@ use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl, Slider};
 
 use crate::pane::{Pane, PaneId};
+use crate::theme::{Paint, paint};
 use crate::view::{Fades, count, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
@@ -125,7 +126,7 @@ struct Font {
     /// Shows the panel on the side. By the panel's width until it is set.
     about: Option<bool>,
     /// What `View::show` was last told.
-    told: Cell<Option<(bool, bool, bool, f32)>>,
+    told: Cell<Option<(bool, bool, Paint, f32)>>,
     width: Cell<f32>,
 }
 
@@ -169,9 +170,9 @@ impl Font {
         v.face(self.face, &axes, &features);
     }
 
-    fn tell(&self, dark: bool) {
+    fn tell(&self, paint: Paint) {
         let size = self.sizes[usize::from(self.grid)];
-        let now = (self.on_screen, self.grid, dark, size);
+        let now = (self.on_screen, self.grid, paint, size);
         if self.told.replace(Some(now)) != Some(now)
             && let Some(v) = &self.view
         {
@@ -299,7 +300,7 @@ impl Font {
 impl Body for Font {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.tell(k.dark);
+        self.tell(paint(k));
         let page = el().key("font").label(if self.grid { "All characters" } else { "Sample text" }).w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base);
         let page = if let Some(v) = &self.view { v.under(page, &self.slot, id, k) } else { page };
         // A click in it doesn't reach the panel.
@@ -436,8 +437,8 @@ impl Body for Font {
 
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
-        if let Some((_, _, dark, _)) = self.told.get() {
-            self.tell(dark);
+        if let Some((_, _, paint, _)) = self.told.get() {
+            self.tell(paint);
         }
     }
 }

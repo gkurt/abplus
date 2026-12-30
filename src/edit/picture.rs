@@ -21,6 +21,7 @@ use super::tools::{self, Bar, FIRST, Marks, Own, SIZE, SIZES, Shown, TOOLS, icon
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::system::NAME;
+use crate::theme::{self, Theme};
 use crate::view::{message, notice};
 use crate::viewer::{Body, Make, Source};
 use crate::web::Broken;
@@ -302,7 +303,7 @@ struct Picture {
     on_disk: u64,
     loss: Option<&'static str>,
     /// The theme that the page has.
-    dressed: Cell<Option<bool>>,
+    dressed: Cell<Option<Theme>>,
     bar: Bar,
     resizing: Option<Resizing>,
 }
@@ -484,10 +485,11 @@ impl Picture {
 
     /// Gives the page the colours of the app.
     fn dress(&self, k: &Kit) {
-        if !self.now.ready || self.dressed.replace(Some(k.dark)) == Some(k.dark) {
+        let now = Some(theme::hues(k).theme);
+        if !self.now.ready || self.dressed.replace(now) == now {
             return;
         }
-        let colours = [
+        let mut colours = vec![
             ("stage", k.c.bg_base),
             ("background", k.c.page),
             ("foreground", k.c.text_base),
@@ -498,6 +500,9 @@ impl Picture {
             ("border", k.c.border_base),
             ("popover", k.c.surface_raised),
         ];
+        if theme::hues(k).is_own() {
+            colours.extend([("primary-foreground", k.c.bg_base), ("destructive", k.c.danger.fg)]);
+        }
         let all: Vec<String> = colours.iter().map(|(name, c)| format!("'{name}':'{}'", c.hex())).collect();
         self.run(&format!("ab.look({{{}}}, {})", all.join(","), k.dark));
     }

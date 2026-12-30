@@ -2,16 +2,16 @@
 
 use rune::tok::type_;
 use rune::{El, col, el, icon as glyph, row, text};
-use rune_kit::{Button, Kit, SegmentedControl, Switch};
+use rune_kit::{Button, Kit, Switch};
 
 use std::path::PathBuf;
 
 use crate::keys::in_words;
-use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
+use crate::settings::{self, GROUPS, Group, all_extensions};
 use crate::system::{IS_MACOS, open_address};
 use crate::view::{Fades, notice};
 use crate::window::WinId;
-use crate::{State, access, demo, openin, update};
+use crate::{State, access, demo, openin, theme, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -291,25 +291,12 @@ fn file_access(s: &State, w: WinId, k: &Kit) -> El {
 }
 
 fn looks(s: &State, k: &Kit) -> El {
-    const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-    let picked = THEMES.iter().position(|t| *t == s.settings.theme);
     col()
         .key("looks")
         .w_full()
         .gap(12.0)
         .child(heading("Appearance and files", k))
-        .child(
-            row().w_full().center_y().child(text("Theme").font(k.ty.text_small).color(k.c.text_base).grow(1.0)).child(
-                SegmentedControl::new(&["System".to_owned(), "Light".to_owned(), "Dark".to_owned()], picked)
-                    .label("Theme")
-                    .fit()
-                    .on_pick(|s: &mut State, i, _| {
-                        s.settings.theme = THEMES[i];
-                        s.save_settings();
-                    })
-                    .build(k),
-            ),
-        )
+        .child(theme::view::choice(s, k))
         .child(
             Switch::new(s.settings.hidden)
                 .key("hidden")

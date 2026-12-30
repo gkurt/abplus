@@ -226,10 +226,12 @@ void *pdf_new(void *holder, void *document, Wake wake, void *context) {
     }
 }
 
-void pdf_shown(void *pdf, bool on, bool dark) {
+/// `back` is a colour as `0xRRGGBB`, or 0 for the usual one.
+void pdf_shown(void *pdf, bool on, bool dark, uint32_t back) {
     AbPdf *p = (__bridge AbPdf *)pdf;
     p->view.hidden = !on;
-    p->view.backgroundColor = [NSColor colorWithWhite:dark ? 0.09 : 0.91 alpha:1];
+    p->view.backgroundColor = back ? [NSColor colorWithSRGBRed:(back >> 16) / 255.0 green:(back >> 8 & 255) / 255.0 blue:(back & 255) / 255.0 alpha:1]
+                                   : [NSColor colorWithWhite:dark ? 0.09 : 0.91 alpha:1];
 }
 
 /// `+` and `-` zoom, `0` fits the width. The other keys scroll: `u` and `d` a page, `k` and `j` a line, `h` and `e` to the

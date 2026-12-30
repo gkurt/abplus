@@ -9,6 +9,7 @@ use super::scene::{Kind, Scene};
 use super::view::View;
 use super::{convert, rewrite};
 use crate::convert::Folder;
+use crate::theme::Paint;
 use crate::viewer::extension;
 
 fn samples() -> PathBuf {
@@ -30,7 +31,7 @@ fn shown(scene: Scene, dark: bool) -> View {
     let third = !scene.upright;
     let v = View::new(&NativeView::new(), scene, Arc::new(|| {})).unwrap();
     v.stand(third, dark);
-    v.show(true, dark, true, 0);
+    v.show(true, Paint { dark, ..Paint::default() }, true, 0);
     v.sized(480.0, 360.0);
     v
 }
@@ -174,7 +175,7 @@ fn models_are_drawn() {
         v.drags(120.0, 30.0);
         let turned = v.picture().unwrap().2;
         assert!(difference(&first, &turned) > 1.0, "{name}");
-        v.show(true, false, true, 0);
+        v.show(true, Paint::default(), true, 0);
         assert!(v.picture().unwrap().2[0] > 200, "{name}: a light page");
     }
     let small = super::view::small(read(&samples().join("robot.glb")).unwrap(), 96).unwrap();
@@ -225,12 +226,12 @@ fn try_files() {
         keep("moving", v.picture().unwrap());
         v.moves(false);
         keep("turned", v.picture().unwrap());
-        v.show(true, false, true, 1);
+        v.show(true, Paint::default(), true, 1);
         if clips {
             v.at(0.4);
         }
         keep("edges", v.picture().unwrap());
-        v.show(true, true, false, 2);
+        v.show(true, Paint { dark: true, ..Paint::default() }, false, 2);
         keep("bare", v.picture().unwrap());
     }
 }

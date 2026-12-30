@@ -16,6 +16,7 @@ use super::scene::Scene;
 use super::space::{Mat, Room, V3, add, cross, long, sub, times, unit};
 use crate::State;
 use crate::pane::PaneId;
+use crate::theme::Paint;
 
 /// From the bottom of the view to its top.
 const TALL: f32 = 35.0 * std::f32::consts::PI / 180.0;
@@ -194,7 +195,7 @@ struct Sight {
     time: f32,
     playing: bool,
     on: bool,
-    dark: bool,
+    paint: Paint,
     ground: bool,
     edges: i32,
     asked: Option<(Look, bool)>,
@@ -259,7 +260,7 @@ impl Sight {
         let near = (long(sub(eye, self.room().middle())) - radius * 4.0).max(far / 5000.0);
         let screen = Mat::perspective(TALL, size[0] as f32 / size[1] as f32, near, far);
         let view = screen.after(&Mat::look(eye, self.camera.to, self.camera.above()));
-        let line = if self.dark { 1.0 } else { 0.0 };
+        let line = if self.paint.dark { 1.0 } else { 0.0 };
         let some = |a: f32| [line, line, line, a];
         Look {
             eye,
@@ -267,9 +268,9 @@ impl Sight {
             turn: if self.third { Mat::upright() } else { Mat::ONE },
             size,
             dots: self.dots,
-            back: if self.dark { [0.10, 0.105, 0.12, 1.0] } else { [0.93, 0.935, 0.95, 1.0] },
+            back: self.paint.desk_or([0.93, 0.935, 0.95, 1.0], [0.10, 0.105, 0.12, 1.0]),
             ink: some(if self.edges > 1 { 0.75 } else { 0.45 }),
-            grid: some(match (self.ground, self.dark) {
+            grid: some(match (self.ground, self.paint.dark) {
                 (false, _) => 0.0,
                 (_, true) => 0.16,
                 _ => 0.13,
@@ -315,7 +316,7 @@ impl View {
             time: 0.0,
             playing: false,
             on: true,
-            dark: false,
+            paint: Paint::default(),
             ground: true,
             edges: 0,
             asked: None,
@@ -337,9 +338,9 @@ impl View {
         self.shared.lock().ground = Some(ground(s.room(), s.radius()));
     }
 
-    pub fn show(&self, on: bool, dark: bool, ground: bool, edges: i32) {
+    pub fn show(&self, on: bool, paint: Paint, ground: bool, edges: i32) {
         let mut s = self.sight();
-        (s.on, s.dark, s.ground, s.edges) = (on, dark, ground, edges);
+        (s.on, s.paint, s.ground, s.edges) = (on, paint, ground, edges);
     }
 
     pub fn play(&self, clip: i32, play: bool) {

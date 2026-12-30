@@ -322,7 +322,7 @@ impl Editor {
             |_: &State, i| Cow::Owned(format!("page-{i}")),
             move |s: &State, i| s.body::<Editor>(id).map_or_else(el, |e| e.small_page(id, i, &kit)),
         );
-        let version = (self.mark, self.strip.list(), self.now.page, self.worker.done(), k.dark);
+        let version = (self.mark, self.strip.list(), self.now.page, self.worker.done(), crate::theme::hues(k).theme);
         let list = col()
             .key(format!("strip-{id}"))
             .w_full()

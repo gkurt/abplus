@@ -14,7 +14,6 @@ use std::path::Path;
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
-use crate::State;
 use crate::core::{Info, Office};
 use crate::pane::{Pane, PaneId};
 use crate::search::{Place, Seek};
@@ -22,6 +21,7 @@ use crate::system::NAME;
 use crate::view::{Fades, message};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
+use crate::{State, theme};
 
 #[cfg(target_os = "macos")]
 #[path = "office/macos.rs"]
@@ -195,7 +195,7 @@ struct Paper {
     notes: bool,
     on_screen: bool,
     /// The theme that the page was last told. `None` while it loads.
-    dressed: Cell<Option<bool>>,
+    dressed: Cell<Option<theme::Theme>>,
     width: Cell<f32>,
 }
 
@@ -237,12 +237,13 @@ impl Paper {
     }
 
     /// Gives the page the window's theme, and shows it once it has one.
-    fn dress(&self, dark: bool) {
+    fn dress(&self, k: &Kit) {
         let Some(w) = self.web.as_ref().filter(|_| !self.now.loading) else { return };
-        if self.dressed.replace(Some(dark)) == Some(dark) {
+        let now = Some(theme::hues(k).theme);
+        if self.dressed.replace(now) == now {
             return;
         }
-        w.run(&format!("ab.dark({dark})"));
+        w.run(&theme::dress_page(k));
         w.show(self.on_screen);
     }
 
@@ -267,7 +268,7 @@ fn with(id: PaneId, f: impl Fn(&mut Paper) + 'static) -> impl Fn(&mut State) + '
 impl Body for Paper {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.dress(k.dark);
+        self.dress(k);
         let error = self.now.error();
         if !error.is_empty() {
             return message(&error, k);

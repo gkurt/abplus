@@ -8,6 +8,7 @@ use rune_kit::Kit;
 use super::{Axis, Face, Feature, Now, Picked};
 use crate::pane::PaneId;
 use crate::system::{NAME, holder};
+use crate::theme::Paint;
 
 #[repr(C)]
 struct State {
@@ -28,7 +29,7 @@ unsafe extern "C" {
     fn font_about(faces: *mut c_void, face: i32) -> *mut c_char;
     fn font_new(holder: *mut c_void, faces: *mut c_void, wake: extern "C" fn(*mut c_void), context: *mut c_void) -> *mut c_void;
     fn font_face(font: *mut c_void, face: i32, axes: *const f64, count: usize, features: *const c_char);
-    fn font_show(font: *mut c_void, on: bool, grid: bool, dark: bool, size: f64);
+    fn font_show(font: *mut c_void, on: bool, grid: bool, dark: bool, back: u32, ink: u32, size: f64);
     fn font_find(font: *mut c_void, text: *const c_char);
     fn font_move(font: *mut c_void, way: c_char);
     fn font_state(font: *mut c_void, out: *mut State);
@@ -164,8 +165,8 @@ impl View {
         unsafe { font_face(self.raw, face as i32, axes.as_ptr(), axes.len() / 2, features.as_ptr()) };
     }
 
-    pub fn show(&self, on: bool, grid: bool, dark: bool, size: f32) {
-        unsafe { font_show(self.raw, on, grid, dark, f64::from(size)) };
+    pub fn show(&self, on: bool, grid: bool, paint: Paint, size: f32) {
+        unsafe { font_show(self.raw, on, grid, paint.dark, paint.sheet, paint.ink, f64::from(size)) };
     }
 
     /// Leaves only the characters that `text` names, by itself, as `U+41` or by a part of a name.
