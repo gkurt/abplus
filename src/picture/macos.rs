@@ -5,6 +5,11 @@ use std::{env, fs, process};
 
 pub const WORKS: bool = true;
 
+/// Whether this type can be made here, by the ending that `convert.rs` gives it.
+pub fn writes(_: &str) -> bool {
+    true
+}
+
 /// A PNG of the picture at `path`, in a format that Rune can't decode.
 pub fn as_png(path: &Path) -> Result<Vec<u8>, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);

@@ -393,7 +393,7 @@ impl Source {
     fn can_become(&self, id: &str) -> bool {
         let printed = matches!(id, "pdf" | "png" | "jpg");
         match self.class {
-            Class::Picture | Class::Svg => picture::WORKS && (id != "pdf" || pdf::WORKS),
+            Class::Picture | Class::Svg => picture::WORKS && if id == "pdf" { pdf::WORKS } else { picture::writes(id) },
             Class::Pdf => pdf::WORKS && (id != "docx" || office::WORKS),
             Class::Film | Class::Sound => system::IS_MACOS || film::ffmpeg().is_some(),
             Class::Model => model::WORKS,

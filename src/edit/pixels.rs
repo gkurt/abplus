@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 
 use crate::convert::webp;
-use crate::system::NAME;
+use crate::system::{IS_MACOS, NAME};
 
 /// A side of the largest picture that WebKit can hold, and how many pixels the editor takes.
 pub const MOST_SIDE: u32 = 16_384;
@@ -104,6 +104,8 @@ impl About {
     /// What saving loses that the picture on screen doesn't show.
     pub fn loss(&self) -> Option<&'static str> {
         match self.kind {
+            // The other systems have no way to turn a HEIC picture but to write it again.
+            4 if self.more && !IS_MACOS => Some("Saving leaves out the HDR and depth data of this photo."),
             _ if self.more => Some("Saving leaves out the HDR and depth data of this photo. Rotating and flipping alone keep them."),
             5 => Some("A GIF has up to 256 colours, so saving can change some of them a little."),
             _ => None,
@@ -127,7 +129,7 @@ pub enum Step {
 }
 
 /// The steps that make a picture upright.
-fn upright(way: i32) -> &'static [Step] {
+pub fn upright(way: i32) -> &'static [Step] {
     const FLIP: Step = Step::Flip { across: true };
     match way {
         2 => &[FLIP],
@@ -191,7 +193,7 @@ impl<T: Channel> Raster<T> {
     }
 
     /// Does everything but ink, which needs the colours of the file.
-    fn step(self, step: &Step) -> Result<Raster<T>, String> {
+    pub fn step(self, step: &Step) -> Result<Raster<T>, String> {
         let (w, h) = (self.w, self.h);
         Ok(match *step {
             Step::Crop([x, y, cw, ch]) => {
@@ -217,7 +219,7 @@ impl<T: Channel> Raster<T> {
     }
 
     /// Draws `ink`, which has the colours of this picture, at a place that is inside it.
-    fn draw(&mut self, at: [usize; 2], ink: &Raster<T>) {
+    pub fn draw(&mut self, at: [usize; 2], ink: &Raster<T>) {
         for y in 0..ink.h {
             let row = (at[1] + y) * self.w + at[0];
             for (under, over) in self.px[row..row + ink.w].iter_mut().zip(&ink.px[y * ink.w..]) {
@@ -346,7 +348,8 @@ impl Drop for Space {
 }
 
 /// The pixels of a file as they are stored, with 8 or 16 bits for each value.
-enum Pixels {
+#[derive(Clone, Debug)]
+pub enum Pixels {
     Eight(Raster<u8>),
     Sixteen(Raster<u16>),
 }
@@ -526,7 +529,6 @@ fn set_upright(exif: &mut [u8]) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
     use std::{env, fs};
 
     use super::*;
@@ -571,7 +573,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn what_was_not_drawn_on_keeps_its_pixels() {
         let opaque = cells::<u8>(128, 96, |_| 1.0);
         let base = png(opaque.clone());
@@ -604,7 +605,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn sixteen_bits_and_grays_stay() {
         let deep = cells::<u16>(64, 48, |x| 1.0 - x as f32 / 640.0);
         let file = png(deep.clone());
@@ -630,7 +630,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn steps_move_pixels() {
         let p = Raster { w: 3, h: 2, px: (0..6).map(|i| [i as u8; 4]).collect() };
         let after = |steps: &[Step]| {
@@ -672,7 +671,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn a_photo_on_its_side_is_saved_upright() {
         let jpeg = other(&png(cells::<u8>(64, 32, |_| 1.0)), c"public.jpeg");
         for way in 1..=8 {
@@ -692,16 +690,29 @@ mod tests {
         }
     }
 
+    /// Gives a PNG file the colours of Display P3 and 144 pixels to an inch.
+    #[cfg(target_os = "macos")]
+    fn in_p3(path: &std::path::Path) {
+        let how = ["-m", "/System/Library/ColorSync/Profiles/Display P3.icc", "-s", "dpiWidth", "144", "-s", "dpiHeight", "144"];
+        assert!(std::process::Command::new("/usr/bin/sips").args(how).arg(path).output().unwrap().status.success());
+    }
+
+    /// Its profile and its resolution.
+    #[cfg(target_os = "macos")]
+    fn described(path: &std::path::Path) -> String {
+        let done = std::process::Command::new("/usr/bin/sips").args(["-g", "profile", "-g", "dpiWidth"]).arg(path).output().unwrap();
+        String::from_utf8(done.stdout).unwrap()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    use crate::picture::native::tests::{described, in_p3};
+
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn colours_and_facts_stay() {
         let f = Folder::new(&env::temp_dir()).unwrap();
         let wide = f.path().join("wide.png");
         fs::write(&wide, png(cells::<u8>(64, 32, |_| 1.0))).unwrap();
-        let sips = |args: &[&str]| Command::new("/usr/bin/sips").args(args).arg(&wide).output().unwrap();
-        assert!(
-            sips(&["-m", "/System/Library/ColorSync/Profiles/Display P3.icc", "-s", "dpiWidth", "144", "-s", "dpiHeight", "144"]).status.success()
-        );
+        in_p3(&wide);
         let file = fs::read(&wide).unwrap();
         let after = edited(&file, &[red(0, 0, 16, 16)]).unwrap();
         // Red of sRGB is a weaker red in Display P3.
@@ -709,7 +720,7 @@ mod tests {
         assert!(r.abs_diff(234) <= 1 && g.abs_diff(51) <= 1 && b.abs_diff(35) <= 1, "{r} {g} {b}");
         assert_eq!(eight(&file).px[20 * 64..], eight(&after).px[20 * 64..]);
         fs::write(&wide, &after).unwrap();
-        let said = String::from_utf8(sips(&["-g", "profile", "-g", "dpiWidth"]).stdout).unwrap();
+        let said = described(&wide);
         assert!(said.contains("Display P3") && said.contains("144"), "{said}");
         // The same for WebP, whose files are put together here.
         let exif = [&b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01"[..], &[0, 6, 0, 0], &[0; 4]].concat();
@@ -722,7 +733,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn a_picture_that_would_lose_something_is_refused() {
         let frame = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
         let gif = |frames: usize| [b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".as_slice(), &frame.repeat(frames), b";"].concat();

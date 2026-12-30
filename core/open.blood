@@ -175,6 +175,8 @@ priv fn picture(f: [u8], name: str) -> Option<Doc> {
     if has_prefix(f, 4, b"ftypavif") { return shown(.ForeignImage, "AVIF") }
     if has_prefix(f, 0, b"8BPS") { return shown(.ForeignImage, "Photoshop") }
     if has_prefix(f, 0, b"icns") { return shown(.ForeignImage, "Mac icon") }
+    if has_prefix(f, 0, b"\x00\x00\x00\x0cjP  \r\n\x87\n") || has_prefix(f, 0, b"\xffO\xffQ\x00") { return shown(.ForeignImage, "JPEG 2000") }
+    if has_prefix(f, 0, b"\x00\x00\x00\x0cJXL \r\n\x87\n") || (has_prefix(f, 0, b"\xff\n") && extension(name) == "jxl") { return shown(.ForeignImage, "JPEG XL") }
     if extension(name) == "svg" { return shown(.Image, "SVG") }
     .None
 }

@@ -25,14 +25,16 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 AB+ builds and starts on Linux. The Windows version compiles, but nobody has run it.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models, fonts,
-and HEIC, TIFF and other pictures that macOS reads. The picture editor,
+bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models and fonts. The page of the picture editor,
 "Open in", copying files to the clipboard, the Trash and small pictures in folders are missing too, and so are conversions that go through any
-of these. Tables, data, logs, code, Markdown, archives, PNG, JPEG, GIF, WebP and SVG pictures, video and sound, comparing, Git, and editing text, cells and bytes are there.
+of these. Tables, data, logs, code, Markdown, archives, pictures, video and sound, comparing, Git, and editing text, cells and bytes are there.
 
 - **Video and sound** play on Linux through GStreamer, in the packages `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
   `gstreamer1.0-libav` on Debian and Ubuntu. When a codec needs another package, a message names both. On Windows Media Foundation plays
   them, and sound shows without its waveform. Converting them needs `ffmpeg`.
+- **Pictures** are read and written by AB+ itself. HEIC and AVIF need `libheif` on Linux, in the packages `libheif1`, `libheif-plugin-libde265`
+  and `libheif-plugin-dav1d`, and `libheif-plugin-x265` and `libheif-plugin-aomenc` to write them. They don't open on Windows. JPEG 2000
+  is read but not written.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
 Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
@@ -55,7 +57,7 @@ windows/build.sh          # on a Mac: abp.exe and viewcore.dll, which stay toget
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Log | Logs with times or levels, also with terminal colours, JSON lines and web server logs. What is in a file counts, so `.txt`, `.out`, `app.log.2026-12-29` and names with no ending work too |
 | Pages | PDF |
-| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
+| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, HEIC, AVIF, TIFF, Photoshop, JPEG 2000, JPEG XL, ICNS |
 | Notebook | Jupyter (`.ipynb`) |
 | Book | EPUB, unless it is protected |
 | 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
@@ -577,7 +579,8 @@ Only the releases on GitHub update themselves, and only in the Applications fold
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
-- `src/media/gst.rs` asks GStreamer about a film, where macOS's frameworks are missing.
+- `src/media/gst.rs` asks GStreamer about a film, and `src/picture/plain.rs` and the files beside it
+  read and write pictures, where macOS's frameworks are missing.
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.
