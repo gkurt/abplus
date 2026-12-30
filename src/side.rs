@@ -12,6 +12,7 @@ use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner, legible};
 
 use crate::crumbs::{self, Go, place_name};
+use crate::drag::click_mods;
 use crate::fileops::{From, grips};
 use crate::files::{self, Entry, Kind, id};
 use crate::pane::{Pane, next_version};
@@ -421,8 +422,12 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
         let after = if *empty { 40.0 } else { 0.0 } + if repo.is_some() { 26.0 } else { 0.0 } + 14.0;
         let before = 4.0 * PAD + r.depth as f32 * STEP + ICON + GAP;
         let room = s.settings.panel_width - before - after - crumbs::wide(&last.name, font);
+        let own = path.clone();
         let go: Go = Rc::new(move |s, dir, _, tx| {
             tx.focus("files", false);
+            if s.adds_row(w, &own, click_mods(tx)) {
+                return;
+            }
             s.win_mut(w).files.open_apart(dir);
             s.list(w, dir.to_owned());
             s.show_first(w, dir);
@@ -441,6 +446,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
         out = out.child(text(what).key("empty").font(k.ty.text_xsmall).color(look.muted.alpha(0.8)).shrink_by(0.0));
     }
     if let Some(root) = repo.clone() {
+        let own = path.clone();
         out = out.child(
             row()
                 .key("repo")
@@ -454,7 +460,11 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
                 .label("Show the Git repository")
                 .help("Show the Git repository")
                 .child(look.art(icons::of(".gitignore")))
-                .on_press(move |s: &mut State| s.open_repo(w, &root)),
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if !s.adds_row(w, &own, click_mods(tx)) {
+                        s.open_repo(w, &root);
+                    }
+                }),
         );
     }
     if let Some(e) = error {
@@ -465,10 +475,10 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
     out = out
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus("files", false);
-            s.click_row(w, &to, dir, tx.mods());
+            s.click_row(w, &to, dir, click_mods(tx));
         })
         .on_double_press(move |s: &mut State, tx: &mut Tx| {
-            if tx.mods().cmd || tx.mods().shift {
+            if click_mods(tx).cmd || click_mods(tx).shift {
                 return;
             }
             if dir {
@@ -479,7 +489,7 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
                 s.keep_tab(w);
             }
         });
-    out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, folder, level, look)));
+    out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, path, folder, level, look)));
     let label = if r.selected { fileops::drag_label(s, w, path, name, From::Tree) } else { name.clone() };
     grips(out, w, path, &label, if dir { Kind::Folder } else { Kind::File }, From::Tree)
 }
@@ -524,8 +534,8 @@ fn handle(w: WinId, i: usize, path: &Path, dir: bool, art: El) -> El {
 }
 
 /// The part of a row on the line of an open folder above it. A click closes that folder.
-fn rail(w: WinId, folder: &Path, level: u32, look: Look) -> El {
-    let closed = folder.to_owned();
+fn rail(w: WinId, path: &Path, folder: &Path, level: u32, look: Look) -> El {
+    let (own, closed) = (path.to_owned(), folder.to_owned());
     let line = el().key("line").pin(Some(ICON / 2.0 - 1.0), Some(0.0), None, Some(0.0)).w(2.0).fill(Color::TRANSPARENT).group_fill(look.muted);
     el().key(format!("rail{level}"))
         .pin(Some(PAD + level as f32 * STEP), Some(0.0), None, Some(0.0))
@@ -536,6 +546,9 @@ fn rail(w: WinId, folder: &Path, level: u32, look: Look) -> El {
         .child(line)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus("files", false);
+            if s.adds_row(w, &own, click_mods(tx)) {
+                return;
+            }
             s.fold(w, &closed, true);
             // The row of the folder can be above what is on screen.
             let files = &mut s.win_mut(w).files;
@@ -741,12 +754,20 @@ impl State {
             files.tree.select(&id(path));
             return self.open_kept(w, path);
         }
-        if mods.cmd || mods.shift {
+        if !self.adds_row(w, path, mods) {
+            self.press_row(w, path, dir);
+        }
+    }
+
+    /// Selects a row with those that are selected already, for a click with Cmd or Shift. Such a click opens nothing, wherever on the row it is.
+    fn adds_row(&mut self, w: WinId, path: &Path, mods: Mods) -> bool {
+        let adds = mods.cmd || mods.shift;
+        if adds {
+            let files = &mut self.win_mut(w).files;
             files.preview = None;
             files.tree.click(&id(path), mods);
-            return;
         }
-        self.press_row(w, path, dir);
+        adds
     }
 
     /// A click on a row. It shows a file, and opens or closes a folder in the tree.

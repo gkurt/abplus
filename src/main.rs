@@ -1464,7 +1464,7 @@ fn main() {
         on_key: Some(on_key),
         ..AppSpec::new("AB+", place.map_or(window::SIZE, |[_, _, w, h]| window::size_of([w, h])), State::new, view::view)
     };
-    drag::ab_let_macos_move_windows();
+    drag::ab_watch_mouse();
     let mut app = App::new(spec);
     if let Some([x, y, ..]) = place {
         app = app.logical_position((x, y));

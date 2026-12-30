@@ -151,6 +151,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - A tab with `passing` is only for looking: `State::peek` puts the next file in it. `open_kept` and `keep_tab` make tabs that stay.
 - `State::together` gives a file with all that are selected with it, for menus, keys and drags. What is done to files goes through `files::outermost`, so that
   nothing in a selected folder is copied or removed twice. In the tree, a press on an icon belongs to `side::handle`, which selects rows while it moves.
+  Whatever else on a row takes a click asks `State::adds_row` first, and `drag::click_mods` for the keys, or a click with Cmd or Shift opens something.
 - `on_layout` tells nothing when another file takes the same place, so a viewer that measures itself needs a key of its own for each file.
 - Reading the clipboard can make macOS ask the person. `ab_clipboard_files` reads it unasked only when macOS allows that, and otherwise the
   menu says how many files there are.
@@ -231,7 +232,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - macOS reports where a dragged window is only about every 0.1 seconds. Rune takes that for a refusal and moves the window too, which
-  flickers, so `ab_let_macos_move_windows` holds the mouse events back. Injected events don't show this. It takes a real drag.
+  flickers, so `ab_watch_mouse` holds the mouse events back. Injected events don't show this. It takes a real drag.
 - Rune and WebKit don't repaint covered windows, so a blank web page in a background capture is not a bug.
 
 - With the icon in the menu bar there can be no window at all. `State::win` then gives an empty one, and `some_window` opens one.

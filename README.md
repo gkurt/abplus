@@ -627,7 +627,7 @@ Several files and folders can be selected, in the tree and in the grid:
 
 | Do this | To get this |
 |---|---|
-| Cmd-click a row (Ctrl-click on Linux and Windows) | It is added to the selection, or removed from it |
+| Cmd-click a row (Ctrl-click on Linux and Windows) | It is added to the selection, or removed from it. A folder is not opened or expanded |
 | Shift-click a row, or press Shift with the arrow keys | Everything up to there is selected |
 | Press the mouse on an icon in the tree and drag up or down | The rows that the pointer passes are selected. With Cmd or Shift they are added |
 | Cmd-A | Everything in the list is selected |

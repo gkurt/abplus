@@ -4,7 +4,7 @@
 # macos/window.sh out.png copy.png -- key:h wait drag:350,260,436,313 key:cmd+s
 #
 # One step a second: wait, click:x,y double:x,y right:x,y move:x,y drag:x,y,x,y, hold:x,y,x,y (waits before it moves) and key:name.
-# Those with the mouse can hold keys, as in cmd+click:x,y.
+# Those with the mouse can hold keys, as in cmd+click:x,y. early: is a click whose keys are let go before the button.
 # WINDOW_SETTINGS has more lines for the settings, such as "theme=dark". Files that are edited are changed, so give it copies.
 set -euo pipefail
 cd "${0:A:h}/.."
@@ -17,6 +17,7 @@ app=
 trap '[ -z "$app" ] || kill $app 2>/dev/null || true; rm -rf "$home"' EXIT
 clang -fobjc-arc -Wno-deprecated-declarations -dynamiclib macos/window.m -o "$home/window.dylib" -framework AppKit -framework ApplicationServices -framework WebKit
 printf 'theme=light\nmenu_bar=false\nreopen=false\nupdates=false\npanel=false\n%s\n' "${WINDOW_SETTINGS:-}" > "$home/settings.txt"
+: > "$home/said"
 WINDOW_STEPS=${(F)@} DYLD_INSERT_LIBRARIES="$home/window.dylib" ABP_SETTINGS="$home/settings.txt" target/release/abp "${files[@]}" > "$home/said" & app=$!
 for i in {1..$(( ($# + 15) * 5 ))}; do
     # Works for a Mac that nobody uses, too.

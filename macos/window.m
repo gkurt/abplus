@@ -45,7 +45,7 @@ static NSEventModifierFlags holding;
 
 static void mouse(NSEventType type, NSPoint at, NSInteger clicks) {
     NSWindow *w = window();
-    [w sendEvent:[NSEvent mouseEventWithType:type
+    [NSApp sendEvent:[NSEvent mouseEventWithType:type
                                     location:NSMakePoint(at.x, w.frame.size.height - at.y)
                                modifierFlags:holding
                                    timestamp:NSProcessInfo.processInfo.systemUptime
@@ -137,6 +137,13 @@ static BOOL step(NSString *what) {
     if ([name isEqual:@"wait"]) return YES;
     if ([name isEqual:@"key"]) return key(rest);
     if ([name isEqual:@"click"] && count == 2) return click(a, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, 1), YES;
+    // The keys are let go before the button.
+    if ([name isEqual:@"early"] && count == 2) {
+        mouse(NSEventTypeMouseMoved, a, 0);
+        mouse(NSEventTypeLeftMouseDown, a, 1);
+        holding = 0;
+        return mouse(NSEventTypeLeftMouseUp, a, 1), YES;
+    }
     if ([name isEqual:@"double"] && count == 2) return click(a, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, 2), YES;
     if ([name isEqual:@"right"] && count == 2) return click(a, NSEventTypeRightMouseDown, NSEventTypeRightMouseUp, 1), YES;
     if ([name isEqual:@"move"] && count == 2) return mouse(NSEventTypeMouseMoved, a, 0), YES;

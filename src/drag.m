@@ -48,15 +48,26 @@ static void begin_move(NSWindow *window, SEL name, NSEvent *event) {
     move_window(window, name, event);
 }
 
+// The keys that were held when the mouse button went down: 1 for Command and 2 for Shift.
+static int pressed_with;
+
+int ab_pressed_with(void) {
+    return pressed_with;
+}
+
 // Rune moves a window itself when macOS seems not to, but it decides that after three mouse events. Then both move the window, and it
 // flickers. Rune gets no drags here until macOS has moved the window or had its time.
-void ab_let_macos_move_windows(void) {
+void ab_watch_mouse(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         Method method = class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:));
         move_window = (void (*)(id, SEL, NSEvent *))method_setImplementation(method, (IMP)begin_move);
         NSEventMask which = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
         [NSEvent addLocalMonitorForEventsMatchingMask:which handler:^NSEvent *(NSEvent *event) {
+            if (event.type == NSEventTypeLeftMouseDown) {
+                NSEventModifierFlags held = event.modifierFlags;
+                pressed_with = (held & NSEventModifierFlagCommand ? 1 : 0) | (held & NSEventModifierFlagShift ? 2 : 0);
+            }
             NSWindow *window = moving;
             if (!window) return event;
             if (event.type != NSEventTypeLeftMouseDragged) {

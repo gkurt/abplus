@@ -12,6 +12,7 @@ use rune::{Align, El, Key, KeyEvent, PointerPress, SurfaceFit, Tx, col, el, row,
 use rune_kit::{Kit, ScrollBar, Spinner};
 
 use crate::core::{Bytes, Doc, Info, Mode};
+use crate::drag::click_mods;
 use crate::fileops::{self, From, grips};
 use crate::files::{self, Item, Kind};
 use crate::load::{Loaded, file_name};
@@ -223,7 +224,7 @@ impl Grid {
         let (dir, to) = (it.dir, path.clone());
         let press = move |s: &mut State, tx: &mut Tx| {
             tx.blur();
-            let mods = tx.mods();
+            let mods = click_mods(tx);
             if let Some(g) = s.body_mut::<Grid>(id) {
                 match (mods.shift, mods.cmd) {
                     (true, _) => g.extend(item),
@@ -233,7 +234,7 @@ impl Grid {
             }
         };
         let open = move |s: &mut State, tx: &mut Tx| {
-            let mods = tx.mods();
+            let mods = click_mods(tx);
             if !(mods.cmd || mods.shift) {
                 s.open_item(w, id, &to, dir, mods.alt);
             }

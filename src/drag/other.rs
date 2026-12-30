@@ -9,6 +9,10 @@ pub fn ab_escape_down() -> bool {
     false
 }
 
-pub fn ab_let_macos_move_windows() {}
+pub fn ab_watch_mouse() {}
+
+pub fn ab_pressed_with() -> i32 {
+    0
+}
 
 pub unsafe fn ab_pointer(_x: *mut f64, _y: *mut f64) {}

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use rune::{DragItem, DragOutcome, PayloadDragOutcome, Tx};
+use rune::{DragItem, DragOutcome, Mods, PayloadDragOutcome, Tx};
 
 use crate::pane::Pane;
 use crate::window::{Place, TabId, WinId};
@@ -16,7 +16,8 @@ use crate::{APP, State};
 unsafe extern "C" {
     safe fn ab_over_other_app() -> bool;
     safe fn ab_escape_down() -> bool;
-    pub safe fn ab_let_macos_move_windows();
+    pub safe fn ab_watch_mouse();
+    safe fn ab_pressed_with() -> i32;
     fn ab_pointer(x: *mut f64, y: *mut f64);
 }
 
@@ -34,6 +35,14 @@ fn pointer() -> (f64, f64) {
     // SAFETY: both point to live numbers.
     unsafe { ab_pointer(&mut x, &mut y) };
     (x, y)
+}
+
+/// The keys of a click. Rune has only those at the release of the button, and Cmd or Shift can be let go a moment before that.
+pub fn click_mods(tx: &Tx) -> Mods {
+    let (mut mods, held) = (tx.mods(), ab_pressed_with());
+    mods.cmd |= held & 1 != 0;
+    mods.shift |= held & 2 != 0;
+    mods
 }
 
 /// Rows of the file tree are the files themselves everywhere outside this app.
