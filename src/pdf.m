@@ -441,6 +441,27 @@ int pdf_select(void *pdf, int first, double x1, double y1, int last, double x2, 
     }
 }
 
+/// Whether a point is on a line of text, or just beside it.
+bool pdf_on_text(void *pdf, int number, double x, double y) {
+    @autoreleasepool {
+        PDFDocument *document = ((__bridge AbPdf *)pdf)->document;
+        if (number < 0 || (NSUInteger)number >= document.pageCount) return false;
+        PDFPage *page = [document pageAtIndex:(NSUInteger)number];
+        PDFSelection *line = [page selectionForLineAtPoint:NSMakePoint(x, y)];
+        if (![line.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return false;
+        NSRect r = [line boundsForPage:page];
+        CGFloat near = -0.25 * MIN(r.size.width, r.size.height);
+        return NSPointInRect(NSMakePoint(x, y), NSInsetRect(r, near, near));
+    }
+}
+
+/// How many letters a page has. A scanned one has none.
+int pdf_letters(void *document, int number) {
+    @autoreleasepool {
+        return (int)[(__bridge PDFDocument *)document pageAtIndex:(NSUInteger)number].numberOfCharacters;
+    }
+}
+
 /// The text that is selected goes to the clipboard.
 bool pdf_copy(void *pdf) {
     NSString *text = ((__bridge AbPdf *)pdf)->view.currentSelection.string;

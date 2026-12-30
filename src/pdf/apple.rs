@@ -34,6 +34,8 @@ unsafe extern "C" {
     fn pdf_magnify(pdf: *mut c_void, by: f64, x: f64, y: f64);
     #[allow(clippy::too_many_arguments)]
     fn pdf_select(pdf: *mut c_void, first: i32, x1: f64, y1: f64, last: i32, x2: f64, y2: f64, clicks: i32, out: *mut Line, room: i32) -> i32;
+    fn pdf_on_text(pdf: *mut c_void, page: i32, x: f64, y: f64) -> bool;
+    fn pdf_letters(document: *mut c_void, page: i32) -> i32;
     fn pdf_copy(pdf: *mut c_void) -> bool;
     fn pdf_draw(document: *mut c_void, page: i32, width: i32, height: i32, rgba: *mut u8) -> bool;
 }
@@ -192,6 +194,11 @@ impl View {
         out
     }
 
+    /// Whether a point of a page is on a line of text.
+    pub fn on_text(&self, page: usize, [x, y]: [f64; 2]) -> bool {
+        unsafe { pdf_on_text(self.raw, page as i32, x, y) }
+    }
+
     pub fn select_none(&self) {
         unsafe { pdf_select(self.raw, -1, 0.0, 0.0, -1, 0.0, 0.0, 1, std::ptr::null_mut(), 0) };
     }
@@ -232,6 +239,11 @@ impl View {
     pub fn select_all(&self) -> bool {
         false
     }
+}
+
+/// How many letters a page has. A scanned one has none of its own.
+pub fn letters(read: &Read, page: usize) -> usize {
+    unsafe { pdf_letters(read.0, page as i32) }.max(0) as usize
 }
 
 /// A page as a picture of `w` by `h` pixels.

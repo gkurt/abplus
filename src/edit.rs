@@ -4,6 +4,7 @@
 pub mod file;
 pub mod grid;
 pub mod hex;
+pub mod lines;
 pub mod pdf;
 pub mod picture;
 pub mod pixels;

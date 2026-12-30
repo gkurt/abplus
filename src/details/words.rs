@@ -8,7 +8,7 @@ pub struct Line {
     pub said: String,
 }
 
-pub use here::{AVAILABLE, on_page, on_picture, pdf};
+pub use here::{AVAILABLE, on_page, on_picture, on_pixels, pdf};
 
 #[cfg(target_os = "macos")]
 mod here {
@@ -20,6 +20,7 @@ mod here {
 
     unsafe extern "C" {
         fn words_find(bytes: *const u8, length: usize, page: c_int) -> *mut c_char;
+        fn words_see(rgba: *const u8, width: usize, height: usize) -> *mut c_char;
         fn words_pdf(bytes: *const u8, length: usize) -> *mut c_char;
         fn free(what: *mut c_void);
     }
@@ -47,6 +48,16 @@ mod here {
         find(file, 0)
     }
 
+    /// The text in pixels.
+    pub fn on_pixels(rgba: &[u8], w: u32, h: u32) -> Vec<Line> {
+        if rgba.len() != w as usize * h as usize * 4 {
+            return Vec::new();
+        }
+        // SAFETY: words.m reads four bytes for each pixel, and only during the call.
+        let said = told(unsafe { words_see(rgba.as_ptr(), w as usize, h as usize) }).unwrap_or_default();
+        said.lines().filter_map(super::line).collect()
+    }
+
     /// The text on a page of a PDF, counted from 1.
     pub fn on_page(file: &[u8], page: usize) -> Result<Vec<Line>, String> {
         find(file, page)
@@ -68,6 +79,10 @@ mod here {
 
     pub fn on_picture(_: &[u8]) -> Result<Vec<Line>, String> {
         Err("Text in pictures can't be read on this system yet.".into())
+    }
+
+    pub fn on_pixels(_: &[u8], _: u32, _: u32) -> Vec<Line> {
+        Vec::new()
     }
 
     pub fn on_page(file: &[u8], _: usize) -> Result<Vec<Line>, String> {

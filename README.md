@@ -297,6 +297,10 @@ What only pictures or only PDFs have comes at the end, in a narrow panel behind 
 A colour or a size goes to the selected mark, or else to the next one. The size of a line is in thousandths of the width of the picture or
 page, so 4 looks the same on a photo and on a letter.
 
+The highlighter follows text: start on a line, and it marks what selecting from there would, line by line. Beside text, or with Option (Alt)
+held, it draws by hand. On macOS this also works on text in pictures and on scanned pages, which AB+ finds when the highlighter is first
+used. That takes about a second.
+
 **Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can also be cropped, rotated, flipped and resized. The tools are those of
 [drawz](https://github.com/gkurt/drawz). What is drawn can be changed until the picture is rotated, flipped or resized, which makes it part
 of the picture. Undo brings it back.

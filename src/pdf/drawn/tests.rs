@@ -392,6 +392,7 @@ fn text_is_selected_across_pages_in_their_own_space() {
     let [l, b, r, t] = lines[0].area;
     assert!((l - 100.0).abs() < 4.0 && r > 210.0 && r < 240.0 && b > 85.0 && b < 100.0 && t > 125.0 && t < 140.0, "{lines:?}");
     assert_eq!(v.select((1, [110.0, 110.0]), (1, [110.0, 110.0]), 2).len(), 1);
+    assert!(v.on_text(0, [150.0, 110.0]) && !v.on_text(0, [150.0, 300.0]) && !v.on_text(9, [0.0; 2]));
     v.select_none();
     assert!(v.select((9, [0.0; 2]), (9, [1.0; 2]), 1).is_empty());
 }

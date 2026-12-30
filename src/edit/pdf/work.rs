@@ -7,7 +7,9 @@ use std::thread;
 use rune::{Pixels, Waker};
 
 use super::draft::Draft;
-use crate::pdf::{Read, draw};
+use crate::details::words;
+use crate::edit::lines::{self, Area};
+use crate::pdf::{Read, draw, letters};
 use crate::system::NAME;
 
 /// Pictures that are kept. Those of a page take about 150 KB.
@@ -15,8 +17,16 @@ const MOST: usize = 300;
 /// Further ones have left the screen by the time that they are drawn.
 const WAITING: usize = 40;
 
+/// A page with more letters of its own is not a scanned one, which can have a stamp or a number.
+const SPARSE: usize = 200;
+/// The longer side of a page whose text is looked for.
+const SHARP: f64 = 2400.0;
+
 /// A look of a page, and the size of its picture.
 type Key = (u64, u32, u32);
+
+/// A page of the file and how it is turned, whatever marks it has.
+pub type Side = (u32, u8);
 
 #[derive(Default)]
 struct Now {
@@ -27,6 +37,11 @@ struct Now {
     /// How many pictures have been drawn, and how many of them were told.
     done: u64,
     told: u64,
+    /// The pages whose text is to be found, with their looks and sizes.
+    asked: Vec<(Side, Key)>,
+    /// The paragraphs of pages, in shares of the page. Empty until they are found, and where there are none.
+    found: HashMap<Side, Arc<Vec<Vec<Area>>>>,
+    finding: usize,
     ready: Option<(u64, Result<Read, String>)>,
     working: bool,
     over: bool,
@@ -55,12 +70,12 @@ impl Drop for Worker {
     }
 }
 
-fn work(shared: &Shared, waker: &Waker) {
+fn work(shared: &Arc<Shared>, waker: &Waker) {
     let mut open: Option<(Read, Vec<u64>)> = None;
     loop {
         let mut now = shared.lock();
         now.working = false;
-        while !now.over && now.draft.is_none() && now.wanted.is_empty() {
+        while !now.over && now.draft.is_none() && now.wanted.is_empty() && (now.asked.is_empty() || open.is_none()) {
             now = shared.more.wait(now).unwrap_or_else(|e| e.into_inner());
         }
         if now.over {
@@ -80,6 +95,39 @@ fn work(shared: &Shared, waker: &Waker) {
                 a
             });
             shared.lock().ready = Some((mark, shown));
+        } else if let Some((side, (look, w, h))) = now.asked.pop() {
+            now.finding += 1;
+            drop(now);
+            let page = open.as_ref().and_then(|(read, looks)| Some((read, looks.iter().position(|l| *l == look)?)));
+            let rgba = page.map(|(read, i)| if letters(read, i) > SPARSE { None } else { draw(read, i, w, h) });
+            match rgba {
+                // It takes a second, and the pages on screen don't wait for it.
+                Some(Some(rgba)) => {
+                    let (shared, waker) = (shared.clone(), waker.clone());
+                    thread::spawn(move || {
+                        let [w, h] = [f64::from(w), f64::from(h)];
+                        let areas = words::on_pixels(&rgba, w as u32, h as u32).into_iter().map(|l| l.at.map(f64::from));
+                        let all = lines::blocks(areas.map(|[x, y, wide, high]| [x * w, y * h, wide * w, high * h]).collect());
+                        let share = |[x, y, wide, high]: Area| [x / w, y / h, wide / w, high / h];
+                        let all = all.into_iter().map(|b| b.into_iter().map(share).collect()).collect();
+                        let mut now = shared.lock();
+                        now.found.insert(side, Arc::new(all));
+                        now.finding -= 1;
+                        drop(now);
+                        waker();
+                    });
+                    continue;
+                }
+                Some(None) => shared.lock().finding -= 1,
+                // Its last version is not open yet, so it is asked for again.
+                None => {
+                    let mut now = shared.lock();
+                    if now.draft.is_some() {
+                        now.found.remove(&side);
+                    }
+                    now.finding -= 1;
+                }
+            }
         } else if let Some(key) = now.wanted.pop() {
             drop(now);
             let (look, w, h) = key;
@@ -133,6 +181,22 @@ impl Worker {
         None
     }
 
+    /// The paragraphs of a page that is mostly a picture of text, in shares of the page. They come later, after the first call.
+    pub fn paragraphs(&self, side: Side, look: u64, size: [f64; 2]) -> Arc<Vec<Vec<Area>>> {
+        let mut now = self.shared.lock();
+        if let Some(known) = now.found.get(&side) {
+            return known.clone();
+        }
+        if words::AVAILABLE {
+            let by = SHARP / size[0].max(size[1]).max(1.0);
+            let [w, h] = size.map(|n| (n * by).round().max(1.0) as u32);
+            now.asked.push((side, (look, w, h)));
+            now.found.insert(side, Arc::default());
+            self.shared.more.notify_one();
+        }
+        Arc::default()
+    }
+
     /// Whether pictures have been drawn since the last call.
     pub fn news(&self) -> bool {
         let mut now = self.shared.lock();
@@ -147,6 +211,6 @@ impl Worker {
 
     pub fn is_busy(&self) -> bool {
         let now = self.shared.lock();
-        now.working || now.draft.is_some() || !now.wanted.is_empty()
+        now.working || now.draft.is_some() || !now.wanted.is_empty() || !now.asked.is_empty() || now.finding > 0
     }
 }

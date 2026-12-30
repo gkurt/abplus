@@ -8,7 +8,7 @@ mod photo;
 mod program;
 pub mod sums;
 mod system;
-mod words;
+pub mod words;
 
 use std::collections::HashMap;
 use std::fmt;

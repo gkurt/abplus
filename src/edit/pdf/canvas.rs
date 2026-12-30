@@ -1,6 +1,7 @@
 //! What is drawn over the pages, and what the mouse does there. The view under it shows the file as it is, and takes no mouse itself.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use rune::{
     Cursor, Drag, El, Family, FileDialogOptions, GesturePhase, Key, KeyEvent, Phase, Shape, TextEdit, TextStyle, Tx, WheelEvent, col, el, row, text,
@@ -15,9 +16,10 @@ use super::marks::{Area, Colour, Kind, Look, Mark, Point, Sight, around, corners
 use super::pages::Picture;
 use super::{Editor, Tool, icons, on, with};
 use crate::State;
+use crate::edit::lines;
 use crate::edit::tools::{BAR, LETTERS};
 use crate::pane::PaneId;
-use crate::pdf::Place;
+use crate::pdf::{Line, Place};
 use crate::view::Tone;
 
 /// The side of a handle that gives a mark another size.
@@ -39,6 +41,8 @@ pub enum Gesture {
         from: (usize, Point),
         clicks: u32,
         tap: Option<usize>,
+        /// The paragraph, on a page that is mostly a picture of text.
+        found: Option<usize>,
     },
     Draw {
         page: usize,
@@ -387,16 +391,21 @@ impl Editor {
         }
         if let Some(m) = known.0.iter().rfind(|m| m.free && m.hit(at, near) && own(m)).cloned() {
             if m.is_open(at, near) {
-                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: Some(m.index) });
+                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: Some(m.index), found: None });
                 return;
             }
             return self.hold(page, m, d.clicks);
         }
         let ended = was.is_some() && !quiet;
         match self.tool {
-            Tool::Select => self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None }),
+            Tool::Select => self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None, found: None }),
             Tool::Mark(Kind::Highlight | Kind::Underline | Kind::Strike) => {
-                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None });
+                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None, found: None });
+            }
+            // The highlighter follows the text that it is put on. With Option it draws by hand there, too.
+            Tool::Mark(Kind::Marker) if !d.press_mods().alt && self.text_at(page, at).is_some() => {
+                let found = self.text_at(page, at).flatten();
+                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None, found });
             }
             // A click beside a mark in use only lets go of it.
             Tool::Mark(Kind::Note | Kind::Text) | Tool::Image if ended => {}
@@ -416,6 +425,21 @@ impl Editor {
             }
             Tool::Sign => self.put_signature(page, at),
         }
+    }
+
+    /// The paragraphs of a page that is mostly a picture of text, once they are found.
+    pub fn paragraphs(&self, page: usize) -> Arc<Vec<Vec<Area>>> {
+        let p = &self.draft.pages[page];
+        self.worker.paragraphs((p.num, self.draft.turn(&self.draft.page(page))), p.look, self.draft.size(page))
+    }
+
+    /// Whether there is text at a point, and in which paragraph if it had to be found.
+    pub fn text_at(&self, page: usize, at: Point) -> Option<Option<usize>> {
+        if self.view.as_ref().is_some_and(|v| v.on_text(page, self.sight(page).to_page(at))) {
+            return Some(None);
+        }
+        let [w, h] = self.draft.size(page);
+        lines::at(&self.paragraphs(page), [at[0] / w, at[1] / h]).map(Some)
     }
 
     /// Takes hold of a mark, or writes in it with the second click.
@@ -446,6 +470,16 @@ impl Editor {
     fn pull(&mut self, d: &Drag) {
         let shift = d.press_mods().shift;
         match &self.gesture {
+            Some(Gesture::Text { from, found: Some(block), .. }) => {
+                let ((page, from), block) = (*from, *block);
+                let Some(to) = self.on_page(page, d.x, d.y) else { return };
+                let (all, [w, h]) = (self.paragraphs(page), self.draft.size(page));
+                let part = |p: Point| [p[0] / w, p[1] / h];
+                let taken = all.get(block).map(|b| lines::between(b, part(from), part(to))).unwrap_or_default();
+                let sight = self.sight(page);
+                let line = |[x, y, wide, high]: Area| Line { page: page as i32, area: sight.area_to([x * w, y * h, wide * w, high * h]) };
+                self.lines = taken.into_iter().map(line).collect();
+            }
             Some(Gesture::Text { from, clicks, .. }) => {
                 let (from, clicks) = (*from, *clicks);
                 // A click alone selects nothing.
@@ -498,6 +532,10 @@ impl Editor {
     fn release(&mut self) {
         match self.gesture.take() {
             Some(Gesture::Text { from, tap, .. }) => match (self.tool, tap) {
+                (Tool::Mark(Kind::Marker), _) => {
+                    self.mark_lines(Kind::Highlight);
+                    self.unselect();
+                }
                 (Tool::Mark(kind), _) => self.mark_lines(kind),
                 (_, Some(i)) if self.lines.is_empty() => self.picked = Some((from.0, i)),
                 _ => {}
@@ -721,6 +759,10 @@ impl Editor {
                 picture.iter().fold(sheet, |s, p| s.pixels(p))
             }));
         }
+        // It takes a while to find text, so that begins before the highlighter needs it.
+        if self.tool == Tool::Mark(Kind::Marker) {
+            self.frames().for_each(|(page, ..)| _ = self.paragraphs(page));
+        }
         let shape = self.paint();
         let cursor = match self.tool {
             Tool::Select | Tool::Deleter => Cursor::Default,
@@ -801,6 +843,13 @@ impl Editor {
                 Some(Gesture::Draw { page: at, points }) if *at == page => {
                     if let Tool::Mark(kind) = self.tool {
                         s = draw(s, &self.look(page, kind, points), (p, zoom));
+                    }
+                }
+                // The view shows other text that is selected.
+                Some(Gesture::Text { found: Some(_), .. }) => {
+                    let ink = colour(self.ink_of(Kind::Marker).0).alpha(0.4);
+                    for l in self.lines.iter().filter(|l| l.page as usize == page) {
+                        s = s.rect(over(to_window(self.sight(page).area_from(l.area))), ink);
                     }
                 }
                 Some(Gesture::Move { page: at, area, by, .. }) if *at == page => {

@@ -134,7 +134,7 @@ impl Sight {
         around(&[self.seen([l, b]), self.seen([r, t])])
     }
 
-    fn area_to(self, [x, y, w, h]: Area) -> Rect {
+    pub fn area_to(self, [x, y, w, h]: Area) -> Rect {
         let [l, b, w, h] = around(&[self.to_page([x, y]), self.to_page([x + w, y + h])]);
         [l, b, l + w, b + h]
     }

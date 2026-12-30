@@ -8,7 +8,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
 use std::time::Duration;
 
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, col, el, row, text};
@@ -18,7 +19,8 @@ use super::file::{Kept, Trouble, read_bytes};
 use super::grid::{REDO, UNDO};
 use super::pixels::{About, Step, edited};
 use super::tools::{self, Bar, FIRST, Ink, Marks, Own, SIZE, SIZES, Shown, TOOLS};
-use super::{Job, Saved};
+use super::{Job, Saved, lines};
+use crate::details::words;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::system::NAME;
 use crate::theme::{self, Theme};
@@ -155,6 +157,8 @@ pub struct Now {
     /// How often the page was told to ask for another size.
     resize: u32,
     ready: bool,
+    /// The highlighter wants to know where text is.
+    words: bool,
     error: String,
 }
 
@@ -197,6 +201,7 @@ impl Inbox {
                 }
             }
             "resize" => self.now.borrow_mut().resize += 1,
+            "words" => self.now.borrow_mut().words = true,
             "save" => {
                 let id: u64 = parts.next()?.parse().ok()?;
                 let what = parts.next()?;
@@ -309,6 +314,8 @@ struct Picture {
     kept: Kept,
     /// The file as it was when it was opened. Every save starts from it, so a JPEG doesn't lose more each time.
     file: std::sync::Arc<[u8]>,
+    /// The size of the file's picture.
+    first: [u32; 2],
     now: Now,
     on_disk: u64,
     loss: Option<&'static str>,
@@ -316,6 +323,9 @@ struct Picture {
     dressed: Cell<Option<Theme>>,
     bar: Bar,
     resizing: Option<Resizing>,
+    /// The text that is looked for, as the page takes it.
+    words: Option<Receiver<String>>,
+    waker: Waker,
 }
 
 /// The window that asks for another size.
@@ -355,21 +365,38 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     Ok(Box::new(move |waker| {
         let (Some(about), None) = (about, &why) else { return Box::new(Broken { why: why.unwrap_or_default() }) };
         let slot = NativeView::new();
-        let page = Page::new(&slot, &file, &about, waker);
+        let page = Page::new(&slot, &file, &about, waker.clone());
         let (w, h) = about.size();
         Box::new(Picture {
             page,
             slot,
             kept,
             file: file.into(),
+            first: [w, h],
             now: Now { size: [w, h], ..Now::default() },
             on_disk: 0,
             loss: about.loss(),
             dressed: Cell::new(None),
             bar: Bar::default(),
             resizing: None,
+            words: None,
+            waker,
         })
     }))
+}
+
+/// Finds the text in a picture of this size, which takes a second. What comes is the paragraphs, line by line, in pixels.
+fn find_words(file: std::sync::Arc<[u8]>, [w, h]: [u32; 2], waker: Waker) -> Receiver<String> {
+    let (send, receive) = channel();
+    thread::spawn(move || {
+        let [w, h] = [f64::from(w), f64::from(h)];
+        let found = words::on_picture(&file).unwrap_or_default().into_iter().map(|l| l.at.map(f64::from));
+        let all = lines::blocks(found.map(|[x, y, wide, high]| [x * w, y * h, wide * w, high * h]).collect());
+        // Nobody waits for it when the editor was closed.
+        let _ = send.send(format!("{all:.1?}"));
+        waker();
+    });
+    receive
 }
 
 impl Picture {
@@ -668,6 +695,13 @@ impl Body for Picture {
         if now.ready && !self.now.ready {
             // SAFETY: the web view is alive.
             unsafe { draw_focus(page.raw) };
+        }
+        if now.words && !self.now.words {
+            self.words = Some(find_words(self.file.clone(), self.first, self.waker.clone()));
+        }
+        if let Some(Ok(all)) = self.words.as_ref().map(Receiver::try_recv) {
+            page.run(&format!("ab.lines({all})"));
+            self.words = None;
         }
         let size = if now.size == [0; 2] { self.now.size } else { now.size };
         let now = Now { size, ..now };

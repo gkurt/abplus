@@ -47,10 +47,8 @@ static CGImageRef drawn(NSData *data, int number) CF_RETURNS_RETAINED {
 
 /// A line for each line of text: its left, top, width and height as parts of the whole, and what it says, with tabs between them.
 /// `page` is 0 for a picture, or that of a PDF. Returns NULL when the file can't be read. The caller frees it.
-char *words_find(const uint8_t *bytes, size_t length, int page) {
+static char *said_on(CGImageRef CF_CONSUMED image) {
     @autoreleasepool {
-        NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO];
-        CGImageRef image = page > 0 ? drawn(data, page) : picture(data);
         if (!image) return NULL;
         VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
@@ -76,6 +74,24 @@ char *words_find(const uint8_t *bytes, size_t length, int page) {
         }
         return strdup(out.UTF8String);
     }
+}
+
+char *words_find(const uint8_t *bytes, size_t length, int page) {
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO];
+        return said_on(page > 0 ? drawn(data, page) : picture(data));
+    }
+}
+
+/// The same for pixels.
+char *words_see(const uint8_t *rgba, size_t width, size_t height) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate((void *)rgba, width, height, 8, width * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    // It has a copy of the pixels.
+    CGImageRef image = context ? CGBitmapContextCreateImage(context) : NULL;
+    CGContextRelease(context);
+    return said_on(image);
 }
 
 /// A line for each fact, with a tab after its name. The caller frees it.

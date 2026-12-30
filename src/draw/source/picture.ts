@@ -2,6 +2,7 @@
 import { createDrawing, type Drawing } from 'drawz/dom';
 import { PictureEditor, type PictureStep } from 'drawz/web';
 import { send } from './app.ts';
+import { Writing } from './writing.ts';
 
 const TILE = 512;
 
@@ -19,7 +20,13 @@ function hash(text: string): number {
 }
 
 export class Picture {
-  readonly drawing: Drawing = createDrawing({ author: 'me', emitOps: () => {}, selectionBar: true });
+  readonly writing = new Writing(() => this.editor);
+  readonly drawing: Drawing = createDrawing({
+    author: 'me',
+    emitOps: () => {},
+    selectionBar: true,
+    readTextRun: (at) => this.writing.at(at),
+  });
   readonly editor: PictureEditor;
   /** A number for each picture that a step left. Its region is an object of its own, which Undo brings back. */
   private readonly pictures = new WeakMap<object, number>();
@@ -30,6 +37,7 @@ export class Picture {
   constructor(original: HTMLCanvasElement) {
     const { controller } = this.drawing;
     this.editor = new PictureEditor(controller, original);
+    this.writing.opened(original);
     // What the editor of PDFs starts with, too.
     controller.setTool('select');
     controller.setStyle({ font: 'sans', ...(isDark(original) ? { highlight: '#FFD40080' } : { highlight: '#FFD400', blend: 'multiply' }) });

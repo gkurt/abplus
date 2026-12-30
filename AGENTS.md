@@ -59,6 +59,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
+- `src/edit/lines.rs`: paragraphs from recognized lines, for the highlighter. `details/words.m` finds the lines. PDFs ask in `pdf/work.rs` for
+  pages with little text of their own, and the page of the picture editor sends `words` and gets `ab.lines` (`draw/source/writing.ts`).
 - `src/edit/tools.rs`: the bar of tools that the editors of pictures and PDFs share, with its keys, colours, sizes and `tools/icons.rs`. It looks and works like the toolbar of drawz, whose crate it takes the icons, the order and the colours from. `tools/picker.rs` is what opens for the colour, and `tools/dropper.m` is the loupe of macOS.
 - `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
   `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what

@@ -223,6 +223,7 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
       endCrop,
       undo: () => (live.current.crop ? endCrop(false) : controller.undo()),
       redo: () => controller.redo(),
+      lines: (all) => picture.writing.found(all),
       save(id) {
         live.current.surface?.closeText();
         picture.save(id).catch((e: unknown) => send(`save/${id}/failed`, e instanceof Error ? e.message : String(e)));

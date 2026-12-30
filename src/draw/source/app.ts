@@ -24,6 +24,8 @@ export interface Setup {
   clear: boolean;
 }
 
+export type Rect = [x: number, y: number, w: number, h: number];
+
 export type Act = 'crop' | 'resize' | 'turn-left' | 'turn-right' | 'flip-x' | 'flip-y';
 
 /** The app's own calls into the page. The bar of tools is the app's, and hears back with `bar/…` and `crop/…`. */
@@ -42,6 +44,8 @@ export interface Calls {
   zoom(how: 'in' | 'out' | 'fit' | 'actual'): void;
   undo(): void;
   redo(): void;
+  /** The lines of text in the picture as it was opened, paragraph by paragraph: left, top, width and height in pixels. */
+  lines(all: Rect[][]): void;
   save(id: number): void;
   key(key: string, code: string, shift: boolean, command: boolean): void;
 }

@@ -37,6 +37,11 @@ impl Read {
 }
 
 /// A page as a picture of `w` by `h` pixels.
+/// How many letters a page has. A scanned one has none of its own.
+pub fn letters(read: &Read, page: usize) -> usize {
+    words::read(&read.0, page, &InterpreterCache::new(), &|| true).map_or(0, |w| w.letters.len())
+}
+
 pub fn draw(read: &Read, page: usize, w: u32, h: u32) -> Option<Vec<u8>> {
     picture(&read.0, page, w, h).ok().map(|p| p.0)
 }

@@ -739,3 +739,23 @@ fn a_picture_goes_where_it_was_asked_for() {
     assert!(e.said.as_ref().is_some_and(|s| s.1.contains("can't read")) && e.draft.marks(3).len() == 1);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn text_on_a_scanned_page_is_found() {
+    let (path, mut body) = editor("scan.pdf", include_bytes!("../../../samples/scan.pdf"));
+    let e = inside(&mut body);
+    // The first call asks for it.
+    assert!(e.text_at(0, [0.0; 2]).is_none());
+    let from = std::time::Instant::now();
+    while e.worker.is_busy() && from.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let all = e.paragraphs(0);
+    let first = all[0][0];
+    let [w, h] = e.draft.size(0);
+    assert!(all.len() == 3 && first[2] > first[3] * 3.0, "{all:?}");
+    assert_eq!(e.text_at(0, [(first[0] + first[2] / 2.0) * w, (first[1] + first[3] / 2.0) * h]), Some(Some(0)));
+    drop(body);
+    let _ = std::fs::remove_file(path);
+}

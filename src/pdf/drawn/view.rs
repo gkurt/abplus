@@ -553,6 +553,19 @@ impl View {
         self.sight().sized(size)
     }
 
+    /// Whether a point of a page is on a line of text.
+    pub fn on_text(&self, page: usize, [x, y]: [f64; 2]) -> bool {
+        let s = self.sight();
+        let Some(p) = s.doc.sheets.get(page).map(|p| p.matrix * Point::new(x, y)) else { return false };
+        let (x, y) = (p.x as f32, p.y as f32);
+        let on = |r: &words::Row| {
+            let [l, t, right, b] = r.place;
+            let near = (right - l).min(b - t) * 0.25;
+            l - near <= x && x <= right + near && t - near <= y && y <= b + near
+        };
+        self.shared.words(page).is_some_and(|w| w.rows.iter().any(on))
+    }
+
     pub fn select_none(&self) {
         self.sight().picked = None;
     }

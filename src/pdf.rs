@@ -74,9 +74,9 @@ pub mod drawn;
 #[cfg(all(test, target_os = "macos"))]
 pub use apple::values;
 #[cfg(target_os = "macos")]
-pub use apple::{Read, View, draw, make};
+pub use apple::{Read, View, draw, letters, make};
 #[cfg(not(target_os = "macos"))]
-pub use drawn::{Read, draw, make, view::View};
+pub use drawn::{Read, draw, letters, make, view::View};
 
 pub fn prepare(source: Source) -> Result<Make, String> {
     let bytes = source.doc.text()?;
