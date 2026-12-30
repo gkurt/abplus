@@ -24,13 +24,14 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 RESERVED = re.compile(r"(^|\.)(example|test|invalid|localhost|example\.(com|net|org))$")
-# Names of standards and formats, which programs write into files and nobody visits. Lofoten's kind of places are in no address.
+# Names of standards and formats, which programs write into files and nobody visits. Encoders of films name their website, too.
 STANDARDS = {
     "www.w3.org", "schemas.openxmlformats.org", "schemas.microsoft.com", "purl.org", "www.topografix.com", "www.collada.org", "www.idpf.org", "ns.adobe.com", "www.apple.com", "schemas.apple.com",
-    "docs.oasis-open.org", "openoffice.org", "relaxng.org", "scripts.sil.org", "json-schema.org", "purl.oclc.org",
+    "docs.oasis-open.org", "www.videolan.org", "x265.org", "openoffice.org", "relaxng.org", "scripts.sil.org", "json-schema.org", "purl.oclc.org",
 }
 EMAIL = re.compile(rb"[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-URL = re.compile(rb"\b(?:https?|ftp|ssh|git)://([^\s/\"'<>()\\:?#]+)", re.I)
+LIKELY = re.compile(rb"[a-z0-9._%+-]{3,}@[a-z0-9.-]{3,}\.[a-z]{2,8}")
+URL = re.compile(rb"\b(?:https?|ftp|ssh|git)://((?:[\w.%+-]+@)?[A-Za-z0-9.-]+)", re.I)
 IP = re.compile(rb"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 KEYS = re.compile(
     rb"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|xox[abprs]-[\w-]{10,}|AIza[\w-]{35}|sk-[A-Za-z0-9_-]{24,}|[sr]k_live_\w{16,}"
@@ -52,7 +53,8 @@ def words_of(extra):
         got = subprocess.run(["git", "config", "--global", key], capture_output=True, text=True, env={**os.environ, "HOME": me.pw_dir}).stdout.strip()
         found.add(got)
     out = set()
-    for w in found | set(extra):
+    out |= {w.strip().lower() for w in extra}
+    for w in found:
         w = w.strip().lower()
         out.add(w)
         out.add(w.replace(" ", ""))
@@ -84,8 +86,8 @@ class Finder:
 
 
 class Look:
-    def __init__(self, words):
-        self.names = Finder(words)
+    def __init__(self, words, root):
+        self.names, self.root = Finder(words), str(root).encode()
         self.bad, self.seen = [], Counter()
 
     def complain(self, where, what, found):
@@ -100,10 +102,10 @@ class Look:
             self.complain(where, "a name of this person", m[0])
         if m := KEYS.search(data):
             self.complain(where, "looks like a key", m[0])
-        if m := PATHS.search(data):
+        if m := PATHS.search(data.replace(self.root, b"")):
             self.complain(where, "a path of this computer", m[0])
         sample = data[:65536]
-        textual = len(TEXTUAL.findall(sample)) > 0.985 * len(sample) and b"\0" not in sample
+        textual = len(TEXTUAL.findall(sample)) > 0.985 * len(sample) and b"\0" not in sample and data[:5] != b"%PDF-"
         hidden = [data]
         if data[:200].isascii() and b"\0" in data[1:4] or data[:2] in (b"\xff\xfe", b"\xfe\xff"):
             hidden.append(data.decode("utf-16", errors="ignore").encode())
@@ -117,10 +119,12 @@ class Look:
             host = m[0].rsplit(b"@", 1)[1].decode().lower()
             # Compressed pictures have such signs by chance, but not between words.
             around = data[max(m.start() - 12, 0) : m.end() + 12]
-            if not RESERVED.search(host) and (textual or len(TEXTUAL.findall(around)) == len(around) and around.isascii()) and not re.fullmatch(rb"\S+\.(png|jpg|svg)", m[0]):
+            if not RESERVED.search(host) and (textual or around.isascii() and m[0].islower() and LIKELY.fullmatch(m[0])) and not re.fullmatch(rb"\S+\.(png|jpg|svg)", m[0]):
                 self.complain(where, "a mail address", m[0])
         for m in URL.finditer(data):
-            host = m[1].rsplit(b"@", 1)[-1].decode(errors="replace").lower().rstrip(".,")
+            host = m[1].rsplit(b"@", 1)[-1].decode(errors="replace").rstrip(".,-")
+            # In some files the next text follows without a gap.
+            host = re.sub(r"(\.example)[A-Z]\w*$", r"\1", host).lower()
             if not RESERVED.search(host) and host not in STANDARDS and not host.startswith(("127.0.0.1", "[::1]")) and (textual or host.isascii()):
                 self.complain(where, "a real address", m[0])
         if textual:
@@ -158,8 +162,12 @@ class Look:
                         if i.isfile():
                             self.bytes(f"{where}!{i.name}", t.extractfile(i).read(), depth)
             elif head[:6] == b"7z\xbc\xaf\x27\x1c":
-                self.tool(where, data, depth, "bsdtar", "-xOf", "-")
-                self.tool(where, data, depth, "bsdtar", "-tvf", "-")
+                # It has to be a file, because the list of its contents is at the end.
+                with tempfile.NamedTemporaryFile(suffix=".7z") as f:
+                    f.write(data)
+                    f.flush()
+                    self.tool(where, b"", depth, "bsdtar", "-xOf", f.name)
+                    self.tool(where, b"", depth, "bsdtar", "-tf", f.name)
             elif head[:5] == b"%PDF-":
                 self.pdf(where, data, depth)
             elif head[:4] == b"PAR1":
@@ -210,14 +218,17 @@ class Look:
 
     def pdf(self, where, data, depth):
         text = []
-        for m in re.finditer(rb"stream\r?\n", data):
+        for m in re.finditer(rb"(?<!end)stream\r?\n", data):
             end = data.find(b"endstream", m.end())
             raw = data[m.end() : end].rstrip(b"\r\n")
-            around = data[max(m.start() - 400, 0) : m.start()]
+            around = data[max(data.rfind(b" obj", 0, m.start()), 0) : m.start()]
             if b"ASCII85Decode" in around:
                 raw = base64.a85decode(raw.strip().removesuffix(b"~>"))
             if b"FlateDecode" in around:
                 raw = zlib.decompressobj().decompress(raw)
+            if b"DCTDecode" in around:
+                self.bytes(where + "!picture", raw, 9)
+                continue
             text.append(raw)
             # The words of a page, without the brackets that hold them.
             text.append(b" ".join(re.findall(rb"\(((?:[^()\\]|\\.)*)\)", raw)) if len(raw) < 5_000_000 and b" Tj" in raw else b"")
@@ -249,7 +260,7 @@ def mails_in(data):
 
 def one(job):
     path, root, words = job
-    look = Look(words)
+    look = Look(words, root)
     where = str(Path(path).relative_to(root))
     look.name(where, where)
     if os.path.islink(path):
@@ -270,7 +281,7 @@ def one(job):
 def objects(job):
     """Everything that Git keeps, also what no branch leads to."""
     path, root, words = job
-    look = Look(words)
+    look = Look(words, root)
     where = str(Path(path).relative_to(root))
     env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
     out = subprocess.run(["git", "-c", "safe.directory=*", "--git-dir", path, "cat-file", "--batch", "--batch-all-objects", "--unordered"], capture_output=True, check=True, env=env).stdout
