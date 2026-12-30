@@ -7,7 +7,7 @@ use super::draft::Draft;
 use super::file::Pdf;
 use super::font::FACE;
 use super::forms::{Control, Field, Form, look};
-use super::marks::Kind;
+use super::marks::{Kind, Look, Mark, corners};
 use super::object::Obj;
 use super::pages::Picture;
 use crate::pdf::{Read, draw};
@@ -320,9 +320,9 @@ fn marks_show_where_they_were_put_however_the_page_is_turned() {
         d.mark_text(page, Kind::Strike, &[[150.0, 50.0, 60.0, 14.0]], RED);
         d.add_note(page, [200.0, 80.0], "Şey: a note", [1.0, 0.83, 0.0]);
         d.add_text(page, [30.0, 70.0], "Merhaba İğne\nπ and Ж", 14.0, RED);
-        d.add_ink(page, &[[30.0, 130.0], [50.0, 120.0], [70.0, 140.0], [100.0, 125.0]], 3.0, RED);
-        d.add_box(page, [120.0, 110.0, 60.0, 30.0], 2.0, RED);
-        d.add_arrow(page, [30.0, 150.0], [100.0, 170.0], 2.0, RED);
+        d.add_look(page, &Look::new(Kind::Ink, &[[30.0, 130.0], [50.0, 120.0], [70.0, 140.0], [100.0, 125.0]], 3.0, RED), "");
+        d.add_look(page, &Look::new(Kind::Box, &corners([120.0, 110.0, 60.0, 30.0]), 2.0, RED), "");
+        d.add_look(page, &Look::new(Kind::Arrow, &[[30.0, 150.0], [100.0, 170.0]], 2.0, RED), "");
         let rgba = [255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 255, 0, 255];
         d.add_picture(page, [200.0, 120.0, 40.0, 40.0], &Picture::rgba([2, 2], &rgba), "Signature");
     }
@@ -579,5 +579,162 @@ fn a_signed_file_is_saved_only_after_a_yes() {
     assert!(e.save().is_none() && e.asks());
     (e.asks, e.agreed) = (false, true);
     assert!(e.save().unwrap()(false).is_ok());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// One of each kind that is drawn with a line, on a page of 300 by 400.
+pub fn drawn_marks() -> Draft {
+    let mut d = draft(&four(false));
+    let yellow = [1.0, 0.83, 0.0];
+    let looks = [
+        Look::new(Kind::Ink, &[[30.0, 130.0], [50.0, 120.0], [70.0, 140.0], [100.0, 125.0]], 3.0, RED),
+        Look::new(Kind::Marker, &[[100.0, 285.0], [170.0, 285.0], [240.0, 283.0]], 18.0, yellow),
+        Look::new(Kind::Line, &[[30.0, 150.0], [100.0, 170.0]], 2.0, RED),
+        Look::new(Kind::Arrow, &[[30.0, 180.0], [100.0, 200.0]], 2.0, RED),
+        Look::new(Kind::Box, &corners([120.0, 110.0, 60.0, 30.0]), 2.0, RED),
+        Look::new(Kind::Ellipse, &corners([200.0, 110.0, 60.0, 30.0]), 2.0, RED),
+    ];
+    looks.iter().for_each(|l| d.add_look(3, l, ""));
+    d.add_text(3, [30.0, 70.0], "Written", 14.0, RED);
+    d
+}
+
+fn near(a: &Look, b: &Look) -> bool {
+    let points = |l: &Look| l.lines.concat().concat();
+    let (p, q) = (points(a), points(b));
+    let same = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let colours = a.colour.iter().zip(b.colour).all(|(a, b)| same(*a, b));
+    a.kind == b.kind && same(a.width, b.width) && colours && p.len() == q.len() && p.iter().zip(q).all(|(a, b)| same(*a, b))
+}
+
+#[test]
+fn marks_are_read_as_they_were_drawn_and_drawn_again() {
+    for turn in 0..4 {
+        let mut d = drawn_marks();
+        d.turn_pages(&[3], turn);
+        let before = d.marks(3);
+        let mut back = draft(&written(&d, "drawn.pdf"));
+        let marks = back.marks(3);
+        let kinds = [Kind::Ink, Kind::Marker, Kind::Line, Kind::Arrow, Kind::Box, Kind::Ellipse, Kind::Text];
+        assert_eq!(marks.iter().map(|m| m.kind).collect::<Vec<_>>(), kinds);
+        for (a, b) in before.iter().zip(&marks) {
+            if a.kind == Kind::Text && turn > 0 {
+                // It lies on its side now, and drawn again it would stand up.
+                assert!(a.look.is_none() && b.look.is_none());
+                continue;
+            }
+            let same = a.look.as_ref().zip(b.look.as_ref()).is_some_and(|(a, b)| near(a, b));
+            assert!(same, "{turn}: {a:?} {b:?}");
+        }
+        // The same look again changes no pixel, and another one all of its own.
+        let shown = pictures(&back.write().unwrap());
+        let marks: Vec<_> = marks.into_iter().filter(|m| m.look.is_some()).collect();
+        for m in &marks {
+            back.reshape(3, m.index, m.look.as_ref().unwrap(), &m.text);
+        }
+        assert_eq!(pictures(&back.write().unwrap()), shown);
+        for m in &marks {
+            let look = m.look.clone().unwrap();
+            let [x, y, w, h] = look.frame();
+            let to = Look { colour: [0.0, 0.0, 1.0], width: look.width * 1.5, ..look.fitted([x, y, w, h], [x + 5.0, y, w * 1.2, h]) };
+            back.reshape(3, m.index, &to, &m.text);
+            let now = back.marks(3)[m.index].look.clone().unwrap();
+            assert!((now.width - to.width).abs() < 0.01 && now.colour == to.colour && (now.frame()[0] - x - 5.0).abs() < 0.01, "{now:?}");
+        }
+        assert!(pictures(&written(&back, "redrawn.pdf"))[3] != shown[3]);
+    }
+}
+
+/// A page with one mark, from the text of its dictionary.
+fn with_mark(more: &str) -> Vec<Mark> {
+    let page = format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Annots[<</Type/Annot/Rect[20 20 120 80]{more}>>]>>");
+    draft(&Maker::new(&["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", &page]).write()).marks(0)
+}
+
+#[test]
+fn marks_of_other_programs_are_only_drawn_again_when_nothing_is_lost() {
+    let look = |more: &str| with_mark(more)[0].look.clone();
+    let boxed = look("/Subtype/Square/C[1 0 0]/IC[0 1 0]/BS<</W 4/S/S>>/RD[1 2 3 4]").unwrap();
+    assert_eq!((boxed.width, boxed.fill, boxed.frame()), (4.0, Some([0.0, 1.0, 0.0]), [23.0, 124.0, 92.0, 50.0]));
+    assert!(look("/Subtype/Circle/C[0.5]").is_some());
+    assert_eq!(look("/Subtype/Line/C[1 0 0]/L[20 20 120 80]/LE[/OpenArrow/None]").unwrap().lines, [[[120.0, 120.0], [20.0, 180.0]]]);
+    assert_eq!(with_mark("/Subtype/Ink/IT/InkHighlight/C[1 1 0]/InkList[[20 20 120 80]]")[0].kind, Kind::Marker);
+    for other in [
+        "/Subtype/Square/C[1 0 0]/BS<</W 2/S/D/D[3]>>",
+        "/Subtype/Square/C[1 0 0]/Border[0 0 1[3 3]]",
+        "/Subtype/Square/C[1 0 0]/BE<</S/C/I 1>>",
+        "/Subtype/Square/IC[1 0 0]",
+        "/Subtype/Square/C[1 0 0]/BS<</W 90>>",
+        "/Subtype/Line/C[1 0 0]/L[20 20 120 80]/LE[/None/Diamond]",
+        "/Subtype/Line/C[1 0 0]/L[20 20 120 80]/Cap true",
+        "/Subtype/Line/C[1 0 0]/L[20 20 120]",
+        "/Subtype/Ink/C[1 0 0]/InkList[]",
+        "/Subtype/Ink/C[1 0 0]/InkList[[1 (a)]]",
+        "/Subtype/Highlight/C[1 1 0]/QuadPoints[20 80 120 90 20 20 120 30]",
+        "/Subtype/FreeText/DA(/Helv 12 Tf 0 g)/Contents(A line that this program would not break here)",
+        "/Subtype/Polygon/C[1 0 0]/Vertices[20 20 120 80 50 50]",
+    ] {
+        let marks = with_mark(other);
+        assert!(marks[0].free && marks[0].look.is_none(), "{other}");
+    }
+}
+
+#[test]
+fn a_mark_can_be_copied_and_many_removed() {
+    let mut d = drawn_marks();
+    d.duplicate_mark(3, 4, [16.0, 16.0]);
+    let marks = d.marks(3);
+    let (from, to) = (marks[4].look.as_ref().unwrap().frame(), marks[7].look.as_ref().unwrap().frame());
+    assert!((to[0] - from[0] - 16.0).abs() < 0.01 && (to[1] - from[1] - 16.0).abs() < 0.01 && marks[7].kind == Kind::Box);
+    d.remove_marks(3, &[0, 2, 7]);
+    assert_eq!(d.marks(3).iter().map(|m| m.kind).collect::<Vec<_>>(), [Kind::Marker, Kind::Arrow, Kind::Box, Kind::Ellipse, Kind::Text]);
+}
+
+#[test]
+fn the_bar_changes_the_mark_in_use_or_the_next_one() {
+    use crate::edit::tools::{COLOURS, Marks, SIZE, Tool};
+    let (path, mut body) = editor("bar.pdf", &drawn_marks().write().unwrap());
+    let e = inside(&mut body);
+    e.take(Tool::Highlighter);
+    assert_eq!(e.current().colour, COLOURS[3].1);
+    e.colour(COLOURS[5].1);
+    e.take(Tool::Pen);
+    assert_eq!((e.current().colour, e.current().size), (COLOURS[0].1, SIZE));
+    e.picked = Some((3, 4));
+    // A slider that is dragged is one step to undo.
+    for size in [5.0, 6.0, 7.0] {
+        e.size(size);
+    }
+    e.colour(COLOURS[4].1);
+    assert_eq!((e.past.len(), e.current().size.round(), e.current().colour), (1, 7.0, COLOURS[4].1));
+    assert!((e.draft.marks(3)[4].look.as_ref().unwrap().width - 2.1).abs() < 0.01);
+    e.nudge([1.0, 0.0]);
+    e.nudge([1.0, 0.0]);
+    assert_eq!(e.past.len(), 2);
+    e.undo();
+    e.undo();
+    assert!(!e.unsaved());
+    assert_eq!(e.current().size, SIZE);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_picture_goes_where_it_was_asked_for() {
+    let (path, mut body) = editor("picture.pdf", &four(false));
+    let e = inside(&mut body);
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/dot.png");
+    e.place_picture(file, 3, [100.0, 100.0]);
+    while e.task.is_some() {
+        e.take_made();
+    }
+    let marks = e.draft.marks(3);
+    let [x, y, w, h] = marks[0].area;
+    assert!(marks[0].kind == Kind::Picture && marks[0].text.is_empty() && e.picked == Some((3, 0)));
+    assert!((x + w / 2.0 - 100.0).abs() < 0.01 && (y + h / 2.0 - 100.0).abs() < 0.01, "{:?}", marks[0].area);
+    e.place_picture(path.clone(), 3, [100.0, 100.0]);
+    while e.task.is_some() {
+        e.take_made();
+    }
+    assert!(e.said.as_ref().is_some_and(|s| s.1.contains("can't read")) && e.draft.marks(3).len() == 1);
     std::fs::remove_file(path).unwrap();
 }

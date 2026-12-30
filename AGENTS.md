@@ -59,6 +59,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
+- `src/edit/tools.rs`: the bar of tools that the editors of pictures and PDFs share, with its keys, colours, sizes and `tools/icons.rs`.
 - `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
   `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what
   shows, `work.rs` draws pages on a thread, and `make.rs` makes PDFs from others and from pictures outside macOS.
@@ -66,7 +67,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   a file, `guard.rs` finds what would take too much memory, `words.rs` reads text and links, `draw.rs` makes pixels, `work.rs` has the threads and
   `view.rs` what the panel shows. Both have `make.rs` for conversions and searching.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
-  `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
+  `DRAWZEE` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawzee.
 - `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
   colour profiles, `film.rs` tracks and tags, `document.rs` documents and fonts, `program.rs` Mach-O, ELF and PE, `sums.rs` checksums, and
   `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
@@ -141,11 +142,18 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   `edit/picture.m`. It talks to the app with requests to `abplus-edit://picture/app/…`, which `Inbox::hear` checks.
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
+- Pictures and PDFs are to feel like one editor. A tool that both have goes in `TOOLS` of `tools.rs`, and one that only one of them has in
+  `Marks::own` of its editor. The editor of PDFs follows what drawzee does: a tool stays in use, a new shape is selected, a press beside
+  text only ends it, sizes are thousandths of the width, and a run of changes to one mark is one step to undo.
+- The page of the picture editor has no bar. It says what is in use with `bar/…` and `crop/…`, and the app calls `ab.tool`, `ab.color`,
+  `ab.size` and `ab.act`. Its bar over a selection stays in the page, because on Linux nothing of Rune can be above a page.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
 - The PDF editor writes with Rust of our own, and a view of pages only shows the result. The editor asks the
   `View` of either system only for places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
 - A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and `Read` read
   the new bytes before they replace the file. A file that `file.rs` can't read exactly is refused, never repaired.
+- `Look` in `marks.rs` is all that a mark is made of. `look_of` gives none for a mark with something that `drawn` can't draw, and then it
+  can only be moved, copied and removed. When `drawn` learns something, `look_of` has to let it through, and the tests list what it refuses.
 - Every mark and field gets an appearance, or other programs show nothing. PDFKit draws notes at 24 points whatever their size, and draws
   fields in its own way, so check a change to `forms.rs` in Chrome too.
 - A `PDFView` has no size when it is made, so `pdf_return` waits for one before it goes to a place.

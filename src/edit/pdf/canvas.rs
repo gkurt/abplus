@@ -1,22 +1,29 @@
 //! What is drawn over the pages, and what the mouse does there. The view under it shows the file as it is, and takes no mouse itself.
 
+use std::collections::BTreeSet;
+
 use rune::{
-    Cursor, Drag, El, Family, GesturePhase, Key, KeyEvent, Phase, Shape, TextEdit, TextStyle, Tx, WheelEvent, col, el, row, text, text_input,
+    Cursor, Drag, El, Family, FileDialogOptions, GesturePhase, Key, KeyEvent, Phase, Shape, TextEdit, TextStyle, Tx, WheelEvent, col, el, row, text,
+    text_input,
 };
-use rune_kit::{Button, ButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use super::draft::Draft;
 use super::font::FACE;
 use super::forms::{Control, Field};
-use super::marks::{Area, Colour, Kind, Mark, Point, Sight, around, head};
-use super::{BAR, Editor, SIZES, Tool, on, with};
+use super::marks::{Area, Colour, Kind, Look, Mark, Point, Sight, around, corners, head};
+use super::pages::Picture;
+use super::{Editor, Tool, icons, on, with};
 use crate::State;
+use crate::edit::tools::{BAR, LETTERS};
 use crate::pane::PaneId;
 use crate::pdf::Place;
 use crate::view::Tone;
 
-/// The side of the handle that gives a picture another size.
+/// The side of a handle that gives a mark another size.
 const HANDLE: f64 = 10.0;
+/// The least room between two handles of a side.
+const APART: f64 = 28.0;
 /// How far from a mark a click still counts, in points of the screen.
 const NEAR: f64 = 3.0;
 /// Options that a menu shows.
@@ -28,16 +35,57 @@ const GAP: f64 = 8.0;
 
 /// What the mouse is doing, from when it goes down.
 pub enum Gesture {
-    Text { from: (usize, Point), clicks: u32, tap: Option<usize> },
-    Draw { page: usize, points: Vec<Point> },
-    Move { page: usize, index: usize, area: Area, by: Point },
-    Size { page: usize, index: usize, area: Area, to: Area },
+    Text {
+        from: (usize, Point),
+        clicks: u32,
+        tap: Option<usize>,
+    },
+    Draw {
+        page: usize,
+        points: Vec<Point>,
+    },
+    Move {
+        page: usize,
+        index: usize,
+        area: Area,
+        by: Point,
+    },
+    Size {
+        page: usize,
+        mark: Box<Mark>,
+        grip: Grip,
+        to: Pulled,
+    },
+    /// The marks that go when the mouse is let go.
+    Delete {
+        page: usize,
+        gone: BTreeSet<usize>,
+    },
+    /// A picture is asked for when the mouse is let go.
+    Ask {
+        page: usize,
+        at: Point,
+    },
+}
+
+/// Where a mark is pulled: a side or corner of its frame, with -1 for left and top and 1 for right and bottom, or one end of a line.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Grip {
+    Side(i8, i8),
+    End(usize),
+}
+
+/// What a mark becomes: another area for its picture, or another look.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Pulled {
+    Area(Area),
+    Look(Look),
 }
 
 /// A mark that is drawn here until the view shows it.
 pub enum Drawn {
     Lines(Vec<(usize, Area)>, Kind, Colour),
-    Shape { page: usize, points: Vec<Point>, kind: Kind, width: f64, colour: Colour },
+    Shape { page: usize, look: Look },
 }
 
 pub enum What {
@@ -49,15 +97,25 @@ pub enum What {
 
 /// Text that is being typed on a page.
 pub struct Writing {
-    page: usize,
+    pub page: usize,
     area: Area,
     pub edit: TextEdit,
     what: What,
-    size: f64,
-    colour: Colour,
+    pub size: f64,
+    pub colour: Colour,
+}
+
+/// The width of a highlighter's line, as drawzee has it.
+fn broad(size: f64) -> f64 {
+    (size * 4.0).max(18.0)
 }
 
 impl Writing {
+    /// It becomes a new mark, and so has the colour and size of the next one.
+    pub fn is_new(&self) -> bool {
+        matches!(self.what, What::Text | What::Note)
+    }
+
     pub fn changed(&self) -> bool {
         let was = match &self.what {
             What::Text | What::Note => "",
@@ -65,6 +123,104 @@ impl Writing {
             What::Field(f) => &f.value,
         };
         &*self.edit.text != was
+    }
+}
+
+/// How far a point is from a line through `points`.
+fn away(points: &[Point], at: Point) -> f64 {
+    let to = |a: Point, b: Point| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let t = (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        (a[0] + t * dx - at[0]).hypot(a[1] + t * dy - at[1])
+    };
+    let one = points.first().map_or(f64::INFINITY, |p| to(*p, *p));
+    points.windows(2).map(|w| to(w[0], w[1])).fold(one, f64::min)
+}
+
+impl Mark {
+    /// Whether a point is on the mark. An arrow across a page leaves most of its rectangle free.
+    fn hit(&self, at: Point, slack: f64) -> bool {
+        match &self.look {
+            Some(l) if matches!(l.kind, Kind::Ink | Kind::Marker | Kind::Line | Kind::Arrow) => {
+                l.lines.iter().any(|line| away(line, at) <= l.width / 2.0 + slack)
+            }
+            Some(l) if matches!(l.kind, Kind::Highlight | Kind::Underline | Kind::Strike) => l.lines.iter().any(|q| holds(around(q), at, slack)),
+            _ => holds(self.area, at, slack),
+        }
+    }
+
+    /// Whether a point is inside the mark's line, where a drag selects the text that is there until the mark is in use.
+    fn is_open(&self, at: Point, slack: f64) -> bool {
+        match self.kind {
+            Kind::Highlight | Kind::Underline | Kind::Strike => true,
+            Kind::Box | Kind::Ellipse => {
+                let edge = self.look.as_ref().map_or(1.0, |l| l.width) + slack;
+                let [x, y, w, h] = self.area;
+                self.look.as_ref().is_none_or(|l| l.fill.is_none()) && holds([x + edge, y + edge, w - 2.0 * edge, h - 2.0 * edge], at, 0.0)
+            }
+            _ => false,
+        }
+    }
+
+    /// The area that the handles are on.
+    fn frame(&self) -> Area {
+        self.look.as_ref().map_or(self.area, Look::frame)
+    }
+
+    /// The handles, and where they are. `apart` is the least room between two.
+    fn grips(&self, apart: f64) -> Vec<(Grip, Point)> {
+        let [x, y, w, h] = self.frame();
+        let all = |sides: bool| {
+            let mut out = Vec::new();
+            for (a, b) in [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)] {
+                if (a == 0 && (!sides || w < 2.0 * apart)) || (b == 0 && (!sides || h < 2.0 * apart)) {
+                    continue;
+                }
+                out.push((Grip::Side(a, b), [x + w * f64::from(a + 1) / 2.0, y + h * f64::from(b + 1) / 2.0]));
+            }
+            out
+        };
+        match (&self.look, self.kind) {
+            _ if !self.free => Vec::new(),
+            (_, Kind::Picture) | (Some(_), Kind::Text) => all(false),
+            (Some(_), Kind::Box | Kind::Ellipse | Kind::Ink | Kind::Marker) => all(true),
+            (Some(l), Kind::Line | Kind::Arrow) => l.two().iter().flatten().enumerate().map(|(i, p)| (Grip::End(i), *p)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The mark after one of its handles was pulled. `even` keeps the shape, or holds a line straight.
+    fn pulled(&self, grip: Grip, by: Point, even: bool) -> Pulled {
+        let from = self.frame();
+        let Grip::Side(a, b) = grip else {
+            let Some(mut look) = self.look.clone() else { return Pulled::Area(from) };
+            if let (Grip::End(i), Some(mut ends)) = (grip, look.two()) {
+                ends[i] = [ends[i][0] + by[0], ends[i][1] + by[1]];
+                if even {
+                    ends[i] = straight(ends[1 - i], ends[i], false);
+                }
+                look.lines = vec![ends.to_vec()];
+            }
+            return Pulled::Look(look);
+        };
+        let whole = matches!(self.kind, Kind::Picture | Kind::Text);
+        let least = if whole { 8.0 } else { 1.0 };
+        let (a, b) = (f64::from(a), f64::from(b));
+        let mut size = [(from[2] + a * by[0]).max(least), (from[3] + b * by[1]).max(least)];
+        if whole || (even && a != 0.0 && b != 0.0) {
+            let grown = (size[0] / from[2].max(0.1)).max(size[1] / from[3].max(0.1)).max(least / from[2].min(from[3]).max(0.1));
+            size = [from[2] * grown, from[3] * grown];
+        }
+        let place = |i: usize, side: f64| if side < 0.0 { from[i] + from[i + 2] - size[i] } else { from[i] };
+        let to = [place(0, a), place(1, b), size[0], size[1]];
+        match &self.look {
+            Some(l) if self.kind == Kind::Text => {
+                let width = (l.width * to[3] / from[3].max(0.1)).clamp(3.0, 400.0);
+                Pulled::Look(Look { width, lines: vec![corners(to)], ..l.clone() })
+            }
+            Some(l) => Pulled::Look(l.fitted(from, to)),
+            None => Pulled::Area(to),
+        }
     }
 }
 
@@ -150,9 +306,10 @@ impl Editor {
         Some((page, self.on_page(page, x, y)?))
     }
 
-    fn drag(&mut self, d: &Drag) {
+    /// The answer is a place where a picture is to go.
+    fn drag(&mut self, d: &Drag) -> Option<(usize, Point)> {
         if self.task.is_some() {
-            return;
+            return None;
         }
         match d.phase {
             Phase::Down => self.press(d),
@@ -163,65 +320,126 @@ impl Editor {
             }
             Phase::Up => {
                 self.pull(d);
+                if let Some(Gesture::Ask { page, at }) = self.gesture {
+                    self.gesture = None;
+                    return Some((page, at));
+                }
                 self.release();
             }
         }
+        None
+    }
+
+    /// The points of a page that a line of the chosen size covers, which is the same part of it as of a picture.
+    pub fn unit(&self, page: usize) -> f64 {
+        self.draft.size(page)[0] / 1000.0
+    }
+
+    fn mark_at(&self, page: usize, index: usize) -> Option<Mark> {
+        self.known(page).0.iter().find(|m| m.index == index).cloned()
+    }
+
+    /// The mark in use, with its page.
+    pub fn used(&self) -> Option<(usize, Mark)> {
+        let (page, index) = self.picked.filter(|p| p.0 < self.draft.pages.len())?;
+        Some((page, self.mark_at(page, index)?))
     }
 
     fn press(&mut self, d: &Drag) {
-        self.finish();
-        // Text with letters that can't be written stays open.
+        self.folding = None;
+        // A press beside text that is being written ends that, and does nothing else.
         if self.writing.is_some() {
-            return;
+            return self.finish();
         }
         self.unselect();
+        let used = self.used();
+        let quiet = std::mem::take(&mut self.quiet);
         let was = self.picked.take();
         let Some((page, at)) = self.find(d.x, d.y) else { return };
         let zoom = self.frame(page).map_or(1.0, |f| f.1);
+        let near = NEAR / zoom;
         let known = self.known(page);
-        match self.tool {
-            Tool::Select => {
-                if let Some((p, i)) = was.filter(|w| w.0 == page)
-                    && let Some(m) = known.0.iter().find(|m| m.index == i && m.kind == Kind::Picture && m.free)
-                    && holds([m.area[0] + m.area[2], m.area[1] + m.area[3], 0.0, 0.0], at, HANDLE / zoom)
-                {
-                    self.picked = was;
-                    self.gesture = Some(Gesture::Size { page: p, index: i, area: m.area, to: m.area });
-                    return;
-                }
-                if let Some(f) = known.1.iter().rfind(|f| holds(f.area, at, 0.0)).filter(|_| !self.form.xfa) {
-                    return self.use_field(page, f.clone());
-                }
-                let hit = known.0.iter().rfind(|m| m.free && holds(m.area, at, NEAR / zoom));
-                match hit {
-                    Some(m) if matches!(m.kind, Kind::Highlight | Kind::Underline | Kind::Strike) => {
-                        self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: Some(m.index) });
-                    }
-                    Some(m) => {
-                        self.picked = Some((page, m.index));
-                        if d.clicks == 2 && matches!(m.kind, Kind::Note | Kind::Text) {
-                            return self.reword(page, m.clone());
-                        }
-                        self.gesture = Some(Gesture::Move { page, index: m.index, area: m.area, by: [0.0; 2] });
-                    }
-                    None => self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None }),
-                }
+        // The mark in use answers to every tool that doesn't draw by hand.
+        if !matches!(self.tool, Tool::Mark(Kind::Ink | Kind::Marker) | Tool::Deleter | Tool::Sign)
+            && let Some((_, m)) = used.filter(|u| u.0 == page && u.1.free)
+        {
+            let grips = m.grips(APART / zoom);
+            if let Some((grip, _)) = grips.into_iter().find(|(_, p)| holds([p[0], p[1], 0.0, 0.0], at, HANDLE / zoom)) {
+                self.picked = was;
+                let to = m.pulled(grip, [0.0; 2], false);
+                self.gesture = Some(Gesture::Size { page, mark: Box::new(m), grip, to });
+                return;
             }
+            if m.hit(at, near) && !matches!(m.kind, Kind::Highlight | Kind::Underline | Kind::Strike) {
+                return self.hold(page, m, d.clicks);
+            }
+        }
+        // A tool takes hold of what it makes.
+        let own = |m: &Mark| match self.tool {
+            Tool::Select => true,
+            Tool::Mark(kind @ (Kind::Text | Kind::Note)) => m.kind == kind,
+            Tool::Image => m.kind == Kind::Picture,
+            _ => false,
+        };
+        let field = known.1.iter().rfind(|f| holds(f.area, at, 0.0)).filter(|_| !self.form.xfa && self.tool == Tool::Select);
+        if let Some(f) = field {
+            return self.use_field(page, f.clone());
+        }
+        if let Some(m) = known.0.iter().rfind(|m| m.free && m.hit(at, near) && own(m)).cloned() {
+            if m.is_open(at, near) {
+                self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: Some(m.index) });
+                return;
+            }
+            return self.hold(page, m, d.clicks);
+        }
+        let ended = was.is_some() && !quiet;
+        match self.tool {
+            Tool::Select => self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None }),
             Tool::Mark(Kind::Highlight | Kind::Underline | Kind::Strike) => {
                 self.gesture = Some(Gesture::Text { from: (page, at), clicks: d.clicks, tap: None });
             }
+            // A click beside a mark in use only lets go of it.
+            Tool::Mark(Kind::Note | Kind::Text) | Tool::Image if ended => {}
             Tool::Mark(kind @ (Kind::Note | Kind::Text)) => {
-                let size = SIZES[self.size].2;
+                let size = self.size * LETTERS * self.unit(page);
                 // The pointer is where the text stands, not above it.
                 let at = if kind == Kind::Text { [at[0], (at[1] - size * 0.7).max(0.0)] } else { at };
                 let what = if kind == Kind::Text { What::Text } else { What::Note };
                 let ink = self.ink(kind);
                 self.write(page, [at[0], at[1], 0.0, 0.0], "", what, size, ink);
-                self.tool = Tool::Select;
             }
             Tool::Mark(_) => self.gesture = Some(Gesture::Draw { page, points: vec![at] }),
+            Tool::Image => self.gesture = Some(Gesture::Ask { page, at }),
+            Tool::Deleter => {
+                self.gesture = Some(Gesture::Delete { page, gone: BTreeSet::new() });
+                self.sweep(page, at);
+            }
             Tool::Sign => self.put_signature(page, at),
         }
+    }
+
+    /// Takes hold of a mark, or writes in it with the second click.
+    fn hold(&mut self, page: usize, m: Mark, clicks: u32) {
+        self.picked = Some((page, m.index));
+        if clicks == 2 && matches!(m.kind, Kind::Note | Kind::Text) {
+            return self.reword(page, m);
+        }
+        self.gesture = Some(Gesture::Move { page, index: m.index, area: m.area, by: [0.0; 2] });
+    }
+
+    /// Adds what is at a point to the marks that go.
+    fn sweep(&mut self, page: usize, at: Point) {
+        let near = NEAR / self.frame(page).map_or(1.0, |f| f.1);
+        let hit = self.known(page).0.iter().rfind(|m| m.free && m.hit(at, near)).map(|m| m.index);
+        if let (Some(i), Some(Gesture::Delete { gone, .. })) = (hit, &mut self.gesture) {
+            gone.insert(i);
+        }
+    }
+
+    /// The look of what the tool in use draws through these points.
+    fn look(&self, page: usize, kind: Kind, points: &[Point]) -> Look {
+        let size = if kind == Kind::Marker { broad(self.size) } else { self.size };
+        Look::new(kind, points, size * self.unit(page), self.ink(kind))
     }
 
     fn pull(&mut self, d: &Drag) {
@@ -243,7 +461,7 @@ impl Editor {
                 let Some(mut at) = self.on_page(*page, d.x, d.y) else { return };
                 let tool = self.tool;
                 let Some(Gesture::Draw { points, .. }) = &mut self.gesture else { return };
-                if tool == Tool::Mark(Kind::Ink) {
+                if matches!(tool, Tool::Mark(Kind::Ink | Kind::Marker)) {
                     if points.last().is_some_and(|l| (l[0] - at[0]).hypot(l[1] - at[1]) > 0.7) {
                         points.push(at);
                     }
@@ -251,7 +469,7 @@ impl Editor {
                 }
                 let from = points[0];
                 if shift {
-                    at = straight(from, at, tool == Tool::Mark(Kind::Box));
+                    at = straight(from, at, matches!(tool, Tool::Mark(Kind::Box | Kind::Ellipse)));
                 }
                 points.truncate(1);
                 points.push(at);
@@ -261,21 +479,22 @@ impl Editor {
                 let by = [f64::from(d.dx) / zoom, f64::from(d.dy) / zoom];
                 match &mut self.gesture {
                     Some(Gesture::Move { by: moved, .. }) => *moved = by,
-                    Some(Gesture::Size { area, to, .. }) => {
-                        // The shape stays.
-                        let grown = ((area[2] + by[0]) / area[2]).max((area[3] + by[1]) / area[3]);
-                        let least = 8.0 / area[2].min(area[3]).max(0.1);
-                        *to = [area[0], area[1], area[2] * grown.max(least), area[3] * grown.max(least)];
-                    }
+                    Some(Gesture::Size { mark, grip, to, .. }) => *to = mark.pulled(*grip, by, shift),
                     _ => {}
                 }
             }
+            Some(Gesture::Delete { page, .. }) => {
+                let page = *page;
+                if let Some(at) = self.on_page(page, d.x, d.y) {
+                    self.sweep(page, at);
+                }
+            }
+            Some(Gesture::Ask { .. }) => {}
             None => {}
         }
     }
 
     fn release(&mut self) {
-        let width = SIZES[self.size].1;
         match self.gesture.take() {
             Some(Gesture::Text { from, tap, .. }) => match (self.tool, tap) {
                 (Tool::Mark(kind), _) => self.mark_lines(kind),
@@ -284,28 +503,85 @@ impl Editor {
             },
             Some(Gesture::Draw { page, points }) => {
                 let Tool::Mark(kind) = self.tool else { return };
-                let far = points.last().is_some_and(|l| (l[0] - points[0][0]).hypot(l[1] - points[0][1]) > 2.0);
-                if kind != Kind::Ink && !far {
+                let far = points.iter().any(|p| (p[0] - points[0][0]).hypot(p[1] - points[0][1]) > 2.0);
+                if !far {
                     return;
                 }
-                let (area, ink) = (around(&points), self.ink(kind));
-                self.change(|d| match kind {
-                    Kind::Ink => d.add_ink(page, &points, width, ink),
-                    Kind::Box => d.add_box(page, area, width, ink),
-                    _ => d.add_arrow(page, points[0], points[1], width, ink),
-                });
-                self.fresh.push((self.mark, Drawn::Shape { page, points, kind, width, colour: ink }));
+                let points = if matches!(kind, Kind::Box | Kind::Ellipse) { corners(around(&points)) } else { points };
+                let look = self.look(page, kind, &points);
+                self.change(|d| d.add_look(page, &look, ""));
+                // Drawing by hand is a run of lines, so none of them is taken hold of.
+                if !matches!(kind, Kind::Ink | Kind::Marker) {
+                    self.pick_last(page);
+                }
+                self.fresh.push((self.mark, Drawn::Shape { page, look }));
             }
             Some(Gesture::Move { page, index, by, .. }) if by[0].hypot(by[1]) > 0.5 => {
                 self.change(|d| d.move_mark(page, index, by));
                 self.picked = Some((page, index));
             }
-            Some(Gesture::Size { page, index, area, to }) if area != to => {
-                self.change(|d| d.size_mark(page, index, to));
-                self.picked = Some((page, index));
+            Some(Gesture::Size { page, mark, grip, to }) if to != mark.pulled(grip, [0.0; 2], false) => {
+                self.change(|d| match &to {
+                    Pulled::Area(area) => d.size_mark(page, mark.index, *area),
+                    Pulled::Look(look) => d.reshape(page, mark.index, look, &mark.text),
+                });
+                self.picked = Some((page, mark.index));
+            }
+            Some(Gesture::Delete { page, gone }) if !gone.is_empty() => {
+                let gone: Vec<usize> = gone.into_iter().collect();
+                self.change(|d| d.remove_marks(page, &gone));
             }
             _ => {}
         }
+    }
+
+    /// Takes hold of the mark that was just added.
+    pub fn pick_last(&mut self, page: usize) {
+        self.picked = self.known(page).0.last().map(|m| (page, m.index));
+    }
+
+    pub fn duplicate_picked(&mut self) {
+        let Some((page, index)) = self.picked else { return };
+        let by = 12.0 * self.unit(page);
+        self.change(|d| d.duplicate_mark(page, index, [by, by]));
+        self.pick_last(page);
+    }
+
+    /// Moves the mark in use by thousandths of the page's width. A run of keys is one step to undo.
+    pub fn nudge(&mut self, by: Point) {
+        let Some((page, m)) = self.used().filter(|u| u.1.free) else { return };
+        let by = by.map(|n| n * self.unit(page));
+        self.fold((page, m.index, "nudge"), |d| d.move_mark(page, m.index, by));
+    }
+
+    /// Gives the mark in use another colour or size. Text and fields have sizes of letters.
+    pub fn restyle(&mut self, change: impl Fn(&mut Look, f64)) -> bool {
+        let Some((page, m)) = self.used().filter(|u| u.1.free) else { return false };
+        let Some(mut look) = m.look.clone() else { return false };
+        change(&mut look, self.unit(page));
+        if Some(&look) != m.look.as_ref() {
+            self.fold((page, m.index, "style"), |d| d.reshape(page, m.index, &look, &m.text));
+        }
+        true
+    }
+
+    /// Asks for a picture, and puts it at a point.
+    fn ask_picture(id: PaneId, (page, at): (usize, Point), tx: &mut Tx) {
+        let options = FileDialogOptions { title: "Choose a picture".into(), ..Default::default() };
+        tx.open_file(options, move |s: &mut State, result, _| {
+            if let Ok(Some(file)) = result {
+                on(s, id, |e| e.place_picture(file, page, at));
+            }
+        });
+    }
+
+    /// The picture is as large as it says, but not larger than half of the page.
+    pub fn put_picture(d: &mut Draft, page: usize, [x, y]: Point, picture: &Picture) {
+        let [w, h] = d.size(page);
+        let size = picture.size.map(|n| f64::from(n.max(1)) * 0.75);
+        let by = (w / 2.0 / size[0]).min(h / 2.0 / size[1]).min(1.0);
+        let [wide, tall] = size.map(|n| n * by);
+        d.add_picture(page, [(x - wide / 2.0).clamp(0.0, w - wide), (y - tall / 2.0).clamp(0.0, h - tall), wide, tall], picture, "");
     }
 
     /// Marks the text that is selected.
@@ -332,7 +608,7 @@ impl Editor {
         }
     }
 
-    fn reword(&mut self, page: usize, mark: Mark) {
+    pub fn reword(&mut self, page: usize, mark: Mark) {
         let (size, ink) = self.draft.style(page, mark.index);
         let words = mark.text.clone();
         self.write(page, mark.area, &words, What::Mark(mark), size, ink);
@@ -370,6 +646,12 @@ impl Editor {
             What::Mark(m) => d.reword(page, m, &words),
             What::Field(f) => d.fill(f, &words),
         });
+        match &w.what {
+            What::Text | What::Note => self.pick_last(page),
+            What::Mark(m) if !words.trim().is_empty() || m.kind == Kind::Note => self.picked = Some((page, m.index)),
+            _ => return,
+        }
+        self.quiet = true;
     }
 
     fn use_field(&mut self, page: usize, field: Field) {
@@ -437,9 +719,9 @@ impl Editor {
                 picture.iter().fold(sheet, |s, p| s.pixels(p))
             }));
         }
-        let shape = self.paint(k);
+        let shape = self.paint();
         let cursor = match self.tool {
-            Tool::Select => Cursor::Default,
+            Tool::Select | Tool::Deleter => Cursor::Default,
             Tool::Mark(Kind::Highlight | Kind::Underline | Kind::Strike | Kind::Text) => Cursor::Text,
             _ => Cursor::Crosshair,
         };
@@ -455,7 +737,9 @@ impl Editor {
                     let w = s.window_of(tx.window_key());
                     s.use_pane(w, id);
                 }
-                on(s, id, |e| e.drag(d));
+                if let Some(place) = s.body_mut::<Editor>(id).and_then(|e| e.drag(d)) {
+                    Editor::ask_picture(id, place, tx);
+                }
             })
             .on_wheel(move |s: &mut State, ev: WheelEvent, _| {
                 on(s, id, |e| e.scroll(f64::from(ev.dx), f64::from(ev.dy), !ev.precise));
@@ -485,21 +769,21 @@ impl Editor {
     }
 
     /// Marks that are being made, the fields of a form, and the frame around the mark in use.
-    fn paint(&self, k: &Kit) -> Shape {
+    fn paint(&self) -> Shape {
         let mut s = Shape::new();
         let accent = rune::Color::srgb(0x2f7bf6);
         for (page, p, zoom) in self.frames() {
-            let to = |a: Area| [p.x + a[0] * zoom, p.y + a[1] * zoom, a[2] * zoom, a[3] * zoom];
+            let to_window = |a: Area| [p.x + a[0] * zoom, p.y + a[1] * zoom, a[2] * zoom, a[3] * zoom];
             let known = self.known(page);
             if !self.form.xfa {
                 for f in known.1.iter().filter(|f| !f.locked && f.control != Control::Other) {
-                    s = s.rect(over(to(f.area)), accent.alpha(0.1));
+                    s = s.rect(over(to_window(f.area)), accent.alpha(0.1));
                 }
             }
             for (_, drawn) in &self.fresh {
                 s = match drawn {
                     Drawn::Lines(lines, kind, ink) => lines.iter().filter(|l| l.0 == page).fold(s, |s, l| {
-                        let [x, y, w, h] = to(l.1);
+                        let [x, y, w, h] = to_window(l.1);
                         let line = |at: f64| over([x, y + h * at, w, (h * 0.07).max(1.0)]);
                         match kind {
                             Kind::Highlight => s.rect(over([x, y, w, h]), colour(*ink).alpha(0.4)),
@@ -507,33 +791,59 @@ impl Editor {
                             _ => s.rect(line(0.53), colour(*ink)),
                         }
                     }),
-                    Drawn::Shape { page: at, points, kind, width, colour: ink } if *at == page => draw(s, points, *kind, *width, *ink, (p, zoom)),
+                    Drawn::Shape { page: at, look } if *at == page => draw(s, look, (p, zoom)),
                     Drawn::Shape { .. } => s,
                 };
             }
             match &self.gesture {
                 Some(Gesture::Draw { page: at, points }) if *at == page => {
                     if let Tool::Mark(kind) = self.tool {
-                        s = draw(s, points, kind, SIZES[self.size].1, self.ink(kind), (p, zoom));
+                        s = draw(s, &self.look(page, kind, points), (p, zoom));
                     }
                 }
                 Some(Gesture::Move { page: at, area, by, .. }) if *at == page => {
-                    s = outline(s, to([area[0] + by[0], area[1] + by[1], area[2], area[3]]), 1.5, accent);
+                    s = outline(s, to_window([area[0] + by[0], area[1] + by[1], area[2], area[3]]), 1.5, accent);
                     continue;
                 }
-                Some(Gesture::Size { page: at, to: area, .. }) if *at == page => {
-                    s = outline(s, to(*area), 1.5, accent);
+                Some(Gesture::Size { page: at, to, .. }) if *at == page => {
+                    s = match to {
+                        Pulled::Area(area) => outline(s, to_window(*area), 1.5, accent),
+                        Pulled::Look(l) if matches!(l.kind, Kind::Text | Kind::Line | Kind::Arrow) => {
+                            let s = if l.kind == Kind::Text { outline(s, to_window(l.frame()), 1.5, accent) } else { s };
+                            draw(s, l, (p, zoom))
+                        }
+                        Pulled::Look(l) => outline(draw(s, l, (p, zoom)), to_window(l.frame()), 1.0, accent),
+                    };
                     continue;
+                }
+                Some(Gesture::Delete { page: at, gone }) if *at == page => {
+                    let red = rune::Color::srgb(0xe5484d);
+                    for m in known.0.iter().filter(|m| gone.contains(&m.index)) {
+                        s = outline(s.rect(over(to_window(m.area)), red.alpha(0.2)), to_window(m.area), 1.0, red);
+                    }
                 }
                 _ => {}
             }
-            if let Some(m) = self.picked.filter(|m| m.0 == page).and_then(|(_, i)| known.0.iter().find(|m| m.index == i)) {
-                let [x, y, w, h] = to(m.area);
-                s = outline(s, [x - 2.0, y - 2.0, w + 4.0, h + 4.0], 1.5, accent);
-                if m.kind == Kind::Picture {
-                    let side = HANDLE as f32;
-                    let corner = [(x + w) as f32 - side / 2.0, (y + h) as f32 - side / 2.0, side, side];
-                    s = s.rounded_rect(corner, 2.0, k.c.page).rounded_rect([corner[0] + 1.5, corner[1] + 1.5, side - 3.0, side - 3.0], 1.0, accent);
+            // While it is written in, the mark has no frame.
+            let used = self.picked.filter(|m| m.0 == page && self.writing.is_none());
+            if let Some(m) = used.and_then(|(_, i)| known.0.iter().find(|m| m.index == i)) {
+                let grips = m.grips(APART / zoom);
+                if !matches!(m.kind, Kind::Line | Kind::Arrow) || grips.is_empty() {
+                    let [x, y, w, h] = to_window(if grips.is_empty() { m.area } else { m.frame() });
+                    // Beside its line, which would be hard to see under it.
+                    let line = m.look.as_ref().filter(|l| l.kind != Kind::Text).map_or(0.0, |l| l.width / 2.0 * zoom);
+                    let out = line + if grips.is_empty() { 2.0 } else { 1.0 };
+                    s = outline(s, [x - out, y - out, w + 2.0 * out, h + 2.0 * out], 1.5, accent);
+                }
+                let side = HANDLE as f32;
+                for (_, at) in grips {
+                    let [x, y, _, _] = over(to_window([at[0], at[1], 0.0, 0.0]));
+                    let knob = [x - side / 2.0, y - side / 2.0, side, side];
+                    s = s.rounded_rect(knob, side / 2.0, accent).rounded_rect(
+                        [knob[0] + 1.5, knob[1] + 1.5, side - 3.0, side - 3.0],
+                        side / 2.0 - 1.5,
+                        rune::Color::WHITE,
+                    );
                 }
             }
         }
@@ -546,19 +856,22 @@ impl Editor {
         let (p, zoom) = self.frame(page)?;
         let known = self.known(page);
         let mark = known.0.iter().find(|m| m.index == index)?.clone();
+        let button =
+            |icon: &'static rune::Icon, name: &str, key: &str| IconButton::new(icon).variant(IconButtonVariant::Ghost).help(name).shortcut(key);
         let mut bar = row().gap(2.0).center_y();
         if matches!(mark.kind, Kind::Note | Kind::Text) {
             let words = mark.clone();
-            let edit = Button::new("Edit").variant(ButtonVariant::Ghost).on_press(with(id, move |e| e.reword(page, words.clone())));
+            let edit = button(&icons::WRITE, "Edit text", "enter").on_press(with(id, move |e| e.reword(page, words.clone())));
             bar = bar.child(edit.build(k).key("mark-edit"));
         }
-        let remove = Button::new("Remove").variant(ButtonVariant::Ghost).shortcut("backspace").on_press(with(id, Editor::remove_picked));
-        bar = bar.child(remove.build(k).key("mark-remove"));
+        let copy = button(&icons::COPY, "Duplicate", "mod+d").on_press(with(id, Editor::duplicate_picked));
+        let remove = button(&icons::BIN, "Delete", "backspace").on_press(with(id, Editor::remove_picked));
+        bar = bar.child(copy.build(k).key("mark-copy")).child(remove.build(k).key("mark-remove"));
         let says = mark.kind != Kind::Text && !mark.text.is_empty();
         let words = says.then(|| text(mark.text.clone()).font(k.ty.text_small).color(k.c.text_base).wrap().max_lines(8).px(8.0).pt(6.0).w_full());
-        let high = if says { 76.0 } else { 40.0 };
+        let high = if says { 84.0 } else { 50.0 };
         let (x, y) = (p.x + mark.area[0] * zoom, p.y + mark.area[1] * zoom);
-        let top = if y - high > f64::from(BAR) { y - high } else { y + mark.area[3] * zoom + 8.0 };
+        let top = if y - high > f64::from(BAR) { y - high } else { y + mark.area[3] * zoom + 10.0 };
         let x = x.min(f64::from(self.area[2]) - 200.0).max(4.0);
         let card = col().key("mark-bar").absolute(x as f32, top as f32).max_w(CARD).fill(k.c.surface_raised).border(1.0, k.c.border_base).radius(8.0);
         Some(card.padding(3.0).children(words).child(bar))
@@ -629,25 +942,26 @@ fn straight(from: Point, to: Point, square: bool) -> Point {
     [from[0] + long * angle.cos(), from[1] + long * angle.sin()]
 }
 
-fn draw(s: Shape, points: &[Point], kind: Kind, width: f64, ink: Colour, (p, zoom): (Place, f64)) -> Shape {
+fn draw(s: Shape, look: &Look, (p, zoom): (Place, f64)) -> Shape {
     let at = |q: &Point| [(p.x + q[0] * zoom) as f32, (p.y + q[1] * zoom) as f32];
-    let (thick, ink) = ((width * zoom) as f32, colour(ink));
-    match (kind, points) {
-        (Kind::Box, [a, b]) => outline(
-            s,
-            over([p.x + a[0].min(b[0]) * zoom, p.y + a[1].min(b[1]) * zoom, (a[0] - b[0]).abs() * zoom, (a[1] - b[1]).abs() * zoom]).map(f64::from),
-            thick,
-            ink,
-        ),
-        (Kind::Arrow, [a, b]) => {
-            let [c, d] = head(*a, *b, width);
-            s.stroke(vec![at(a), at(b)], thick, ink).stroke(vec![at(&c), at(b), at(&d)], thick, ink)
+    let line = |points: &[Point]| points.iter().map(at).collect::<Vec<_>>();
+    let ink = colour(look.colour);
+    let (thick, ink) = ((look.width * zoom) as f32, if look.kind == Kind::Marker { ink.alpha(0.5) } else { ink });
+    let [x, y, w, h] = look.frame();
+    match look.kind {
+        Kind::Box => s.stroke(line(&[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]), thick, ink),
+        Kind::Ellipse => {
+            let round = (0..=64).map(|i| f64::from(i) / 64.0 * std::f64::consts::TAU);
+            let points: Vec<Point> = round.map(|a| [x + w / 2.0 * (1.0 + a.cos()), y + h / 2.0 * (1.0 + a.sin())]).collect();
+            s.stroke(line(&points), thick, ink)
         }
-        (Kind::Ink, [one]) => {
-            let [x, y] = at(one);
-            s.rounded_rect([x - thick / 2.0, y - thick / 2.0, thick, thick], thick / 2.0, ink)
+        Kind::Line => s.stroke(line(&look.lines.concat()), thick, ink),
+        Kind::Arrow => {
+            let Some([a, b]) = look.two() else { return s };
+            let [c, d] = head(a, b, look.width);
+            s.stroke(line(&[a, b]), thick, ink).stroke(line(&[c, b, d]), thick, ink)
         }
-        (Kind::Ink, all) => s.stroke(all.iter().map(at).collect::<Vec<_>>(), thick, ink),
+        Kind::Ink | Kind::Marker => look.lines.iter().fold(s, |s, l| s.stroke(line(l), thick, ink)),
         _ => s,
     }
 }

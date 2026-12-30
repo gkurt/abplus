@@ -80,6 +80,9 @@ export class Picture {
     this.original = original;
     this.stage = this.make(null, null, original.width, original.height, original.width / PAGE, 0, 0);
     this.stage.base = original;
+    // What the editor of PDFs starts with, too.
+    this.stage.drawing.controller.setTool('select');
+    this.stage.drawing.controller.setStyle({ highlight: '#FFD40080', font: 'sans' });
     this.first = this.state();
   }
 

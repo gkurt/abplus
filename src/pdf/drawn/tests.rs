@@ -153,6 +153,13 @@ fn pages_look_as_macos_draws_them() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn marks_look_as_in_pdfkit() {
+    let bytes = crate::edit::pdf::tests::drawn_marks().write().unwrap();
+    looks_as_in_pdfkit("marks", &bytes, 3.0);
+}
+
+#[test]
 fn a_highlight_darkens_the_text_under_it() {
     use crate::edit::pdf::{marks::Kind, tests::draft};
     let mut d = draft(&four(true));
