@@ -33,17 +33,18 @@ On other distributions AB+ needs Vulkan with a driver (Mesa has one that works w
 `libxkbcommon-x11`, and `xdg-utils` and `shared-mime-info`. The window for picking files comes from `xdg-desktop-portal`, which desktops have.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: PDFs, old documents (.doc, .rtf and .odt), 3D models, fonts, and HEIC, TIFF and other
-pictures that macOS reads. Videos and most sound don't play. The picture editor, "Open in", copying files to the clipboard,
-the Trash and small pictures in folders are missing too, and so are conversions that go through any of these. Tables, data, logs, code, Markdown,
-PDFs and their editor, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
+bytes, with a note that says so: 3D models and fonts. Conversions that go through them are missing too. The rest is there, with these differences:
 
-PDFs are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some of a page can't be drawn,
-such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much memory, has a message in its place. PDFs with a
-password don't open. A PDF becomes PNG pictures, text or RTF there, and the text in scanned pages can't be recognized.
-
-web pages, mail, books, notebooks, slides, Word documents, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing
-text, cells and bytes are there. Pages and documents also become PDFs.
+- **PDFs** are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some
+  of a page can't be drawn, such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much
+  memory, has a message in its place. PDFs with a password don't open, and the text in scanned pages can't be recognized.
+- **Video and sound** play on Linux through GStreamer, in the packages `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
+  `gstreamer1.0-libav` on Debian and Ubuntu. When a codec needs another package, a message names both. On Windows Media Foundation plays
+  them, and sound shows without its waveform. Converting them needs `ffmpeg`, and only types that it has an encoder for are offered.
+- **Pictures** are read and written by AB+ itself. HEIC and AVIF need `libheif` on Linux, in the packages `libheif1`, `libheif-plugin-libde265`
+  and `libheif-plugin-dav1d`, and `libheif-plugin-x265` and `libheif-plugin-aomenc` to write them. They don't open on Windows. JPEG 2000
+  is read but not written.
+- **`.doc`, RTF and `.odt`** files are read by AB+ itself, so they convert to each other, to Word and to text without another program.
 
 Pages, mail, books, notebooks and documents are shown by a part of the system. On Linux that is WebKitGTK, with bubblewrap and
 xdg-dbus-proxy to shut the pages in. AB+ starts without them, and a page then says what is missing:
@@ -95,7 +96,7 @@ windows/package.sh        # the same as a ZIP file, in dist/
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Log | Logs with times or levels, also with terminal colours, JSON lines and web server logs. What is in a file counts, so `.txt`, `.out`, `app.log.2026-12-29` and names with no ending work too |
 | Pages | PDF |
-| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and through macOS HEIC, AVIF, TIFF, Photoshop, ICNS |
+| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, HEIC, AVIF, TIFF, Photoshop, JPEG 2000, JPEG XL, ICNS |
 | Notebook | Jupyter (`.ipynb`) |
 | Book | EPUB, unless it is protected |
 | 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
@@ -104,7 +105,7 @@ windows/package.sh        # the same as a ZIP file, in dist/
 | The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted, also in a `.txt` file or a `README`), any text file, and the text of Word, RTF and OpenDocument files |
-| Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
+| Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that the system plays. See [below](#video-and-sound) for the codecs |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
 
@@ -156,7 +157,7 @@ with their title. Animations are left out. `.ppt` and `.odp` files are drawn mor
 a PNG or JPEG picture of it, and numbered lists in `.ppt` files have bullets.
 
 A Word document is one long sheet for each section, with a dashed line at a page break. Its header comes once at the top,
-and notes and footer at the end. `.doc`, RTF and `.odt` files are read by macOS, which leaves out pictures and page headers.
+and notes and footer at the end. `.doc`, RTF and `.odt` files are shown more simply, without pictures and page headers.
 Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never run code or load anything from outside the
 file, and their links open in the browser.
 
@@ -440,6 +441,8 @@ it takes for video.
 
 ## Video and sound
 
+This is about macOS. On Linux what plays depends on the plugins of GStreamer, and VP8 plays like the rest.
+
 macOS decodes everything, and AB+ reads the containers that it can't. For MKV, WebM and AVI these codecs play:
 
 - Video: H.264, HEVC, VP9, AV1 (on Macs that have a decoder for it), MPEG-4 without B-frames, MPEG-1, MPEG-2, ProRes, Motion JPEG and DV
@@ -603,7 +606,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
   as a flat list of keys and values (`src/data.rs` draws it), `parquet*.blood` read Parquet files page by page,
   `office*.blood` turn Word and PowerPoint files into HTML (`src/office.rs` shows it), and so do `odp.blood` and `ppt.blood`,
-  `xls.blood` and `ods.blood` read spreadsheets, and `ole.blood` the container of `.xls` and `.ppt`,
+  `xls.blood` and `ods.blood` read spreadsheets, and `ole.blood` the container of `.xls`, `.ppt` and `.doc`,
   `matroska.blood` and `avi.blood` find the frames of a film, `movie.blood` lists them as an MP4 for macOS,
   `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
@@ -615,6 +618,8 @@ Only the releases on GitHub update themselves, and only in the Applications fold
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
+- `src/media/gst.rs` asks GStreamer about a film, `src/picture/plain.rs` and the files beside it read and write pictures, and `src/office/plain.rs`
+  reads old documents, all of them where macOS's frameworks are missing.
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.

@@ -28,10 +28,22 @@ rune-text-fonts = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", default-features = false, features = ["in-app", "net", "ed25519"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+# Old documents in the encodings of Windows, which textutil reads on macOS.
+encoding_rs = "0.8"
+# Pictures, which ImageIO reads and writes on macOS.
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
+jpeg-encoder = "0.7"
+jxl-oxide = { version = "0.12", default-features = false }
+moxcms = "0.8"
+rune-codecs = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 # Draws the pages of PDFs.
 hayro = "0.10"
 rune-unicode = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+rune-jpeg = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+rune-webp = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+tiff = { version = "0.11", default-features = false, features = ["deflate", "fax", "jpeg", "lzw"] }
+weezl = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }

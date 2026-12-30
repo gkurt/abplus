@@ -44,6 +44,8 @@ unsafe extern "C" {
     fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn ev_brotli(bytes: *const u8, length: usize) -> u64;
+    #[cfg(not(target_os = "macos"))]
+    fn ev_stream(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
     fn ev_office_size(doc: u64) -> u64;
     fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
     fn blood_last_trap_code() -> i32;
@@ -569,6 +571,14 @@ impl Office {
     }
 }
 
+/// One of the streams in an old Office file, or nothing when it has none of this name.
+#[cfg(not(target_os = "macos"))]
+pub fn stream(file: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    let handle = unsafe { ev_stream(file.as_ptr(), file.len(), name.as_ptr(), name.len()) };
+    trapped()?;
+    take_bytes(handle)
+}
+
 /// The error of the last call on this thread, if it stopped early.
 fn trapped() -> Result<(), String> {
     unsafe {
@@ -634,6 +644,7 @@ pub struct Movie {
     pub size: u64,
     /// The sound's.
     pub rate: u32,
+    #[cfg_attr(target_os = "linux", expect(dead_code, reason = "GStreamer says it there"))]
     pub channels: u32,
     /// Of the kind `.mov`, not `.mp4`.
     pub quicktime: bool,
@@ -643,6 +654,7 @@ pub struct Movie {
     /// What to say about a file that plays.
     pub note: String,
     /// The number of the track with the sound, or 0.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub heard: u64,
 }
 
@@ -953,6 +965,11 @@ mod tests {
             ("notes.md", Markdown),
             ("dot.tiff", ForeignImage),
             ("dot.heic", ForeignImage),
+            ("dot.avif", ForeignImage),
+            ("dot.icns", ForeignImage),
+            ("dot.jp2", ForeignImage),
+            ("dot.jxl", ForeignImage),
+            ("dot.psd", ForeignImage),
             ("letter.docx", ForeignText),
             ("letter.rtf", ForeignText),
             ("raw.bin", Text),

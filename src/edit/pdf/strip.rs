@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(file_name(&write_parts(&draft, &path, &parts[..1], &stop).unwrap()[0]), "four page 1 2.pdf");
         insert(&mut draft, &made[1], 1).unwrap();
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
-        for name in ["dot.png", "dot.heic", "page.pdf"].into_iter().filter(|n| crate::picture::WORKS || n.ends_with("pdf")) {
+        for name in ["dot.png", "dot.heic", "page.pdf"] {
             insert(&mut draft, &samples.join(name), 0).unwrap();
         }
         assert!(draft.pages.len() >= 8);

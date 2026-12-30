@@ -47,12 +47,12 @@ Priority: optional
 Homepage: https://github.com/gkurt/abplus
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $needs, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, shared-mime-info, xdg-utils
-Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, libarchive-tools, git
-Suggests: libpulse0
+Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, libarchive-tools, git, libwebkit2gtk-4.1-0, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, libheif1, libheif-plugin-libde265, libheif-plugin-dav1d, ffmpeg
+Suggests: libpulse0, libheif-plugin-x265, libheif-plugin-aomenc
 Description: Opens any file and shows what is in it
- AB+ shows tables, data, logs, code, Markdown, pictures, archives, Git
- repositories and the bytes of everything else. It converts, compares and
- edits files, and searches in them.
+ AB+ shows tables, data, logs, code, documents, PDFs, web pages, pictures,
+ videos, archives, Git repositories and the bytes of everything else. It
+ converts, compares and edits files, and searches in them.
 CONTROL
 (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 deb=dist/abplus_${version}_$arch.deb

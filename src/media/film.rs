@@ -37,6 +37,9 @@ pub struct Track {
     pub kind: Kind,
     /// The name of its codec for people.
     pub codec: String,
+    /// Its four characters in an MP4 file, or 0.
+    #[cfg(windows)]
+    pub code: u32,
     pub words: Words,
     /// A code such as `eng`, `en` or `pt-BR`, or nothing.
     pub language: String,
@@ -65,6 +68,8 @@ impl Track {
             id,
             kind,
             codec: String::new(),
+            #[cfg(windows)]
+            code: 0,
             words: Words::Unknown,
             language: String::new(),
             name: String::new(),
@@ -409,6 +414,10 @@ fn about(file: &[u8], t: &Trak) -> Track {
     let mut out = Track::new(t.id, kind);
     let entry = inside(file, t.table.clone(), &[b"stsd"]).and_then(|r| boxes(file, r.start + 8..r.end.max(r.start + 8)).next());
     let (code, body) = entry.map_or((*b"    ", 0..0), |(code, _, body)| (code, body));
+    #[cfg(windows)]
+    if !matches!(kind, Kind::Text | Kind::Other) {
+        out.code = u32::from_be_bytes(code);
+    }
     (out.codec, out.words) = match &code {
         b"tx3g" | b"text" => ("Timed text".into(), Words::Timed),
         b"wvtt" => ("WebVTT".into(), Words::Vtt),
@@ -527,10 +536,42 @@ fn mp4_text(file: &[u8], id: u64) -> Option<Vec<Line>> {
     Some(samples(file, all.iter().find(|t| t.id == id)?, scale))
 }
 
-/// An MP4 file in which every sound but one is marked as free space, so that any player takes that one.
+/// The elements of Matroska in `file[within]`: their names, where they start, and where their content is.
+fn elements(file: &[u8], within: Range<usize>) -> impl Iterator<Item = (u64, usize, Range<usize>)> {
+    let mut at = within.start;
+    std::iter::from_fn(move || {
+        let wide = |at: usize| file.get(at).map(|b| b.leading_zeros() as usize + 1).filter(|n| *n <= 8);
+        let (start, name) = (at, wide(at)?);
+        let size = wide(at + name)?;
+        let all = u64::MAX >> (64 - 7 * size);
+        let long = number(file, at + name, size)? & all;
+        let from = at + name + size;
+        // All ones mean that it isn't known.
+        let end = if long == all { within.end } else { from.checked_add(usize::try_from(long).ok()?)?.min(within.end) };
+        if from > end {
+            return None;
+        }
+        at = end;
+        Some((number(file, start, name)?, start, from..end))
+    })
+}
+
+/// Where each track of a Matroska file is described, its number and its type.
+fn matroska_tracks(file: &[u8]) -> Vec<(usize, u64, u64)> {
+    let find = |within, name| elements(file, within).take(MOST).find(|e| e.0 == name).map(|e| e.2);
+    let tracks = find(0..file.len(), 0x1853_8067).and_then(|segment| find(segment, 0x1654_ae6b));
+    let one = |(name, at, r): (u64, usize, Range<usize>)| {
+        let value = |name| find(r.clone(), name).and_then(|v| number(file, v.start, v.len().min(8)));
+        (name == 0xae).then(|| Some((at, value(0xd7)?, value(0x83)?))).flatten()
+    };
+    tracks.map(|t| elements(file, t).take(1000).filter_map(one).collect()).unwrap_or_default()
+}
+
+/// An MP4 or Matroska file in which every sound but one is marked as free space, so that any player takes that one.
 pub struct OneSound {
     doc: Arc<Doc>,
-    quicktime: bool,
+    /// Its type and ending.
+    mime: (&'static str, &'static str),
     /// Bytes that differ from the file's.
     changes: Vec<(usize, u8)>,
 }
@@ -539,6 +580,13 @@ impl OneSound {
     pub fn new(doc: Arc<Doc>, sound: u64) -> Option<OneSound> {
         let file = doc.file();
         let mut changes = Vec::new();
+        if is_matroska(file) {
+            // An element of the kind `Void` has a name of one byte too.
+            let all: Vec<_> = matroska_tracks(file).into_iter().filter(|t| t.2 == 2).collect();
+            all.iter().find(|t| t.1 == sound)?;
+            changes.extend(all.iter().filter(|t| t.1 != sound).map(|t| (t.0, 0xec)));
+            return Some(OneSound { doc, mime: ("video/x-matroska", "mkv"), changes });
+        }
         let all = traks(file, moov(file)?);
         all.iter().find(|t| t.id == sound && &t.kind == b"soun")?;
         for t in all.iter().filter(|t| &t.kind == b"soun") {
@@ -550,7 +598,8 @@ impl OneSound {
             let flags = inside(file, t.all.clone(), &[b"tkhd"])?.start + 3;
             changes.push((flags, file.get(flags)? | 1));
         }
-        Some(OneSound { quicktime: file.get(8..12) == Some(b"qt  "), doc, changes })
+        let mime = if file.get(8..12) == Some(b"qt  ") { ("video/quicktime", "mov") } else { ("video/mp4", "mp4") };
+        Some(OneSound { doc, mime, changes })
     }
 }
 
@@ -560,11 +609,11 @@ impl ByteStream for OneSound {
     }
 
     fn mime(&self) -> &str {
-        if self.quicktime { "video/quicktime" } else { "video/mp4" }
+        self.mime.0
     }
 
     fn ext(&self) -> &str {
-        if self.quicktime { "mov" } else { "mp4" }
+        self.mime.1
     }
 
     fn read_at(&self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
@@ -695,7 +744,6 @@ mod tests {
     }
 
     /// The first sound is silent and the second is a tone, so how loud a file is says which one plays.
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     #[test]
     fn another_sound_can_be_heard() {
         let loudest = |name: &str, bytes: &[u8]| {
@@ -731,6 +779,19 @@ mod tests {
             movie.copy(0, &mut all);
             assert_eq!(loudest("one.mov", &all) > 0.05, loud, "mkv {id}");
         }
+        let doc = open("tracks.mkv");
+        for (id, loud) in [(2, false), (3, true)] {
+            let one = OneSound::new(doc.clone(), id).unwrap();
+            let mut all = vec![0; one.len() as usize];
+            one.read_at(0, &mut all).unwrap();
+            let left: Vec<u64> = Film::read(&all).of(Kind::Sound).map(|t| t.id).collect();
+            assert_eq!(left, [id]);
+            // AVFoundation has no reader for these.
+            if cfg!(target_os = "linux") {
+                assert_eq!(loudest("one.mkv", &all) > 0.05, loud, "mkv {id}");
+            }
+        }
+        assert!(OneSound::new(doc, 99).is_none());
     }
 
     #[test]

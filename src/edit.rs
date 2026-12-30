@@ -452,7 +452,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn each_file_gets_the_editors_that_suit_it() {
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         let editors = |name: &str| {
@@ -485,7 +484,12 @@ mod tests {
             for viewer in l.choices.into_iter().filter(|v| is_editor(*v)) {
                 let (mut s, id) = opened(&copy, viewer);
                 assert!(!s.pane(id).unwrap().unsaved(), "{copy:?}");
-                let job = s.pane_mut(id).unwrap().open.as_mut().unwrap().body.as_mut().unwrap().save().unwrap();
+                let Some(job) = s.pane_mut(id).unwrap().open.as_mut().unwrap().body.as_mut().unwrap().save() else {
+                    // Pictures of these types are only for looking, and the editor says so.
+                    let ending = crate::viewer::extension(&file_name(&path));
+                    assert!(viewer == Viewer::Draw && ["avif", "icns", "jp2", "jxl", "psd"].contains(&&*ending), "{copy:?}");
+                    continue;
+                };
                 assert!(job(true).is_ok());
                 assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap(), "{copy:?}");
             }

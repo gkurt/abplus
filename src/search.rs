@@ -880,7 +880,6 @@ mod tests {
         words_in("letter.pages");
     }
 
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: old documents")]
     #[test]
     fn what_only_the_system_reads_is_searched() {
         for name in ["letter.docx", "letter.rtf", "page.mhtml", "page.webarchive"] {

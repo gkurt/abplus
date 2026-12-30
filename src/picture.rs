@@ -18,14 +18,11 @@ use crate::{State, details, keys};
 #[cfg(target_os = "macos")]
 #[path = "picture/macos.rs"]
 pub mod native;
-#[cfg(target_os = "linux")]
-#[path = "picture/linux.rs"]
-pub mod native;
-#[cfg(windows)]
-#[path = "picture/windows.rs"]
+#[cfg(not(target_os = "macos"))]
+#[path = "picture/plain.rs"]
 pub mod native;
 
-pub use native::{WORKS, as_png};
+pub use native::{WORKS, as_png, writes};
 
 /// The most room that the map takes.
 const MAP: [f32; 2] = [168.0, 128.0];

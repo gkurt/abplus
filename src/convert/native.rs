@@ -31,9 +31,31 @@ unsafe extern "C" {
 #[cfg(not(target_os = "macos"))]
 use crate::{
     font::native::font_plain,
-    media::native::{film_gif, film_write, sound_write},
     picture::native::{picture_about, picture_pixels, picture_write},
 };
+
+/// Outside macOS `film.rs` leaves sound and film to ffmpeg, and never comes here.
+#[cfg(not(target_os = "macos"))]
+mod film {
+    use super::{Job, c_char};
+    use crate::system::given;
+
+    const WHY: &str = "Sound and video are only converted by ffmpeg here";
+
+    pub unsafe fn sound_write(_: *const c_char, _: c_char, _: *const c_char, _: *const Job) -> *mut c_char {
+        given(WHY)
+    }
+
+    pub unsafe fn film_write(_: *const c_char, _: bool, _: bool, _: *const c_char, _: *mut bool, _: *const Job) -> *mut c_char {
+        given(WHY)
+    }
+
+    pub unsafe fn film_gif(_: *const c_char, _: *const c_char, _: *mut bool, _: *const Job) -> *mut c_char {
+        given(WHY)
+    }
+}
+#[cfg(not(target_os = "macos"))]
+use film::{film_gif, film_write, sound_write};
 
 unsafe extern "C" {
     fn free(what: *mut c_void);

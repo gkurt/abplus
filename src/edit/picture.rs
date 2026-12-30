@@ -475,7 +475,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn edits_are_known_by_their_state() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/dot.png");
         let doc = crate::core::Doc::open(crate::core::Bytes::read(&path).unwrap(), "dot.png", 0, crate::core::Mode::Hex).unwrap();

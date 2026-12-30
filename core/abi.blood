@@ -241,6 +241,16 @@ pub fn ev_brotli(bytes: [u8]) -> u64 {
     std.hot.box_new_shared<Vec<u8>>(brotli.compress(bytes))
 }
 
+/// One of the streams in an old Office file, or nothing. `ev_office_size` and `ev_office_take` hand it out.
+@export("ev_stream")
+pub fn ev_stream(file: [u8], name: [u8]) -> u64 {
+    let out: Vec<u8> = try {
+        let o = Ole.open(file)?
+        o.stream(file, std.text.from_utf8_lossy(name)) ?? []
+    } catch { _ => [] }
+    std.hot.box_new_shared<Vec<u8>>(move out)
+}
+
 /// Turns a document into HTML. `ev_office_take` or `ev_office_close` frees it.
 @export("ev_office")
 pub fn ev_office(file: [u8], name: [u8]) -> u64 {

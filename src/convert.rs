@@ -7,7 +7,7 @@
 pub mod dialog;
 mod film;
 pub mod native;
-mod pack;
+pub mod pack;
 pub mod page;
 pub mod paper;
 mod table;
@@ -393,10 +393,10 @@ impl Source {
     fn can_become(&self, id: &str) -> bool {
         let printed = matches!(id, "pdf" | "png" | "jpg");
         match self.class {
-            Class::Picture | Class::Svg => picture::WORKS,
+            Class::Picture | Class::Svg => picture::WORKS && (id == "pdf" || picture::writes(id)),
             Class::Pdf if id == "docx" => office::WORKS,
-            Class::Pdf => picture::WORKS || matches!(id, "png" | "rtf" | "txt"),
-            Class::Film | Class::Sound => media::WORKS || film::ffmpeg().is_some(),
+            Class::Pdf => matches!(id, "png" | "rtf" | "txt") || picture::WORKS && picture::writes(id),
+            Class::Film | Class::Sound => film::writes(id),
             Class::Model => model::WORKS,
             Class::Font => font::WORKS,
             Class::Word if office::is_old(&self.ending) => office::WORKS && (web::WORKS || !printed),
@@ -1218,7 +1218,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures, videos and sound")]
     fn a_stopped_conversion_leaves_nothing() {
         let f = folder();
         let work = Work::default();
@@ -1230,7 +1229,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_get_smaller_and_lose_their_details() {
         let f = folder();
         let o = Options { side: Some(80), bare: true, ..Options::default() };
@@ -1241,7 +1239,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn many_files_become_one_pdf() {
         let f = folder();
         let made = join(&[sample("page.pdf"), sample("dot.png"), sample("text.svg")], &Options::default(), f.path(), &Work::default()).unwrap();
