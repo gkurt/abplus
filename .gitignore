@@ -12,3 +12,7 @@
 
 # Finder (macOS) folder config
 .DS_Store
+
+# The demo folder, and what makes it
+/demo/.venv/
+/demo/output/
