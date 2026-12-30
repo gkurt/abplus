@@ -78,7 +78,10 @@ impl Drawn {
         ];
         let slot = NativeView::new();
         let web = Web::new(&slot, None, &parts, waker)?;
-        web.clear();
+        // Without that, Rune draws the file.
+        if !web.see_through() {
+            return None;
+        }
         web.show(false);
         web.load();
         Some(Drawn { web, slot, now: NOTHING, on_screen: true })

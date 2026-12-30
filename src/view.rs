@@ -32,6 +32,12 @@ use crate::{
 pub const BAR: f32 = 42.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let w = s.window_of(cx.window_key());
+    crate::web::native::beneath(w, || window(s, cx))
+}
+
+/// The window, and whether a menu or a dialog is over its panels.
+fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
     let k = Kit::neutral(match s.settings.theme {
         Theme::System => cx.system_dark(),
         Theme::Light => false,
@@ -83,7 +89,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     edit::view(s, w, &k, &mut layer);
     let update = (!alone).then(|| update::view::strip(s, w, &k)).flatten();
     let page = col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().grow(1.0).min_h(0.0)).children(update);
-    root(page, layer).on_paste_content(move |s: &mut State, what, tx| {
+    let covered = !layer.is_empty();
+    let all = root(page, layer).on_paste_content(move |s: &mut State, what, tx| {
         let id = s.focused(w);
         // Files go to the folder that is chosen in the tree, or that is in front.
         let in_tree = tx.focused() == Some("files");
@@ -95,7 +102,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
             b.paste(what.text());
         }
-    })
+    });
+    (all, covered)
 }
 
 fn help_look(k: &Kit) -> HelpLook {
@@ -597,7 +605,7 @@ pub fn selection() -> rune::Color {
 }
 
 pub fn message(what: &str, k: &Kit) -> El {
-    col().w_full().grow(1.0).center().child(text(what).font(k.ty.body).color(k.c.text_muted))
+    col().w_full().grow(1.0).center().px(24.0).child(text(what).font(k.ty.body).color(k.c.text_muted).wrap().max_w(560.0).align(Align::Center))
 }
 
 /// Recent files on the page of a new tab.

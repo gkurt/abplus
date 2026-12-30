@@ -399,7 +399,6 @@ impl Source {
             Class::Film | Class::Sound => media::WORKS || film::ffmpeg().is_some(),
             Class::Model => model::WORKS,
             Class::Font => font::WORKS,
-            Class::Web if self.ending == "webarchive" => web::WORKS,
             Class::Word if office::is_old(&self.ending) => office::WORKS && (web::WORKS || !printed),
             _ if printed => web::WORKS,
             _ => office::WORKS || !matches!(id, "odt" | "rtf"),

@@ -19,7 +19,7 @@ use super::grid::{REDO, UNDO};
 use super::pixels::{About, Step, edited};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
-use crate::system::{NAME, holder};
+use crate::system::NAME;
 use crate::view::{message, notice};
 use crate::viewer::{Body, Make, Source};
 use crate::web::Broken;
@@ -40,39 +40,26 @@ const PAGE: [(&CStr, &CStr, &[u8]); 5] = [
 
 #[repr(C)]
 pub struct RawPart {
-    path: *const c_char,
-    mime: *const c_char,
-    bytes: *const u8,
-    length: usize,
-    stays: bool,
-}
-
-#[cfg(target_os = "macos")]
-pub const WORKS: bool = true;
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn draw_new(
-        holder: *mut c_void,
-        parts: *const RawPart,
-        count: usize,
-        told: extern "C" fn(*mut c_void, *const c_char, *const u8, usize) -> bool,
-        context: *mut c_void,
-    ) -> *mut c_void;
-    fn draw_run(draw: *mut c_void, script: *const c_char);
-    fn draw_shown(draw: *mut c_void, on: bool);
-    fn draw_focus(draw: *mut c_void);
-    fn draw_close(draw: *mut c_void);
+    pub path: *const c_char,
+    pub mime: *const c_char,
+    pub bytes: *const u8,
+    pub length: usize,
+    /// The bytes are there for as long as the app runs.
+    pub stays: bool,
 }
 
 #[cfg(target_os = "linux")]
 #[path = "picture/linux.rs"]
 pub mod native;
+#[cfg(target_os = "macos")]
+#[path = "picture/macos.rs"]
+pub mod native;
 #[cfg(windows)]
 #[path = "picture/windows.rs"]
 pub mod native;
-#[cfg(not(target_os = "macos"))]
-pub use native::*;
+
+pub use native::WORKS;
+use native::{attach, behind, draw_close, draw_focus, draw_run, draw_shown, open};
 
 /// Whether the start of a file is that of a picture that ImageIO reads. SVG files are text, and have an editor for that.
 pub fn takes(path: &Path) -> bool {
@@ -184,7 +171,6 @@ impl Page {
                 CStr::from_ptr(what).to_str().ok().and_then(|what| (*context.cast::<Inbox>()).hear(what, body)).is_some()
             }
         }
-        let holder = holder(slot)?;
         let (w, h) = about.size();
         let setup = format!(r#"{{"w":{w},"h":{h},"clear":{}}}"#, about.clear);
         let part = |path: &CStr, mime: &CStr, bytes: &[u8], stays| RawPart {
@@ -197,9 +183,13 @@ impl Page {
         let mut parts = vec![part(c"/app/setup", c"application/json", setup.as_bytes(), false), part(c"/app/picture", about.mime(), file, false)];
         parts.extend(PAGE.iter().map(|(path, mime, bytes)| part(path, mime, bytes, true)));
         let inbox = Box::into_raw(Box::new(Inbox { now: RefCell::default(), saves: RefCell::default(), waker }));
-        // SAFETY: the holder is a live view. What doesn't stay is copied before this returns.
-        let raw = unsafe { draw_new(holder, parts.as_ptr(), parts.len(), told, inbox.cast()) };
-        Some(Page { raw, inbox })
+        // SAFETY: what doesn't stay is copied before this returns.
+        let raw = unsafe { open(slot, parts.as_ptr(), parts.len(), told, inbox.cast()) };
+        if raw.is_none() {
+            // SAFETY: nothing else has it.
+            drop(unsafe { Box::from_raw(inbox) });
+        }
+        Some(Page { raw: raw?, inbox })
     }
 
     fn inbox(&self) -> &Inbox {
@@ -305,7 +295,13 @@ impl Body for Picture {
         }
         self.dress(k);
         let id = pane.id;
-        let page = el().key("page").label("Picture editor").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).native_view_under(&self.slot);
+        let page = el().key("page").label("Picture editor").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base);
+        let page = match &self.page {
+            // SAFETY: the web view is alive.
+            Some(p) => unsafe { behind(page, p.raw) },
+            None => page,
+        };
+        let page = page.native_view_under(&self.slot);
         // A click in the page doesn't reach the panel.
         let page = page.on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
             if on {
@@ -363,12 +359,18 @@ impl Body for Picture {
             '\u{1b}' | '\r' | '\u{8}' => key.clone(),
             _ => return false,
         };
+        if ev.is_command('z') {
+            self.run(if ev.mods.shift { "ab.redo()" } else { "ab.undo()" });
+            return true;
+        }
         self.run(&format!("ab.key('{key}', '{code}', {}, {})", ev.mods.shift, ev.mods.cmd));
         true
     }
 
     fn poll(&mut self) -> bool {
         let Some(page) = &self.page else { return false };
+        // SAFETY: the web view is alive.
+        unsafe { attach(page.raw, &self.slot) };
         let now = page.inbox().now.borrow().clone();
         if now.ready && !self.now.ready {
             // SAFETY: the web view is alive.
@@ -473,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: the picture editor")]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn edits_are_known_by_their_state() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/dot.png");
         let doc = crate::core::Doc::open(crate::core::Bytes::read(&path).unwrap(), "dot.png", 0, crate::core::Mode::Hex).unwrap();

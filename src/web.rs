@@ -15,7 +15,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
 use crate::pane::{Pane, PaneId};
-use crate::system::{c_path, holder};
+use crate::system::c_path;
 use crate::view::message;
 use crate::viewer::{Body, Make, Source, extension};
 
@@ -52,51 +52,24 @@ pub struct Now {
     pub told: [i32; 3],
 }
 
-#[cfg(target_os = "macos")]
-pub const WORKS: bool = true;
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    #[allow(clippy::too_many_arguments)]
-    fn web_print(
-        file: *const c_char,
-        parts: *const RawPart,
-        count: usize,
-        css: *const c_char,
-        width: f64,
-        height: f64,
-        edges: *const f64,
-        slides: bool,
-        out: *const c_char,
-    ) -> *mut c_char;
-    fn web_new(
-        holder: *mut c_void,
-        file: *const c_char,
-        parts: *const RawPart,
-        count: usize,
-        wake: extern "C" fn(*mut c_void),
-        context: *mut c_void,
-    ) -> *mut c_void;
-    fn web_help(web: *mut c_void, script: *const c_char, zooms: bool);
-    fn web_run(web: *mut c_void, script: *const c_char);
-    fn web_load(web: *mut c_void, scripts: bool, remote: bool);
-    fn web_command(web: *mut c_void, key: c_char);
-    fn web_back(web: *mut c_void);
-    fn web_find(web: *mut c_void, text: *const c_char, backwards: bool);
-    fn web_shown(web: *mut c_void, on: bool);
-    fn web_state(web: *mut c_void, out: *mut Now);
-    fn web_clear(web: *mut c_void);
-    fn web_close(web: *mut c_void);
-}
-
 #[cfg(target_os = "linux")]
 #[path = "web/linux.rs"]
+pub mod native;
+#[cfg(target_os = "macos")]
+#[path = "web/macos.rs"]
 pub mod native;
 #[cfg(windows)]
 #[path = "web/windows.rs"]
 pub mod native;
 #[cfg(not(target_os = "macos"))]
-pub use native::*;
+mod plist;
+#[cfg(not(target_os = "macos"))]
+mod serve;
+#[cfg(not(target_os = "macos"))]
+mod still;
+
+pub use native::WORKS;
+use native::*;
 
 unsafe extern "C" {
     fn free(what: *mut c_void);
@@ -105,6 +78,7 @@ unsafe extern "C" {
 /// The web view of web.m. Lives on the window's thread, as `NativeView` can't leave it.
 pub struct Web {
     raw: *mut c_void,
+    slot: NativeView,
     waker: *mut Waker,
 }
 
@@ -115,7 +89,6 @@ impl Web {
             // SAFETY: `context` is the waker below, which outlives the web view.
             unsafe { (*context.cast::<Waker>())() }
         }
-        let holder = holder(slot)?;
         let file = file.map(c_path).transpose().ok()?;
         let names: Vec<(CString, CString)> =
             parts.iter().map(|p| Some((CString::new(&*p.url).ok()?, CString::new(&*p.mime).ok()?))).collect::<Option<_>>()?;
@@ -125,9 +98,13 @@ impl Web {
             .map(|(p, (url, mime))| RawPart { url: url.as_ptr(), mime: mime.as_ptr(), bytes: p.bytes.as_ptr(), length: p.bytes.len() })
             .collect();
         let waker = Box::into_raw(Box::new(waker));
-        // SAFETY: the holder is a live view, and web.m copies the names and the parts before it returns.
-        let web = unsafe { web_new(holder, file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast()) };
-        Some(Web { raw: web, waker })
+        // SAFETY: the names and the parts are copied before it returns.
+        let web = unsafe { open(slot, file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast()) };
+        if web.is_none() {
+            // SAFETY: nothing else has it.
+            drop(unsafe { Box::from_raw(waker) });
+        }
+        Some(Web { raw: web?, slot: slot.clone(), waker })
     }
 
     /// Loads the page with a script of our own beside it, which runs though the page's own stay off. With `zooms` it does
@@ -145,9 +122,14 @@ impl Web {
         unsafe { web_load(self.raw, false, false) };
     }
 
-    /// Shows what is behind the page where it paints nothing.
-    pub fn clear(&self) {
-        unsafe { web_clear(self.raw) };
+    /// Shows what is behind the page where it paints nothing. Whether this system can do that.
+    pub fn see_through(&self) -> bool {
+        unsafe { see_through(self.raw) }
+    }
+
+    /// The element for the page's slot, with what shows there while the page can't.
+    pub fn behind(&self, el: El) -> El {
+        unsafe { behind(el, self.raw) }
     }
 
     /// Runs `script` where the helper runs.
@@ -168,6 +150,7 @@ impl Web {
 
     pub fn now(&self) -> Now {
         let mut now = NOTHING;
+        unsafe { attach(self.raw, &self.slot) };
         unsafe { web_state(self.raw, &mut now) };
         now
     }
@@ -221,6 +204,15 @@ pub const NOTHING: Now = Now { zoom: 1.0, loading: true, can_go_back: false, fou
 impl Now {
     pub fn error(&self) -> String {
         string(&self.error)
+    }
+}
+
+/// Puts a text where the state has one.
+#[cfg(not(target_os = "macos"))]
+fn put(to: &mut [c_char; 512], text: &str) {
+    let end = text.floor_char_boundary(to.len() - 1);
+    for (to, b) in to.iter_mut().zip(text[..end].bytes().chain([0])) {
+        *to = b.cast_signed() as c_char;
     }
 }
 
@@ -441,15 +433,14 @@ impl Body for Page {
         if !error.is_empty() {
             return out.child(message(&error, k));
         }
-        // Under Rune's own drawing, so menus, tooltips, drop marks and drag previews show over it. In front, Rune would have
-        // to hide the page whenever a menu is open.
+        // Under Rune's own drawing where that can be done, so menus, tooltips, drop marks and drag previews show over it.
+        let place = el().key("page").label("Web page").w_full().grow(1.0).min_h(0.0).fill(rune::Color::WHITE);
+        let place = match &self.web {
+            Some(w) => w.behind(place),
+            None => place,
+        };
         out.child(
-            el().key("page")
-                .label("Web page")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .fill(rune::Color::WHITE)
+            place
                 .native_view_under(&self.slot)
                 // A click in the page doesn't reach the panel.
                 .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
@@ -658,8 +649,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: web pages")]
-    fn a_menu_opens_over_the_page_without_hiding_it() {
+    fn a_menu_opens_over_the_page() {
         let (mut rt, id) = shown("page.html");
         assert_eq!(rt.native_views().len(), 1);
         assert!(!rt.native_views()[0].inert);
@@ -667,12 +657,15 @@ mod tests {
         rt.invalidate();
         rt.frame(21.0);
         rt.frame(22.0);
+        if !cfg!(target_os = "macos") {
+            assert!(rt.native_views().is_empty(), "the page would cover the menu, so `still` stands in for it");
+            return;
+        }
         assert_eq!(rt.native_views().len(), 1);
         assert!(rt.native_views()[0].inert, "a click outside the menu closes it, and is not for the page");
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: web pages")]
     fn a_closed_panel_has_no_page() {
         let (mut rt, id) = shown("mail.eml");
         assert_eq!(rt.state.body::<Page>(id).unwrap().summary(), "1 attachment");

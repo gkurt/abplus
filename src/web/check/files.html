@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>files</title><link rel=stylesheet href="near.css"><link rel=stylesheet href="far.css">
+text
+<img src="in.png"><img src="near.png"><img src="sub/a%20b.png?v=1"><img src="/in.png">
+<img src="far.png"><img src="../out.png"><img src="..%2fout.png"><img src="up/out.png"><img src="file://OUT/out.png"><img src="file:///usr/share/pixmaps/debian-logo.png">
+<iframe id=far src="far.html"></iframe><iframe id=near src="near.html"></iframe>
+<script>
+const out = [], say = (s) => { out.push(s); document.title = out.join(' '); };
+fetch('near.html').then((r) => r.text()).then(() => say('fetch'), () => say('-'));
+const x = new XMLHttpRequest(); x.onload = () => say('xhr'); x.onerror = () => say('-'); x.open('GET', 'near.html'); x.send();
+onload = () => {
+    try { say(document.getElementById('near').contentDocument.body ? 'frame' : '-'); } catch { say('-'); }
+    const c = document.createElement('canvas').getContext('2d');
+    try { c.drawImage(document.images[0], 0, 0); c.getImageData(0, 0, 1, 1); say('canvas'); } catch { say('-'); }
+};
+</script>

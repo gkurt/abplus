@@ -280,13 +280,13 @@ impl Body for Paper {
             out = out.child(row().key("note").w_full().px(12.0).py(5.0).fill(k.c.page).child(note));
         }
         let label = self.slides.get(self.at()).map_or("Document".into(), |s| format!("Slide {} {}", self.at() + 1, s.title).trim_end().to_owned());
+        let place = el().key("page").label(label).w_full().grow(1.0).min_h(0.0).fill(k.c.bg_deep);
+        let place = match &self.web {
+            Some(w) => w.behind(place),
+            None => place,
+        };
         out = out.child(
-            el().key("page")
-                .label(label)
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .fill(k.c.bg_deep)
+            place
                 .native_view_under(&self.slot)
                 // A click in the page doesn't reach the panel.
                 .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {

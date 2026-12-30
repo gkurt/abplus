@@ -14,8 +14,10 @@ fn main() {
         println!("cargo:rerun-if-changed=icon/built/app.res");
         println!("cargo:rustc-link-arg-bins={}/icon/built/app.res", env::var("CARGO_MANIFEST_DIR").unwrap());
     }
-    if system == "macos" {
-        link_macos(&out);
+    match &*system {
+        "macos" => link_macos(&out),
+        "linux" => build_web(&out),
+        _ => {}
     }
 }
 
@@ -69,6 +71,20 @@ fn build_core(to: &Path, kind: &str) {
         .status()
         .unwrap_or_else(|e| panic!("can't run {blood}: {e}. Install Blood from https://blood-lang.org, or name a ready core in ABP_CORE"));
     assert!(status.success(), "the Blood core did not build");
+}
+
+/// The library for web pages, which `src/web/linux.rs` loads when there is one to show.
+fn build_web(out: &Path) {
+    const PACKAGES: [&str; 4] = ["webkit2gtk-4.1", "gtk+-3.0", "gtk+-unix-print-3.0", "x11"];
+    println!("cargo:rerun-if-changed=src/web/linux.c");
+    let flags = Command::new("pkg-config").args(["--cflags", "--libs"]).args(PACKAGES).output();
+    let Some(flags) = flags.ok().filter(|f| f.status.success()) else {
+        panic!("WebKitGTK's files for developers are missing. Install libwebkit2gtk-4.1-dev, or webkit2gtk4.1-devel on Fedora");
+    };
+    let mut cc = Command::new("cc");
+    cc.args(["-shared", "-fPIC", "-O2", "-Wall", "-Wno-deprecated-declarations", "-Wl,--as-needed,-z,defs", "src/web/linux.c", "-o"]);
+    let built = cc.arg(out.join("web.so")).args(String::from_utf8_lossy(&flags.stdout).split_whitespace()).status();
+    assert!(built.is_ok_and(|s| s.success()), "src/web/linux.c did not compile");
 }
 
 fn link_macos(out: &Path) {

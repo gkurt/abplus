@@ -264,7 +264,12 @@ impl Body for Book {
             .h_full()
             .grow(1.0)
             .min_w(0.0)
-            .fill(back)
+            .fill(back);
+        let page = match &self.web {
+            Some(w) => w.behind(page),
+            None => page,
+        };
+        let page = page
             .native_view_under(&self.slot)
             // A click in the page doesn't reach the panel.
             .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {

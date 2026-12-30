@@ -53,7 +53,7 @@
         end.style.cssText = 'all:initial;display:block;margin:56px 0 24px;text-align:center';
         const button = document.createElement('button');
         button.textContent = 'Next chapter';
-        button.style.cssText = 'font:13px -apple-system;padding:7px 16px;border-radius:7px;border:1px solid #8886;background:none;color:#7b7b84';
+        button.style.cssText = 'font:13px -apple-system, system-ui, sans-serif;padding:7px 16px;border-radius:7px;border:1px solid #8886;background:none;color:#7b7b84';
         button.addEventListener('click', () => step(1));
         end.attachShadow({ mode: 'closed' }).append(button);
         main.append(end);

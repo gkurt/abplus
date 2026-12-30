@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: the picture editor")]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn each_file_gets_the_editors_that_suit_it() {
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         let editors = |name: &str| {

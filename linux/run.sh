@@ -15,7 +15,9 @@ if [ ! -e "$core" ] || [ -n "$(find core -newer "$core")" ]; then
 fi
 if ! docker container inspect "$name" >/dev/null 2>&1; then
   docker build -t "$name" linux
-  docker run -d --init --name "$name" -v "$PWD:/abplus" -v "$name-target:/target" "$name" sleep infinity
+  # WebKit shuts pages in with user namespaces, which Docker forbids otherwise.
+  docker run -d --init --name "$name" --security-opt "seccomp=$PWD/linux/seccomp.json" --security-opt systempaths=unconfined \
+    --shm-size 512m -v "$PWD:/abplus" -v "$name-target:/target" "$name" sleep infinity
 fi
 docker start "$name" >/dev/null
 exec docker exec "$name" "$@"

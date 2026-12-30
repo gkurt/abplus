@@ -17,7 +17,7 @@ p { margin: 0; }
 a { color: inherit; text-decoration: none; }
 .b { display: inline-block; text-indent: 0; white-space: pre; -webkit-user-select: none; }
 .box { box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px;
-  border: 1px solid #8886; background: #8881; color: #666; font: 13px -apple-system; }
+  border: 1px solid #8886; background: #8881; color: #666; font: 13px -apple-system, system-ui, sans-serif; }
 
 /* Slides: every length in one is in cqw, hundredths of its width. */
 .slides { display: grid; grid-template-columns: auto 1fr; height: 100vh; overflow: hidden; }
@@ -25,7 +25,7 @@ nav { width: 168px; box-sizing: border-box; height: 100vh; overflow-y: auto; pad
   -webkit-user-select: none; }
 .no-strip nav { display: none; }
 @media (max-width: 640px) { nav { display: none; } .strip nav { display: block; width: 128px; } }
-nav a { display: flex; gap: 4px; margin-bottom: 10px; color: var(--text); font: 11px -apple-system; font-variant-numeric: tabular-nums; }
+nav a { display: flex; gap: 4px; margin-bottom: 10px; color: var(--text); font: 11px -apple-system, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 nav i { flex: 0 0 22px; text-align: right; font-style: normal; padding-top: 1px; }
 nav a.on { color: var(--mark); font-weight: 600; }
 nav a.on .slide { outline: 2px solid var(--mark); outline-offset: 1px; }
@@ -36,7 +36,7 @@ main .slide { width: calc(max(160px, min(100cqw - 40px, (100vh - 40px) * var(--w
 .slide { position: relative; aspect-ratio: var(--w) / var(--h); overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 2px 8px #0002; color: #000; font-weight: 400; }
 .slide > .in { position: absolute; inset: 0; container-type: inline-size; }
 .chart { font-family: like-aptos, sans-serif; }
-.broken { padding: 6cqw; font: 2.5cqw -apple-system; color: #666; }
+.broken { padding: 6cqw; font: 2.5cqw -apple-system, system-ui, sans-serif; color: #666; }
 .o, .g, .bg, .tb { position: absolute; }
 .g, .bg { inset: 0; }
 .g { pointer-events: none; }

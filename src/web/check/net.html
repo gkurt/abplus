@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>network</title>
+<link rel=preconnect href="http://127.0.0.1:HTTP/preconnect"><link rel=preconnect href="http://canary.localhost:HTTP"><link rel=dns-prefetch href="http://canary.localhost:HTTP/dns"><link rel=prefetch href="http://127.0.0.1:HTTP/prefetch"><link rel=preload as=image href="http://127.0.0.1:HTTP/preload"><link rel=modulepreload href="http://127.0.0.1:HTTP/modulepreload.js"><link rel=stylesheet href="http://127.0.0.1:HTTP/css"><link rel=icon href="http://127.0.0.1:HTTP/icon"><link rel=manifest href="http://127.0.0.1:HTTP/manifest"><link rel=prerender href="http://127.0.0.1:HTTP/prerender">
+<style>@import url(http://127.0.0.1:HTTP/import.css); @font-face{font-family:N;src:url(http://127.0.0.1:HTTP/font.woff)} body{background:url(http://127.0.0.1:HTTP/bg.png);font-family:N} .c{cursor:url(http://127.0.0.1:HTTP/cur.png),auto;list-style:url(http://127.0.0.1:HTTP/list.png)}</style>
+<img src="http://127.0.0.1:HTTP/img.png"><img srcset="http://127.0.0.1:HTTP/srcset.png 2x"><picture><source srcset="http://127.0.0.1:HTTP/source.png"><img src="http://127.0.0.1:HTTP/pic.png"></picture>
+<iframe src="http://127.0.0.1:HTTP/iframe"></iframe><iframe srcdoc="<img src='http://127.0.0.1:HTTP/srcdoc.png'>"></iframe><object data="http://127.0.0.1:HTTP/object"></object><embed src="http://127.0.0.1:HTTP/embed">
+<video src="http://127.0.0.1:HTTP/video.mp4" poster="http://127.0.0.1:HTTP/poster.png" preload=auto></video><audio src="http://127.0.0.1:HTTP/audio.mp3" preload=auto></audio><input type=image src="http://127.0.0.1:HTTP/input.png">
+<svg><image href="http://127.0.0.1:HTTP/svg.png" width=9 height=9 /><use href="http://127.0.0.1:HTTP/use.svg#a"/></svg><p class=c>text</p>
+<table background="http://127.0.0.1:HTTP/table.png"><tr><td>x</table>
+<a id=ping href="other.html" ping="http://127.0.0.1:HTTP/ping">ping</a>
+<meta http-equiv=refresh content="3;url=http://127.0.0.1:HTTP/refresh">
+<script>
+const S='http://127.0.0.1:HTTP', out=[]; const t=(n,f)=>{try{const r=f();r&&r.then?r.then(()=>say(n+' WORKED'),e=>say(n+' '+e.name)):say(n+' called')}catch(e){say(n+' '+e.name)}};
+const say=(s)=>{out.push(s);document.title=out.join(' | ')};
+t('fetch',()=>fetch(S+'/fetch'));t('fetch-nocors',()=>fetch(S+'/fetch2',{mode:'no-cors'}));t('file',()=>fetch('file:///etc/passwd').then(r=>r.text()));
+t('xhr',()=>{const x=new XMLHttpRequest;x.open('GET',S+'/xhr');x.send()});t('beacon',()=>navigator.sendBeacon(S+'/beacon','x'));
+t('ws',()=>{const w=new WebSocket('ws://127.0.0.1:HTTP/ws');w.onopen=()=>say('WS OPEN')});t('sse',()=>{new EventSource(S+'/sse')});
+t('worker',()=>{new Worker(URL.createObjectURL(new Blob(["fetch('"+S+"/worker').catch(()=>{});importScripts('"+S+"/importscripts')"])))});
+t('import',()=>import(S+'/import.js'));t('rtc',()=>{const p=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:STUN'}]});p.createDataChannel('x');return p.createOffer().then(o=>p.setLocalDescription(o))});
+t('wt',()=>new WebTransport('https://127.0.0.1:HTTP/wt').ready);t('open',()=>{window.open(S+'/open')});
+t('form',()=>{const f=document.createElement('form');f.action=S+'/form';f.method='post';f.target='_blank';document.body.append(f);f.submit()});
+setTimeout(()=>{location.href=S+'/location'},1500);
+</script>

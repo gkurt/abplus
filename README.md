@@ -33,7 +33,7 @@ On other distributions AB+ needs Vulkan with a driver (Mesa has one that works w
 `libxkbcommon-x11`, and `xdg-utils` and `shared-mime-info`. The window for picking files comes from `xdg-desktop-portal`, which desktops have.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
+bytes, with a note that says so: PDFs, old documents (.doc, .rtf and .odt), 3D models, fonts, and HEIC, TIFF and other
 pictures that macOS reads. Videos and most sound don't play. The picture editor, "Open in", copying files to the clipboard,
 the Trash and small pictures in folders are missing too, and so are conversions that go through any of these. Tables, data, logs, code, Markdown,
 PDFs and their editor, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
@@ -41,6 +41,21 @@ PDFs and their editor, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparin
 PDFs are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some of a page can't be drawn,
 such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much memory, has a message in its place. PDFs with a
 password don't open. A PDF becomes PNG pictures, text or RTF there, and the text in scanned pages can't be recognized.
+
+web pages, mail, books, notebooks, slides, Word documents, archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing
+text, cells and bytes are there. Pages and documents also become PDFs.
+
+Pages, mail, books, notebooks and documents are shown by a part of the system. On Linux that is WebKitGTK, with bubblewrap and
+xdg-dbus-proxy to shut the pages in. AB+ starts without them, and a page then says what is missing:
+
+| System | Packages |
+|---|---|
+| Debian, Ubuntu | `libwebkit2gtk-4.1-0 bubblewrap xdg-dbus-proxy`, and `libwebkit2gtk-4.1-dev` to build AB+ |
+| Fedora | `webkit2gtk4.1 bubblewrap xdg-dbus-proxy`, and `webkit2gtk4.1-devel` |
+| Arch | `webkit2gtk-4.1 bubblewrap xdg-dbus-proxy` |
+
+They need X11, or XWayland on a Wayland desktop, also to make PDFs. Where the system forbids user namespaces, no page is shown, because
+WebKit can't shut it in. On Windows it is WebView2, which comes with Windows 11. That part has never run.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
 Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar. The button with three lines, or

@@ -1057,7 +1057,7 @@ impl State {
     /// Takes in what workers have finished. The filter runs once typing has reached the state, and
     /// again when it changed meanwhile.
     fn absorb(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = web::native::pump();
         while let Some(done) = self.next_done() {
             self.finish(done);
             changed = true;
@@ -1080,7 +1080,20 @@ impl State {
 
     /// Runs before each frame of each window.
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        web::native::scale(tx.scale());
         let mut changed = self.absorb();
+        if self.window_of(tx.window_key()) == self.front {
+            for key in web::native::keys() {
+                // A shortcut can open something to type in, which has to get the keyboard. The page keeps it for its own.
+                let own =
+                    matches!(key.key, Key::Command('=' | '+' | '-' | '0' | '9' | 'l' | 'r' | 'z')) || key.key == Key::Command('s') && !key.mods.shift;
+                if matches!(key.key, Key::Command(_) | Key::Function(_)) && !own {
+                    web::native::release();
+                }
+                on_key(self, &key, tx);
+                changed = true;
+            }
+        }
         changed |= self.go_on(tx);
         self.keep_menu_bar();
         changed |= self.windows.iter().any(|w| w.convert.as_ref().is_some_and(convert::dialog::Convert::busy));
@@ -1287,6 +1300,7 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
 
 fn main() {
     system::use_terminal();
+    web::native::prepare();
     let rest = || env::args_os().skip(2).collect::<Vec<_>>();
     if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
         std::process::exit(model::help(&rest()));
@@ -1338,6 +1352,9 @@ fn main() {
                 None => waker,
             };
             s.images = ImageCache::new(waker.clone());
+            if let Some(app) = APP.get().cloned() {
+                web::native::wake_with(Arc::new(move || app.update_if(|s, _| s.absorb())));
+            }
             s.waker = waker;
             let w = s.windows[0].id;
             if let Some(last) = SESSION.lock().unwrap().take() {

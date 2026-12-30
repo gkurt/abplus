@@ -3,8 +3,9 @@ FROM rust:latest
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers \
     fonts-dejavu-core fonts-liberation libarchive-tools git attr xdg-utils \
-    xvfb x11-utils x11-apps xdotool imagemagick openbox \
+    xvfb x11-utils x11-apps xdotool imagemagick openbox poppler-utils \
     dbus-daemon desktop-file-utils shared-mime-info xclip xterm sway grim wl-clipboard wtype xwayland \
+    libwebkit2gtk-4.1-dev bubblewrap xdg-dbus-proxy \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add clippy rustfmt
 # Several tests are about files that may not be read or changed, which root always may.

@@ -1,27 +1,8 @@
-//! The web view with the page of the picture editor. None of it works on Windows yet.
+//! The web view with the page of the picture editor. It is one of those in `web/windows.rs`.
 
-use std::ffi::{c_char, c_void};
-use std::ptr::null_mut;
-
-use super::RawPart;
+pub use crate::web::native::{
+    attach, behind, draw_focus, open_editor as open, web_close as draw_close, web_run as draw_run, web_shown as draw_shown,
+};
 
 /// Whether these files show here. `viewer::missing` takes the viewer out of the list otherwise.
-pub const WORKS: bool = false;
-
-pub unsafe fn draw_new(
-    _holder: *mut c_void,
-    _parts: *const RawPart,
-    _count: usize,
-    _told: extern "C" fn(*mut c_void, *const c_char, *const u8, usize) -> bool,
-    _context: *mut c_void,
-) -> *mut c_void {
-    null_mut()
-}
-
-pub unsafe fn draw_run(_draw: *mut c_void, _script: *const c_char) {}
-
-pub unsafe fn draw_shown(_draw: *mut c_void, _on: bool) {}
-
-pub unsafe fn draw_focus(_draw: *mut c_void) {}
-
-pub unsafe fn draw_close(_draw: *mut c_void) {}
+pub const WORKS: bool = true;

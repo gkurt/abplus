@@ -235,7 +235,7 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
     if file.starts_with(b"\x1a\x45\xdf\xa3") || file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ") {
         let movie = Movie::read(doc.clone(), vorbis, 0).map_err(|why| format!("This {kind} file can't play. {why} {ELSEWHERE}"))?;
         return match (&*movie.video, &*movie.sound) {
-            ("VP8", _) if ext == "webm" && web::WORKS => Ok(Playable::InWebKit),
+            ("VP8", _) if ext == "webm" && cfg!(target_os = "macos") => Ok(Playable::InWebKit),
             ("", "Vorbis") if !vorbis => decoded_by_rune(path, &kind, file),
             _ if !WORKS => later(),
             _ => repacked(movie, &kind),
