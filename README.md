@@ -537,8 +537,8 @@ there. Files and folders have the same path above them. The arrow before a path 
 Click a folder to expand or collapse it in the tree. Double-click it to show its contents as a grid on the right. A single click does that, too,
 when no file or folder is open. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
 path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
-down keys also show the selected file in the panel, and typing goes to the name that starts with those letters, which show at the top while you
-type. The list of repositories has the same keys. Pictures, films, PDFs and
+down keys also show the selected file in the panel, and typing goes to the name that starts with those letters. They show at the top, with how many names have them. The same letter again goes to
+the next one. The list of repositories has the same keys. Pictures, films, PDFs and
 documents have previews.
 
 Drop a folder on the tree to show it there.

@@ -8,7 +8,6 @@ use std::thread;
 use std::time::Duration;
 
 use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, Tx, col, el, icon, row, text};
-use rune_kit::headless::list_nav::TypeAhead;
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner};
 
@@ -36,7 +35,7 @@ const MOST: f32 = 7.5;
 const FADED: f32 = 0.5;
 /// How long the arrow keys have to rest before the panel follows.
 const PAUSE: Duration = Duration::from_millis(80);
-/// Letters typed within this time belong to one name. Rune's tree has the same.
+/// Letters typed within this time belong to one name.
 const TYPING: Duration = Duration::from_millis(1000);
 
 /// Pierre's colours.
@@ -212,7 +211,8 @@ pub fn search_button(s: &State, w: WinId, part: Part, k: &Kit) -> El {
 /// What is being typed to go to a name, over the list.
 pub fn typed(s: &State, w: WinId, top: f32, k: &Kit) -> Option<El> {
     let t = s.win(w).files.typed.as_ref()?;
-    let ink = if t.fits { k.c.text_base } else { k.c.danger.fg };
+    let ink = if t.place.is_some() { k.c.text_base } else { k.c.danger.fg };
+    let say = t.place.map_or("No match".to_owned(), |(at, of)| format!("{at} of {of}"));
     let words = text(t.text.clone()).font(k.ty.text_small_medium).color(ink).min_w(0.0).truncate_head();
     Some(
         row()
@@ -228,9 +228,10 @@ pub fn typed(s: &State, w: WinId, top: f32, k: &Kit) -> Option<El> {
             .border(1.0, k.c.border_base)
             .shadow(3.0, 12.0, Color::BLACK.alpha(0.18))
             .role("status")
-            .label(if t.fits { t.text.clone() } else { format!("No name starts with {}", t.text) })
+            .label(format!("{}, {say}", t.text))
             .child(icon(&rune_kit::glyphs::SEARCH, 13.0).color(k.c.icon_muted).shrink_by(0.0))
-            .child(words),
+            .child(words)
+            .child(text(say).font(k.ty.text_xsmall).color(k.c.text_muted).nowrap().shrink_by(0.0)),
     )
 }
 
@@ -569,19 +570,26 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let files = &mut s.win_mut(w).files;
     if ev.key == Key::Escape && files.typed.take().is_some() {
-        files.tree.type_ahead_mut().reset();
+        return true;
+    }
+    if let Key::Text(letter) = &ev.key
+        && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+        && (letter != " " || files.typed.is_some())
+    {
+        let names: Vec<String> = (0..files.tree.visible_len())
+            .map(|i| files.tree.row(i).and_then(|r| files.entries.get(r.0)).map_or(String::new(), |e| e.name.clone()))
+            .collect();
+        let at = files.tree.cursor().and_then(|c| (0..names.len()).find(|i| files.tree.visible_id(*i) == Some(c)));
+        if let Some(row) = s.type_letter(w, &names, at, letter) {
+            let tree = &mut s.win_mut(w).files.tree;
+            let to = tree.visible_id(row).unwrap_or_default().to_owned();
+            tree.select(&to);
+            tree.reveal(&to, tx);
+        }
         return true;
     }
     let entries = &files.entries;
-    let what = files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx);
-    let letter = matches!(&ev.key, Key::Text(_)) && !matches!(what, TreeKey::Ignored);
-    if let (true, TypeAhead::Typing { prefix, .. }) = (letter, files.tree.type_ahead_mut().clone()) {
-        let rows = (0..files.tree.visible_len()).filter_map(|i| Some(files.entries.get(files.tree.row(i)?.0)?.name.as_str()));
-        let fits = starts(rows, &prefix);
-        s.show_typed(w, prefix, fits);
-    }
-    let files = &mut s.win_mut(w).files;
-    match what {
+    match files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx) {
         TreeKey::Ignored => return false,
         TreeKey::Open(id) => {
             if ev.mods.cmd || ev.mods.alt {
@@ -607,18 +615,44 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Whether typing `prefix` leads to one of the names. A letter that is typed again and again goes through the names that start with it.
-pub fn starts<'a>(mut names: impl Iterator<Item = &'a str>, prefix: &str) -> bool {
-    let first = prefix.chars().next().map(String::from).unwrap_or_default();
-    let start = if prefix.chars().all(|c| first.starts_with(c)) { &first } else { prefix };
-    names.any(|n| n.to_lowercase().starts_with(start))
+/// Goes on from the letters `before` with one more: to the next name that starts with all of them, after row `at` when nothing was typed yet.
+/// A letter that no name goes on with, but that repeats the ones before, leads to the next name with those. Returns the letters that were
+/// searched for, and the row.
+pub fn type_on(names: &[impl AsRef<str>], at: Option<usize>, before: &str, letter: &str) -> (String, Option<usize>) {
+    let letter = letter.to_lowercase();
+    let find = |start: &str, from: usize| {
+        let all = names.len();
+        (0..all).map(|i| (from + i) % all).find(|i| names[*i].as_ref().to_lowercase().starts_with(start))
+    };
+    let next = at.map_or(0, |i| i + 1);
+    let longer = format!("{before}{letter}");
+    let from = if before.is_empty() { next } else { at.unwrap_or(0) };
+    if let Some(row) = find(&longer, from) {
+        return (longer, Some(row));
+    }
+    let again = !before.is_empty() && before.chars().all(|c| letter.starts_with(c));
+    match find(before, next).filter(|_| again) {
+        Some(row) => (before.to_owned(), Some(row)),
+        None => (longer, None),
+    }
 }
 
 impl State {
-    /// Shows what is being typed to go to a name, until nothing was typed for a while.
-    pub fn show_typed(&mut self, w: WinId, text: String, fits: bool) {
+    /// Goes to a name with one more letter, and shows the letters until nothing was typed for a while. Returns the row.
+    pub fn type_letter(&mut self, w: WinId, names: &[impl AsRef<str>], at: Option<usize>, letter: &str) -> Option<usize> {
+        let before = self.win_mut(w).files.typed.take().map_or(String::new(), |t| t.text);
+        let (text, row) = type_on(names, at, &before, letter);
+        let place = row.map(|row| {
+            let with = |some: &[_]| some.iter().filter(|n: &&_| AsRef::<str>::as_ref(*n).to_lowercase().starts_with(&text)).count();
+            (with(&names[..=row]), with(names))
+        });
+        self.show_typed(w, text, place);
+        row
+    }
+
+    fn show_typed(&mut self, w: WinId, text: String, place: Option<(usize, usize)>) {
         let ticket = next_version();
-        self.win_mut(w).files.typed = Some(files::Typed { text, fits, ticket });
+        self.win_mut(w).files.typed = Some(files::Typed { text, place, ticket });
         let Some(app) = APP.get().cloned().filter(|_| !cfg!(feature = "tooling")) else { return };
         thread::spawn(move || {
             thread::sleep(TYPING);
@@ -744,8 +778,20 @@ mod tests {
 
     #[test]
     fn typed_letters_lead_to_a_name() {
-        let fits = |typed: &str| starts(["Makefile", "main.rs", "Öl.txt"].into_iter(), typed);
-        assert!(fits("ma") && fits("mak") && fits("mmm") && fits("ö"));
-        assert!(!fits("mx") && !fits("a") && !fits("mmak"));
+        let names = ["api", "app", "Archive", "bin", "main.rs", "Makefile", "Öl.txt"];
+        let to = |at: Option<usize>, before: &str, letter: &str| type_on(&names, at, before, letter);
+        assert_eq!(to(None, "", "a"), ("a".into(), Some(0)));
+        assert_eq!(to(Some(0), "a", "a"), ("a".into(), Some(1)), "the same letter again is the next name");
+        assert_eq!(to(Some(2), "a", "a"), ("a".into(), Some(0)), "and starts over");
+        assert_eq!(to(Some(1), "a", "r"), ("ar".into(), Some(2)), "the letters go on from the one that was searched for");
+        assert_eq!(to(Some(4), "ma", "K"), ("mak".into(), Some(5)));
+        assert_eq!(to(Some(4), "ma", "i"), ("mai".into(), Some(4)), "a name that still fits stays");
+        assert_eq!(to(Some(4), "m", "x"), ("mx".into(), None));
+        assert_eq!(to(Some(3), "", "ö"), ("ö".into(), Some(6)));
+        assert_eq!(to(Some(0), "", "q"), ("q".into(), None));
+        let twice = ["ab", "aardvark", "aachen", "b"];
+        assert_eq!(type_on(&twice, Some(0), "a", "a"), ("aa".into(), Some(1)), "a name that has both comes first");
+        assert_eq!(type_on(&twice, Some(1), "aa", "a"), ("aa".into(), Some(2)));
+        assert_eq!(type_on(&[] as &[&str], None, "", "a"), ("a".into(), None));
     }
 }

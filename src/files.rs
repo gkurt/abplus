@@ -65,8 +65,8 @@ pub enum Kind {
 /// Letters typed in a list to go to a name.
 pub struct Typed {
     pub text: String,
-    /// Some name starts with them.
-    pub fits: bool,
+    /// Which of the names that start with them is chosen, and how many there are. `None` when there are none.
+    pub place: Option<(usize, usize)>,
     pub ticket: u64,
 }
 
