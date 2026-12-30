@@ -39,6 +39,7 @@ use super::tools::{BAR, icons::IMAGE};
 use super::{Job, Saved};
 use crate::convert::{page, paper};
 use crate::pane::{Pane, PaneId, next_version};
+use crate::theme::{self, Theme};
 use crate::view::{message, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, html, links};
@@ -344,7 +345,7 @@ pub struct Rich {
     opening: Option<(u64, String)>,
     needle: String,
     /// The theme that the page has.
-    dressed: Cell<Option<bool>>,
+    dressed: Cell<Option<Theme>>,
     waker: Waker,
 }
 
@@ -441,7 +442,8 @@ impl Rich {
 
     /// Gives the page the colours of the app.
     fn dress(&self, k: &Kit) {
-        if !self.now.ready || self.dressed.replace(Some(k.dark)) == Some(k.dark) {
+        let hues = theme::hues(k);
+        if !self.now.ready || self.dressed.replace(Some(hues.theme)) == Some(hues.theme) {
             return;
         }
         let colours = [
@@ -454,11 +456,15 @@ impl Rich {
             ("border", k.c.border_base),
             ("quote", k.c.layer_03),
             ("popover", k.c.surface_raised),
-            ("tip", k.c.success.fg),
-            ("warning", k.c.warning.fg),
-            ("caution", k.c.danger.fg),
+            ("tip", hues.green),
+            ("warning", hues.amber),
+            ("caution", hues.red),
+            ("selection", hues.selection),
+            ("mark", hues.mark),
         ];
-        let all: Vec<String> = colours.iter().map(|(name, c)| format!("'{name}':'{}'", c.hex())).collect();
+        let mut all: Vec<String> = colours.iter().map(|(name, c)| format!("'{name}':'{}'", c.hex())).collect();
+        let code = theme::syntax(k);
+        all.extend(html::KINDS.iter().map(|kind| format!("'s{}':'{}'", *kind as usize, code.color(*kind).hex())));
         self.run(&format!("ab.look({{{}}}, {})", all.join(","), k.dark));
     }
 
