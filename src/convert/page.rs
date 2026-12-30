@@ -20,15 +20,15 @@ pub struct Run {
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Look {
-    bold: bool,
-    italic: bool,
-    code: bool,
-    strike: bool,
-    under: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub strike: bool,
+    pub under: bool,
     /// 1 for above the line, -1 for below.
-    raised: i8,
+    pub raised: i8,
     /// A formula, as TeX between dollar signs.
-    math: bool,
+    pub math: bool,
 }
 
 pub type Line = Vec<Run>;
@@ -882,10 +882,6 @@ impl Document {
 
     /// A Word document.
     pub fn word(&self) -> Result<Vec<u8>, String> {
-        const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-        const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-        const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-        const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
         let mut w = Word { doc: self, links: String::new(), next: 10, shown: 0, media: HashMap::new(), zip: Zip::default() };
         let mut body = String::new();
         // Each list that has numbers counts by itself.
@@ -951,57 +947,65 @@ impl Document {
                 }
             }
         }
-        let Word { links, mut zip, .. } = w;
-        zip.add("word/document.xml", format!(
+        let Word { links, zip, .. } = w;
+        word_file(zip, &body, &links, numbered, &self.title, &self.author)
+    }
+}
+
+/// The parts of a Word document around its `body`. `links` are the addresses and files that it names, and `numbered` is how many lists count.
+pub fn word_file(mut zip: Zip, body: &str, links: &str, numbered: usize, title: &str, author: &str) -> Result<Vec<u8>, String> {
+    const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
+    zip.add("word/document.xml", format!(
             "{XML}<w:document xmlns:w=\"{W}\" xmlns:r=\"{OFFICE}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" \
              xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{body}\
              <w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>").as_bytes())?;
-        zip.add(
-            "word/_rels/document.xml.rels",
-            format!(
-                "{XML}<Relationships xmlns=\"{PACKAGE}/relationships\"><Relationship Id=\"rId1\" Type=\"{OFFICE}/styles\" Target=\"styles.xml\"/>\
+    zip.add(
+        "word/_rels/document.xml.rels",
+        format!(
+            "{XML}<Relationships xmlns=\"{PACKAGE}/relationships\"><Relationship Id=\"rId1\" Type=\"{OFFICE}/styles\" Target=\"styles.xml\"/>\
              <Relationship Id=\"rId2\" Type=\"{OFFICE}/numbering\" Target=\"numbering.xml\"/>{links}</Relationships>"
-            )
-            .as_bytes(),
-        )?;
-        zip.add("word/styles.xml", format!("{XML}<w:styles xmlns:w=\"{W}\">{}</w:styles>", word_styles()).as_bytes())?;
-        let mut lists = String::new();
-        for (id, number) in [(0, false), (1, true)] {
-            let _ = write!(lists, "<w:abstractNum w:abstractNumId=\"{id}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>");
-            for deep in 0..9 {
-                let (kind, text) =
-                    if number { ("decimal", format!("%{}.", deep + 1)) } else { ("bullet", ["•", "◦", "▪"][deep % 3].to_owned()) };
-                let _ = write!(
-                    lists,
-                    "<w:lvl w:ilvl=\"{deep}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{kind}\"/><w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr></w:lvl>",
-                    (deep + 1) * 720
-                );
-            }
-            lists += "</w:abstractNum>";
-        }
-        lists += "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>";
-        for n in 0..numbered.max(1) {
+        )
+        .as_bytes(),
+    )?;
+    zip.add("word/styles.xml", format!("{XML}<w:styles xmlns:w=\"{W}\">{}</w:styles>", word_styles()).as_bytes())?;
+    let mut lists = String::new();
+    for (id, number) in [(0, false), (1, true)] {
+        let _ = write!(lists, "<w:abstractNum w:abstractNumId=\"{id}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>");
+        for deep in 0..9 {
+            let (kind, text) = if number { ("decimal", format!("%{}.", deep + 1)) } else { ("bullet", ["•", "◦", "▪"][deep % 3].to_owned()) };
             let _ = write!(
                 lists,
-                "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>",
-                n + 2
+                "<w:lvl w:ilvl=\"{deep}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{kind}\"/><w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr></w:lvl>",
+                (deep + 1) * 720
             );
         }
-        zip.add("word/numbering.xml", format!("{XML}<w:numbering xmlns:w=\"{W}\">{lists}</w:numbering>").as_bytes())?;
-        zip.add("_rels/.rels", format!(
+        lists += "</w:abstractNum>";
+    }
+    lists += "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>";
+    for n in 0..numbered.max(1) {
+        let _ = write!(
+            lists,
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>",
+            n + 2
+        );
+    }
+    zip.add("word/numbering.xml", format!("{XML}<w:numbering xmlns:w=\"{W}\">{lists}</w:numbering>").as_bytes())?;
+    zip.add("_rels/.rels", format!(
             "{XML}<Relationships xmlns=\"{PACKAGE}/relationships\"><Relationship Id=\"rId1\" Type=\"{OFFICE}/officeDocument\" Target=\"word/document.xml\"/>\
              <Relationship Id=\"rId2\" Type=\"{PACKAGE}/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>").as_bytes())?;
-        zip.add("docProps/core.xml", format!(
+    zip.add("docProps/core.xml", format!(
             "{XML}<cp:coreProperties xmlns:cp=\"{PACKAGE}/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator></cp:coreProperties>",
-            xml_text(&self.title), xml_text(&self.author)).as_bytes())?;
-        const WORD: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
-        zip.add("[Content_Types].xml", format!(
+            xml_text(title), xml_text(author)).as_bytes())?;
+    const WORD: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+    zip.add("[Content_Types].xml", format!(
             "{XML}<Types xmlns=\"{PACKAGE}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>\
              <Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/>\
              <Override PartName=\"/word/document.xml\" ContentType=\"{WORD}.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"{WORD}.styles+xml\"/>\
              <Override PartName=\"/word/numbering.xml\" ContentType=\"{WORD}.numbering+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>").as_bytes())?;
-        Ok(zip.finish())
-    }
+    Ok(zip.finish())
 }
 
 struct Word<'a> {

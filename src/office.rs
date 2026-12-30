@@ -1,6 +1,7 @@
 //! Presentations and Word documents, as pages in the web view of `web.rs`.
 //!
-//! The core turns presentations and `.docx` into HTML (`core/office*.blood`, `core/odp.blood`, `core/ppt.blood`), and macOS's `textutil` does it for older types.
+//! The core turns presentations and `.docx` into HTML (`core/office*.blood`, `core/odp.blood`, `core/ppt.blood`), and for older types macOS's `textutil` does it,
+//! or `office/plain.rs` on other systems.
 //! The page has no scripts and may load only its own pictures. `office/page.js` runs beside it, out of its reach, to
 //! follow the slide in view and to search.
 
@@ -25,11 +26,8 @@ use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
 #[cfg(target_os = "macos")]
 #[path = "office/macos.rs"]
 pub mod native;
-#[cfg(target_os = "linux")]
-#[path = "office/linux.rs"]
-pub mod native;
-#[cfg(windows)]
-#[path = "office/windows.rs"]
+#[cfg(not(target_os = "macos"))]
+#[path = "office/plain.rs"]
 pub mod native;
 
 pub use native::{WORKS, plain_text};
@@ -155,7 +153,7 @@ pub fn page(html: String) -> Part {
     Part { url: HOME.into(), mime: "text/html; charset=utf-8".into(), bytes: html.into_bytes() }
 }
 
-/// Types that macOS can turn into HTML, without their pictures, headers and lists.
+/// Types that become HTML in another way, without their pictures, headers and lists.
 fn old(path: &Path, ext: &str) -> Result<Read, String> {
     if path.metadata().is_ok_and(|m| m.len() > LARGEST_OLD as u64) {
         return Err("This document is larger than 32 MB, which is over the limit. Use the Hex viewer".into());
@@ -515,7 +513,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: old documents")]
     fn documents_keep_their_formatting() {
         let r = open(&samples().join("report.docx")).unwrap();
         let page = html(&r);

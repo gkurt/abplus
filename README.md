@@ -35,6 +35,7 @@ of these. Tables, data, logs, code, Markdown, archives, pictures, video and soun
 - **Pictures** are read and written by AB+ itself. HEIC and AVIF need `libheif` on Linux, in the packages `libheif1`, `libheif-plugin-libde265`
   and `libheif-plugin-dav1d`, and `libheif-plugin-x265` and `libheif-plugin-aomenc` to write them. They don't open on Windows. JPEG 2000
   is read but not written.
+- **`.doc`, RTF and `.odt`** files are read by AB+ itself, so they convert to each other, to Word and to text without another program.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
 Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
@@ -118,7 +119,7 @@ with their title. Animations are left out. `.ppt` and `.odp` files are drawn mor
 a PNG or JPEG picture of it, and numbered lists in `.ppt` files have bullets.
 
 A Word document is one long sheet for each section, with a dashed line at a page break. Its header comes once at the top,
-and notes and footer at the end. `.doc`, RTF and `.odt` files are read by macOS, which leaves out pictures and page headers.
+and notes and footer at the end. `.doc`, RTF and `.odt` files are shown more simply, without pictures and page headers.
 Cmd-F marks all matches, and Cmd-G goes to the next. Documents and slides never run code or load anything from outside the
 file, and their links open in the browser.
 
@@ -567,7 +568,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
   `formats.blood` and `workbook.blood` are the other readers, `tree*.blood` read data and config files
   as a flat list of keys and values (`src/data.rs` draws it), `parquet*.blood` read Parquet files page by page,
   `office*.blood` turn Word and PowerPoint files into HTML (`src/office.rs` shows it), and so do `odp.blood` and `ppt.blood`,
-  `xls.blood` and `ods.blood` read spreadsheets, and `ole.blood` the container of `.xls` and `.ppt`,
+  `xls.blood` and `ods.blood` read spreadsheets, and `ole.blood` the container of `.xls`, `.ppt` and `.doc`,
   `matroska.blood` and `avi.blood` find the frames of a film, `movie.blood` lists them as an MP4 for macOS,
   `query.blood` filters and sorts, and `abi.blood` holds the C functions the window calls.
 - `src/` is the Rune window. `core.rs` binds the library, which `build.rs` compiles.
@@ -579,8 +580,8 @@ Only the releases on GitHub update themselves, and only in the Applications fold
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
-- `src/media/gst.rs` asks GStreamer about a film, and `src/picture/plain.rs` and the files beside it
-  read and write pictures, where macOS's frameworks are missing.
+- `src/media/gst.rs` asks GStreamer about a film, `src/picture/plain.rs` and the files beside it read and write pictures, and `src/office/plain.rs`
+  reads old documents, all of them where macOS's frameworks are missing.
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.

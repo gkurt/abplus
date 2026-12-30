@@ -80,5 +80,5 @@ hr.page, .page { display: block; height: 0; margin: 22pt 0; border: 0; border-to
 .to-end { flex: 1; min-width: 1em; margin: 0 4px; }
 .dots { border-bottom: 1px dotted; }
 .line { border-bottom: 1px solid; }
-/* What `textutil` made of an older type. */
+/* An older type, from `textutil` or `plain.rs`. */
 .old { width: 612pt; padding: 54pt min(72pt, 8vw); line-height: 1.3; }

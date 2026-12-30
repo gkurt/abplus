@@ -44,6 +44,8 @@ unsafe extern "C" {
     fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn ev_brotli(bytes: *const u8, length: usize) -> u64;
+    #[cfg(not(target_os = "macos"))]
+    fn ev_stream(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
     fn ev_office_size(doc: u64) -> u64;
     fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
     fn blood_last_trap_code() -> i32;
@@ -567,6 +569,14 @@ impl Office {
             .collect();
         Ok(Office { note, css, width, height, slides, pages, pictures })
     }
+}
+
+/// One of the streams in an old Office file, or nothing when it has none of this name.
+#[cfg(not(target_os = "macos"))]
+pub fn stream(file: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    let handle = unsafe { ev_stream(file.as_ptr(), file.len(), name.as_ptr(), name.len()) };
+    trapped()?;
+    take_bytes(handle)
 }
 
 /// The error of the last call on this thread, if it stopped early.
