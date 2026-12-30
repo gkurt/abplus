@@ -10,6 +10,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Scroll
 
 use crate::pane::{Pane, PaneId};
 use crate::system::{NAME, holder};
+use crate::theme::{Paint, paint};
 use crate::view::{Fades, count, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
@@ -45,7 +46,7 @@ unsafe extern "C" {
     fn font_about(faces: *mut c_void, face: i32) -> *mut c_char;
     fn font_new(holder: *mut c_void, faces: *mut c_void, wake: extern "C" fn(*mut c_void), context: *mut c_void) -> *mut c_void;
     fn font_face(font: *mut c_void, face: i32, axes: *const f64, count: usize, features: *const c_char);
-    fn font_show(font: *mut c_void, on: bool, grid: bool, dark: bool, size: f64);
+    fn font_show(font: *mut c_void, on: bool, grid: bool, dark: bool, back: u32, ink: u32, size: f64);
     fn font_find(font: *mut c_void, text: *const c_char);
     fn font_move(font: *mut c_void, way: c_char);
     fn font_state(font: *mut c_void, out: *mut Now);
@@ -246,7 +247,7 @@ struct Font {
     /// Shows the panel on the side. By the panel's width until it is set.
     about: Option<bool>,
     /// What `font_show` was last told.
-    told: Cell<Option<(bool, bool, bool, f32)>>,
+    told: Cell<Option<(bool, bool, Paint, f32)>>,
     width: Cell<f32>,
 }
 
@@ -286,13 +287,13 @@ impl Font {
         unsafe { font_face(v.raw, self.face as i32, axes.as_ptr(), axes.len() / 2, features.as_ptr()) };
     }
 
-    fn tell(&self, dark: bool) {
+    fn tell(&self, paint: Paint) {
         let size = self.sizes[usize::from(self.grid)];
-        let now = (self.on_screen, self.grid, dark, size);
+        let now = (self.on_screen, self.grid, paint, size);
         if self.told.replace(Some(now)) != Some(now)
             && let Some(v) = &self.view
         {
-            unsafe { font_show(v.raw, now.0, now.1, now.2, f64::from(size)) };
+            unsafe { font_show(v.raw, now.0, now.1, paint.dark, paint.sheet, paint.ink, f64::from(size)) };
         }
     }
 
@@ -424,7 +425,7 @@ impl Font {
 impl Body for Font {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.tell(k.dark);
+        self.tell(paint(k));
         let page = el()
             .key("font")
             .label(if self.grid { "All characters" } else { "Sample text" })
@@ -561,8 +562,8 @@ impl Body for Font {
 
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
-        if let Some((_, _, dark, _)) = self.told.get() {
-            self.tell(dark);
+        if let Some((_, _, paint, _)) = self.told.get() {
+            self.tell(paint);
         }
     }
 }

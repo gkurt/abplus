@@ -24,7 +24,7 @@ pub unsafe fn font_new(_holder: *mut c_void, _faces: *mut c_void, _wake: extern 
 
 pub unsafe fn font_face(_font: *mut c_void, _face: i32, _axes: *const f64, _count: usize, _features: *const c_char) {}
 
-pub unsafe fn font_show(_font: *mut c_void, _on: bool, _grid: bool, _dark: bool, _size: f64) {}
+pub unsafe fn font_show(_font: *mut c_void, _on: bool, _grid: bool, _dark: bool, _back: u32, _ink: u32, _size: f64) {}
 
 pub unsafe fn font_find(_font: *mut c_void, _text: *const c_char) {}
 

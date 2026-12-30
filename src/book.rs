@@ -11,13 +11,12 @@ use std::path::PathBuf;
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar};
 
-use crate::State;
 use crate::pane::{Pane, PaneId};
 use crate::search::{Place, Seek};
-use crate::settings;
 use crate::view::{Fades, count, message};
 use crate::viewer::{Body, Make, Source};
 use crate::web::{Broken, NOTHING, Now, Web, ZOOM_IN, ZOOM_OUT};
+use crate::{State, settings, theme};
 
 pub mod epub;
 pub mod markup;
@@ -115,7 +114,7 @@ struct Book {
     wanted: Option<usize>,
     on_screen: bool,
     /// The theme that the page was last told. `None` while it loads.
-    dressed: Cell<Option<bool>>,
+    dressed: Cell<Option<theme::Theme>>,
     width: Cell<f32>,
 }
 
@@ -215,12 +214,13 @@ impl Book {
     }
 
     /// Gives the page the window's theme, and shows it once it has one.
-    fn dress(&self, dark: bool) {
+    fn dress(&self, k: &Kit) {
         let Some(w) = self.web.as_ref().filter(|_| !self.now.loading) else { return };
-        if self.dressed.replace(Some(dark)) == Some(dark) {
+        let now = Some(theme::hues(k).theme);
+        if self.dressed.replace(now) == now {
             return;
         }
-        w.run(&format!("ab.dark({dark})"));
+        w.run(&theme::dress_page(k));
         w.show(self.on_screen);
     }
 
@@ -243,19 +243,18 @@ impl Book {
 impl Body for Book {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.dress(k.dark);
+        self.dress(k);
         let error = self.now.error();
         if !error.is_empty() {
             return message(&error, k);
         }
-        let back = if k.dark { rune::Color::srgb(0x1b1b1d) } else { rune::Color::WHITE };
         let page = el()
             .key("page")
             .label(self.entry().map_or(format!("Section {}", self.chapter() + 1), |i| self.entries[i].name.clone()))
             .h_full()
             .grow(1.0)
             .min_w(0.0)
-            .fill(back);
+            .fill(theme::hues(k).sheet);
         let page = match &self.web {
             Some(w) => w.behind(page),
             None => page,

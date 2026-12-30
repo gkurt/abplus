@@ -1,6 +1,6 @@
-:root { --back: #e8e8ea; --line: #0002; --text: #55555c; --mark: #2f7bf6; --zoom: 1; color-scheme: light; }
-:root.dark { --back: #1b1b1d; --line: #fff2; --text: #a0a0a8; }
-html, body { margin: 0; background: var(--back); }
+:root { --desk: #e8e8ea; --line: #0002; --text: #55555c; --mark: #2f7bf6; --zoom: 1; color-scheme: light; }
+:root.dark { --desk: #1b1b1d; --line: #fff2; --text: #a0a0a8; }
+html, body { margin: 0; background: var(--desk); }
 body { -webkit-text-size-adjust: none; -webkit-font-smoothing: antialiased; }
 @font-face { font-family: like-calibri; src: local("Helvetica Neue"); size-adjust: 92%; }
 @font-face { font-family: like-calibri; src: local("Helvetica Neue Bold"); font-weight: 700; size-adjust: 92%; }

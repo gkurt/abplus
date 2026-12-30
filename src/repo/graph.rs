@@ -3,23 +3,11 @@
 use rune::{Color, El, LineCap, Shape, canvas};
 use rune_kit::Kit;
 
-use super::ink;
 use crate::git::Commit;
 
 /// Lines further right than this aren't drawn.
 const MOST: usize = 12;
 const STEP: f32 = 12.0;
-const COLOURS: [(u32, u32); 8] = [
-    (0x2f7bf6, 0x52a9ff),
-    (0xc2410c, 0xf59e5b),
-    (0x18794e, 0x4cc38a),
-    (0x8d3a9c, 0xd19dff),
-    (0xcd2b31, 0xff8589),
-    (0x0c7792, 0x3dc7dc),
-    (0x946800, 0xe2b93b),
-    (0x5b5bd6, 0xa5a5ff),
-];
-
 /// A line that goes to a lane, or comes from one.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Line {
@@ -103,7 +91,8 @@ impl Row {
 
     pub fn draw(&self, height: f32, back: Color, k: &Kit) -> El {
         let x = |lane: usize| (lane.min(MOST) as f32 + 0.5) * STEP;
-        let colour = |c: usize| ink(COLOURS[c % COLOURS.len()], k);
+        let lanes = crate::theme::hues(k).lanes;
+        let colour = |c: usize| lanes[c % lanes.len()];
         let (at, middle) = (x(self.lane), height / 2.0);
         // Leaves one lane upright and comes into the other upright.
         let bend = |from: [f32; 2], to: [f32; 2]| -> Vec<[f32; 2]> {

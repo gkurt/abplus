@@ -572,7 +572,7 @@ show its files. The number beside a name is the count of its other worktrees, an
 list is opened, and the results are saved. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
 
 Cmd-B hides the panel and Cmd-Shift-O opens a folder. The buttons at the top open the settings and switch between
-the light and dark theme (Shift-Cmd-L).
+the light and the dark [theme](#themes) (Shift-Cmd-L).
 
 ## Open in
 
@@ -591,6 +591,30 @@ for each folder. Choose Full Disk Access there, press + under the list and pick 
 `ABP_SIGN="Apple Development" ./bundle.sh`.
 
 Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
+
+### Themes
+
+| Theme | |
+|---|---|
+| System | Light or dark, as the system is |
+| Light, Dark | Grey, with blue |
+| Blood | Dark: arterial red on almost black |
+| Plasma | Light: the straw yellow of plasma |
+| Serum | Light: pale and clinical, with teal |
+| Drug | Dark: neon pink and cyan on violet |
+| Virus | Dark: toxic green, with magenta |
+| Vein | Dark: blue |
+| Marrow | Dark: bone on warm brown |
+| Platelet | Light: the violet of a stain |
+| Donor | Light: red on white |
+
+Choose one in Settings, or type "theme" in the command menu (F1). It applies to all windows at once. With System, Settings also asks which theme
+to show while the system is light and which while it is dark. The button in the side panel and Shift-Cmd-L switch between the light and the
+dark theme that were used last.
+
+Themes colour the app, code, Markdown, notebooks and the text of books. Web pages, PDFs, pictures, slides and documents keep their own colours.
+Previews in Finder are light or dark, as the system is. From Blood to Donor, deleted lines are orange-red and added ones teal, which also differ
+for people who don't see red and green apart.
 
 ## Updates
 
@@ -618,7 +642,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
   viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs`, `files.rs` and `checkouts.rs` are the side
-  panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+  panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", `theme.rs` has the themes, and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `src/system.rs` and `src/system/` hold what differs between systems, and `linux.rs` and `windows.rs` in the folder of a viewer are its side of them.
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.

@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use rune::{Align, Color, ColorSpan, El, Icon, Key, KeyEvent, ScrollSpec, Tx, Waker, col, el, row, text};
-use rune_kit::syntax::{Syntax, SyntaxTheme};
+use rune_kit::syntax::Syntax;
 use rune_kit::{Button, ButtonVariant, IconButton, Kit};
 
 use crate::core::Doc;
@@ -25,7 +25,7 @@ use crate::pane::{Pane, PaneId, next_version};
 use crate::search::Seek;
 use crate::view::{Fades, count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source, extension};
-use crate::{State, code, data, links};
+use crate::{State, code, data, links, theme};
 pub use parse::plain;
 use parse::{Field, Head, Level, head, json, named};
 
@@ -672,25 +672,11 @@ struct Look {
 
 fn level_ink(level: Level, k: &Kit) -> Color {
     match level {
-        Level::Error => Color::srgb(if k.dark { 0xff6369 } else { 0xcd2b31 }),
-        Level::Warn => Color::srgb(if k.dark { 0xf1a10d } else { 0xad5700 }),
-        Level::Info => Color::srgb(if k.dark { 0x52a9ff } else { 0x006adc }),
+        Level::Error => theme::hues(k).red,
+        Level::Warn => theme::hues(k).amber,
+        Level::Info => theme::hues(k).blue,
         _ => k.c.text_muted,
     }
-}
-
-/// Red to white, as terminals have them.
-fn code_ink(code: u8, k: &Kit) -> Color {
-    let (light, dark) = [
-        (0xcd2b31, 0xff6369),
-        (0x18794e, 0x4cc38a),
-        (0xad5700, 0xf1a10d),
-        (0x006adc, 0x52a9ff),
-        (0x8d3a9c, 0xd19dff),
-        (0x0c7792, 0x3dc7dc),
-        (0x5c5c61, 0xe0e0e4),
-    ][usize::from(code.clamp(1, 7)) - 1];
-    Color::srgb(if k.dark { dark } else { light })
 }
 
 impl Logs {
@@ -710,7 +696,7 @@ impl Logs {
                 Role::Key => look.key,
                 Role::Text => look.text,
                 Role::Faint => k.c.text_muted,
-                Role::Code(c) => code_ink(*c, k),
+                Role::Code(c) => theme::hues(k).terminal(*c),
             };
             ColorSpan::new(r.start as u32, r.end as u32, c)
         }));
@@ -935,7 +921,7 @@ impl Body for Logs {
         if self.len() == 0 {
             return out.child(message(if self.filtered() { "No entries match." } else { "This log is empty." }, k));
         }
-        let t = SyntaxTheme::from_kit(k);
+        let t = theme::syntax(k);
         let look = Look {
             kit: k.clone(),
             key: t.color(Syntax::Property),

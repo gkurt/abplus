@@ -47,6 +47,7 @@ use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::pdf::{Line, Now, Place, Read, Spot, View, is_headless};
 use crate::system::{IS_MACOS, NAME};
+use crate::theme::{self, Paint};
 use crate::view::{Tone, banner, count};
 use crate::viewer::{Body, Make, Source};
 use crate::web::Broken;
@@ -134,7 +135,7 @@ pub struct Editor {
     agreed: bool,
     needle: String,
     on_screen: bool,
-    dark: Cell<Option<bool>>,
+    dressed: Cell<Option<Paint>>,
     /// Where the pages are in the window.
     area: [f32; 4],
     /// How far they are scrolled when there is no view, as in tests.
@@ -196,7 +197,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             agreed: false,
             needle: String::new(),
             on_screen: true,
-            dark: Cell::new(None),
+            dressed: Cell::new(None),
             area: [0.0; 4],
             top: 0.0,
             waker,
@@ -453,10 +454,11 @@ impl Editor {
 impl Body for Editor {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        if self.dark.replace(Some(k.dark)) != Some(k.dark)
+        let paint = theme::paint(k);
+        if self.dressed.replace(Some(paint)) != Some(paint)
             && let Some(v) = &self.view
         {
-            v.show(self.on_screen, k.dark);
+            v.show(self.on_screen, paint);
         }
         let pages =
             col().key("pdf-pages").grow(1.0).h_full().min_w(0.0).min_h(0.0).clip_rounded(0.0).child(self.canvas(id, k)).children(self.notice(id, k));
@@ -681,7 +683,7 @@ impl Body for Editor {
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
         if let Some(v) = &self.view {
-            v.show(on, self.dark.get().unwrap_or_default());
+            v.show(on, self.dressed.get().unwrap_or_default());
         }
     }
 }

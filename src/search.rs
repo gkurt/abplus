@@ -750,7 +750,7 @@ impl Search {
             Row::Hit(_, h) => {
                 let Some(hit) = found.hits.get(h as usize) else { return el() };
                 let place = hit.place.to_string();
-                let amber = rune::Color::srgb(0xf5b83d).alpha(if k.dark { 0.38 } else { 0.45 });
+                let amber = crate::theme::hues(k).mark.alpha(if k.dark { 0.38 } else { 0.45 });
                 let marks = hit.marks.iter().map(|m| TextHighlight::new(m.0 as usize..m.1 as usize, amber).pad(0.0).radius(2.0));
                 let words = text(hit.text.as_str()).key("words").font(k.ty.mono).color(k.c.text_base).text_highlights(marks);
                 out.role("button")

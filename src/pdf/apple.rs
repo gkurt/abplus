@@ -10,12 +10,13 @@ use rune_kit::Kit;
 use super::{Line, Now, Place, Spot};
 use crate::pane::PaneId;
 use crate::system::{NAME, holder};
+use crate::theme::Paint;
 
 unsafe extern "C" {
     fn pdf_read(bytes: *const u8, length: usize, pages: *mut i32) -> *mut c_void;
     fn pdf_drop(document: *mut c_void);
     fn pdf_new(holder: *mut c_void, document: *mut c_void, wake: extern "C" fn(*mut c_void), context: *mut c_void) -> *mut c_void;
-    fn pdf_shown(pdf: *mut c_void, on: bool, dark: bool);
+    fn pdf_shown(pdf: *mut c_void, on: bool, dark: bool, back: u32);
     fn pdf_command(pdf: *mut c_void, key: c_char);
     fn pdf_find(pdf: *mut c_void, text: *const c_char);
     fn pdf_want(pdf: *mut c_void, page: u32, skip: u32);
@@ -124,8 +125,8 @@ impl View {
         unsafe { pdf_mark(self.raw, page as i32, places.as_ptr().cast(), places.len()) };
     }
 
-    pub fn show(&self, on: bool, dark: bool) {
-        unsafe { pdf_shown(self.raw, on, dark) };
+    pub fn show(&self, on: bool, paint: Paint) {
+        unsafe { pdf_shown(self.raw, on, paint.dark, paint.desk) };
     }
 
     pub fn now(&self) -> Now {

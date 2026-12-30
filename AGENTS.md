@@ -80,6 +80,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   Linux desktops share, and `thumbs/ours.rs` makes those of pictures.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `src/theme.rs`: the themes as data, and all colours that follow from one. `src/theme/view.rs` is their choice in the settings.
 - `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
 - `src/system/freedesktop.rs`: the types of files, the apps and the default apps of a Linux desktop.
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
@@ -185,7 +186,6 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   and remembers the answer in `trusted.txt` beside the settings. A new `Op` that can run a hook names it in `Op::hooks`.
 - An operation that depends on what the person saw, such as dropping `stash@{0}`, checks the hash first.
 - A viewer with workers of its own waits for them in `poll` in headless runs. `Body::busy` is for viewers that wait for `State`.
-- Selectable text needs `.selection_color(selection())`, because Rune's own colour can't be seen on a light page.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - macOS reports where a dragged window is only about every 0.1 seconds. Rune takes that for a refusal and moves the window too, which
@@ -272,6 +272,21 @@ Updates use `rune-update`, but not its `UpdaterService`, which downloads before 
 - The new version runs with `--stage-warm` before it is installed and with `--apply-update` to take the old one's place. `help_if_asked`
   handles both and has to stay before anything else that starts the app.
 - After a change here or in how AB+ starts and quits, run `release/try.py`, whose first lines say how.
+
+## Colours
+
+Nothing outside `src/theme.rs` names a colour for one theme, or asks which theme it is.
+
+- Take surfaces, text, lines and buttons from the kit (`k.c.text_muted`). Take what has a meaning from `theme::hues(k)`: `red` for deleted and
+  failed, `green` for added, `amber` for changed, `mark` behind what was found. `k.dark` is only for strengths, such as an `alpha`.
+- Rune's views of code don't know our colours: give `CodeEditor` and `DiffView` `.syntax_theme(theme::syntax(k))`, and `Markdown`
+  `.style(theme::markdown(k))`. Selectable text needs `.selection_color(view::selection())`.
+- A page that we write uses CSS variables, and gets them with the script `theme::dress_page(k)`. Views that macOS draws get
+  `theme::paint(k)`. Both are told again when `hues(k).theme` or the `Paint` is another one, not when `k.dark` is.
+- White is for what is a sheet of paper: PDFs, slides, documents, a signature. What belongs to a file keeps its colours.
+- A colour with a new meaning is a field of `Hues`, with its values for the light and the dark theme in `derive`. The tests hold every theme to
+  the contrast of its text, and added and deleted apart for people who don't see red and green.
+- Don't show a meaning by colour alone: a sign, a letter or a word goes with it.
 
 ## Testing on someone's Mac
 

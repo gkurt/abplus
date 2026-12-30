@@ -11,7 +11,7 @@ use crate::pane::{Pane, PaneId};
 use crate::search::{self, Seek};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source};
-use crate::{State, keys};
+use crate::{State, keys, theme};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -90,7 +90,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             now: Now::default(),
             needle: String::new(),
             on_screen: true,
-            dark: Cell::new(None),
+            dressed: Cell::new(None),
         })
     }))
 }
@@ -104,7 +104,7 @@ pub struct Pages {
     needle: String,
     on_screen: bool,
     /// The theme that the view was last told.
-    dark: Cell<Option<bool>>,
+    dressed: Cell<Option<theme::Paint>>,
 }
 
 impl Pages {
@@ -120,10 +120,10 @@ impl Pages {
         }
     }
 
-    fn dress(&self, dark: bool) {
-        self.dark.set(Some(dark));
+    fn dress(&self, paint: theme::Paint) {
+        self.dressed.set(Some(paint));
         if let Some(v) = &self.view {
-            v.show(self.on_screen, dark);
+            v.show(self.on_screen, paint);
         }
     }
 }
@@ -162,8 +162,8 @@ fn with(id: PaneId, f: impl Fn(&mut Pages) + 'static) -> impl Fn(&mut State) + '
 impl Body for Pages {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        if self.dark.get() != Some(k.dark) {
-            self.dress(k.dark);
+        if self.dressed.get() != Some(theme::paint(k)) {
+            self.dress(theme::paint(k));
         }
         let pages = el().key("pages").label(format!("Page {} of {}", self.now.page, self.pages)).w_full().grow(1.0).min_h(0.0).fill(k.c.bg_deep);
         let pages = self.view.iter().fold(pages, |el, v| v.under(el, &self.slot, id, k).children(v.over(id, true, k)));
@@ -282,6 +282,6 @@ impl Body for Pages {
 
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
-        self.dress(self.dark.get().unwrap_or_default());
+        self.dress(self.dressed.get().unwrap_or_default());
     }
 }

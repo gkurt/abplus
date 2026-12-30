@@ -19,13 +19,12 @@ use crate::fileops::From;
 use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::search::Part;
-use crate::settings::Theme;
 use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
     Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
-    tabs, update,
+    tabs, theme, update,
 };
 
 /// The height of the strip at the top of each panel.
@@ -38,11 +37,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 /// The window, and whether a menu or a dialog is over its panels.
 fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
-    let k = Kit::neutral(match s.settings.theme {
-        Theme::System => cx.system_dark(),
-        Theme::Light => false,
-        Theme::Dark => true,
-    });
+    let k = s.settings.shown(cx.system_dark()).kit();
+    theme::show(&k);
     s.dark.set(k.dark);
     s.still.set(cx.system_reduced_motion());
     cx.foreground(k.c.text_base);
@@ -107,14 +103,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
 }
 
 fn help_look(k: &Kit) -> HelpLook {
-    HelpLook::system(k.dark)
-        .font(k.ty.text_xsmall)
-        .radius(6.0)
-        .padding(8.0, 5.0)
-        .max_width(Some(360.0))
-        .delay(0.15)
-        .skip_delay(0.6)
-        .fade(0.08, 0.05, 1.0)
+    theme::help(k).font(k.ty.text_xsmall).radius(6.0).padding(8.0, 5.0).max_width(Some(360.0)).delay(0.15).skip_delay(0.6).fade(0.08, 0.05, 1.0)
 }
 
 /// The open files side by side. `area` is where they go in the window.
@@ -524,9 +513,9 @@ pub fn panel_button(w: WinId, k: &Kit) -> El {
         .key("panel-toggle")
 }
 
-pub fn theme_button(k: &Kit) -> El {
+pub fn theme_button(s: &State, k: &Kit) -> El {
     IconButton::new(if k.dark { &SUN } else { &MOON })
-        .help(if k.dark { "Light theme" } else { "Dark theme" })
+        .help(format!("{} theme", s.settings.other_theme(k.dark).name()))
         .shortcut(keys::THEME)
         .on_press(|s: &mut State| s.toggle_theme())
         .build(k)
@@ -650,7 +639,7 @@ pub fn keep_scroll(e: El, id: PaneId) -> El {
 
 /// Behind selected text. Rune's own is white, which nobody sees on a light page.
 pub fn selection() -> rune::Color {
-    rune::Color::srgb(0x2f7bf6).alpha(0.3)
+    theme::selection()
 }
 
 pub fn message(what: &str, k: &Kit) -> El {
@@ -882,6 +871,7 @@ fn markdown(id: PaneId, o: &Open, k: &Kit) -> El {
         col().w_full().items_center().px(24.0).py(28.0).child(
             col().w_full().max_w(720.0).selection_group(true).child(
                 Markdown::new(src)
+                    .style(theme::markdown(k))
                     .selectable(true)
                     .scroll_wide(true)
                     .on_link_tx(move |s: &mut State, url, tx| links::open(s, id, url, tx))

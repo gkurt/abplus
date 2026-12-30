@@ -37,7 +37,7 @@ pub unsafe fn model_new(_holder: *mut c_void, _scene: *mut c_void) -> *mut c_voi
 
 pub unsafe fn model_stand(_model: *mut c_void, _third: bool, _dark: bool) {}
 
-pub unsafe fn model_show(_model: *mut c_void, _on: bool, _dark: bool, _ground: bool, _edges: i32) {}
+pub unsafe fn model_show(_model: *mut c_void, _on: bool, _dark: bool, _back: u32, _ground: bool, _edges: i32) {}
 
 pub unsafe fn model_command(_model: *mut c_void, _key: c_char) {}
 

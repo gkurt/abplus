@@ -15,6 +15,7 @@ use super::work::{Key, Match, Shared};
 use super::{Read, words};
 use crate::pane::PaneId;
 use crate::pdf::{Line, Now, Place, Spot};
+use crate::theme::Paint;
 use crate::{State, links};
 
 /// Around and between pages.
@@ -420,7 +421,7 @@ impl View {
         self.sight().marks = (page, places.to_vec());
     }
 
-    pub fn show(&self, on: bool, _: bool) {
+    pub fn show(&self, on: bool, _: Paint) {
         if !on {
             self.shared.want(Vec::new());
         }

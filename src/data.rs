@@ -15,18 +15,18 @@ use std::thread;
 use std::time::Duration;
 
 use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Mods, Tx, Waker, col, el, icon, row, text};
-use rune_kit::syntax::{Syntax, SyntaxTheme};
-use rune_kit::{Button, IconButton, Kit};
+use rune_kit::syntax::Syntax;
+use rune_kit::{Button, FindHighlightColors, IconButton, Kit};
 
 use syntax::{Limit, Line, Role, Style};
 
-use crate::State;
 use crate::core::{Doc, Node, NodeKind, Tree};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::search::{Place, Seek};
 use crate::view::{Fades, count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
+use crate::{State, theme};
 
 /// In a list of rows, the end of a node rather than its start.
 const CLOSE: u32 = 1 << 31;
@@ -1006,12 +1006,12 @@ struct Ink {
     edge: Color,
     mono: rune::tok::TextStyle,
     small: rune::tok::TextStyle,
-    dark: bool,
+    found: FindHighlightColors,
 }
 
 impl Ink {
     fn new(k: &Kit) -> Ink {
-        let t = SyntaxTheme::from_kit(k);
+        let t = theme::syntax(k);
         Ink {
             key: t.color(Syntax::Property),
             tag: t.color(Syntax::Keyword),
@@ -1029,7 +1029,7 @@ impl Ink {
             edge: k.c.border_base,
             mono: k.ty.mono,
             small: k.ty.text_xsmall,
-            dark: k.dark,
+            found: k.find_highlight_colors(),
         }
     }
 
@@ -1139,7 +1139,7 @@ impl TreeView {
             .min_w(0.0);
         out = crate::links::with(out, line.links, id, ink.link);
         match found {
-            Some((a, b)) => out.text_highlight(Kit::neutral(ink.dark).find_highlight(a..b, current)),
+            Some((a, b)) => out.text_highlight(ink.found.highlight(a..b, current)),
             None => out,
         }
     }

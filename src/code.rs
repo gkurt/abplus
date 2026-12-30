@@ -17,12 +17,12 @@ use rune::{Align, ColorSpan, Cursor, El, Icon, Key, KeyEvent, TextHighlight, Tx,
 use rune_kit::syntax::{SessionConfig, SyntaxSession, SyntaxTheme};
 use rune_kit::{IconButton, Kit};
 
-use crate::State;
 use crate::edit::text::Editor;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::search::Seek;
 use crate::view::{FADE, Fades, count, keep_scroll, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
+use crate::{State, theme};
 use fold::{Fold, folds};
 use text::{BLOCK, Block, Colours, MAX_MATCHES, Text, cells, find};
 
@@ -465,9 +465,9 @@ impl Body for Code {
         if self.text.all.is_empty() {
             return out.child(message("This file is empty.", k));
         }
-        let amber = rune::Color::srgb(0xf5b83d);
+        let amber = theme::hues(k).mark;
         let look = Look {
-            theme: SyntaxTheme::from_kit(k),
+            theme: theme::syntax(k),
             mono: k.ty.mono,
             ink: k.c.text_base,
             link: k.c.text_accent,

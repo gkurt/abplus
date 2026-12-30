@@ -7,6 +7,7 @@ use rune_kit::{IconButton, Kit, Menu, MenuEntry, Placement, TextInput};
 
 use crate::finder::{card, score};
 use crate::system::IS_MACOS;
+use crate::theme::Theme;
 use crate::view::Fades;
 use crate::viewer::Viewer;
 use crate::window::{Place, WinId};
@@ -196,6 +197,7 @@ fn entries(s: &State, w: WinId) -> Vec<Entry> {
     }
     let fixed = ALL.iter().filter(|c| c.keys != keys::COMMANDS);
     out.extend(fixed.map(|c| Entry { name: c.name.into(), keys: c.keys, run: Rc::new(|s, tx| c.go(s, tx)) }));
+    out.extend(Theme::ALL.map(|t| Entry { name: format!("Theme: {}", t.name()), keys: "", run: Rc::new(move |s, _| s.use_theme(t)) }));
     out
 }
 

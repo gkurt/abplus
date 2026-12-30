@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner, legible};
 
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
@@ -20,7 +20,7 @@ use crate::system::home;
 use crate::view::{Fades, Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{APP, Done, Dragged, State};
-use crate::{checkouts, commands, fileops, folder_icons, icons};
+use crate::{checkouts, commands, fileops, folder_icons, icons, theme};
 
 pub const ROW: f32 = 28.0;
 pub const ICON: f32 = 16.0;
@@ -38,10 +38,13 @@ const PAUSE: Duration = Duration::from_millis(80);
 /// Letters typed within this time belong to one name.
 const TYPING: Duration = Duration::from_millis(1000);
 
-/// Pierre's colours.
+/// The colours of rows with files.
 #[derive(Clone, Copy)]
 pub struct Look {
     dark: bool,
+    /// Icons need to be told apart from this, in themes that they were not drawn for.
+    back: Option<Color>,
+    folder: Option<Color>,
     pub ink: Color,
     pub muted: Color,
     guide: Color,
@@ -54,16 +57,17 @@ pub struct Look {
 
 impl Look {
     pub fn new(k: &Kit) -> Look {
-        let (muted, accent) = (Color::srgb(0x84848a), Color::srgb(0x009fff));
-        let (ink, hover, chosen) = if k.dark { (0xadadb1, 0.10, 0.18) } else { (0x5c5c61, 0.08, 0.14) };
+        let h = theme::hues(k);
         Look {
             dark: k.dark,
-            ink: Color::srgb(ink),
-            muted,
-            guide: muted.alpha(0.25),
-            hover: accent.alpha(hover),
-            chosen: accent.alpha(chosen),
-            accent,
+            back: h.folder.map(|_| k.c.bg_base),
+            folder: h.folder,
+            ink: h.row_ink,
+            muted: h.row_muted,
+            guide: h.row_muted.alpha(0.25),
+            hover: h.row_hover,
+            chosen: h.row_chosen,
+            accent: h.row_accent,
             group: "files",
         }
     }
@@ -72,12 +76,18 @@ impl Look {
         self.chosen
     }
 
+    fn icon_ink(&self, art: &icons::Art) -> Color {
+        let own = Color::srgb(if self.dark { art.dark } else { art.light });
+        let own = self.folder.filter(|_| art.light == folder_icons::BLUE).unwrap_or(own);
+        self.back.map_or(own, |back| legible(own, back, 3.0))
+    }
+
     pub fn art(&self, art: &'static icons::Art) -> El {
         self.art_of(art, ICON)
     }
 
     pub fn art_of(&self, art: &'static icons::Art, size: f32) -> El {
-        icon(&art.icon, size).color(Color::srgb(if self.dark { art.dark } else { art.light })).a11y_hidden()
+        icon(&art.icon, size).color(self.icon_ink(art)).a11y_hidden()
     }
 }
 
@@ -97,7 +107,7 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .children(commands::menu_button(s, w, k, layer))
         .child(el().grow(1.0))
         .child(gear(s, w, k))
-        .child(theme_button(k))
+        .child(theme_button(s, k))
         .child(panel_button(w, k));
     let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(lists(s, w, k));
     let checkouts = s.win(w).checkouts;
