@@ -40,6 +40,9 @@ const PAGE: [(&CStr, &CStr, &[u8]); 5] = [
     (c"/hand.woff2", c"font/woff2", include_bytes!("../draw/page/hand.woff2")),
 ];
 
+/// The shortcuts of the page: turning, duplicating, grouping, redoing and zooming. On macOS and Windows the app gets all others first, such as the one that saves.
+const KEYS: &[u8] = b"l r d g y = shift+= - 0 9";
+
 #[repr(C)]
 pub struct RawPart {
     pub path: *const c_char,
@@ -257,7 +260,11 @@ impl Page {
             length: bytes.len(),
             stays,
         };
-        let mut parts = vec![part(c"/app/setup", c"application/json", setup.as_bytes(), false), part(c"/app/picture", about.mime(), file, false)];
+        let mut parts = vec![
+            part(c"/app/setup", c"application/json", setup.as_bytes(), false),
+            part(c"/app/picture", about.mime(), file, false),
+            part(c"/keys", c"text/plain", KEYS, true),
+        ];
         parts.extend(PAGE.iter().map(|(path, mime, bytes)| part(path, mime, bytes, true)));
         let inbox = Box::into_raw(Box::new(Inbox { now: RefCell::default(), saves: RefCell::default(), waker }));
         // SAFETY: what doesn't stay is copied before this returns.
