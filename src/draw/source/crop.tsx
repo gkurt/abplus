@@ -1,7 +1,7 @@
 import { onWheel } from './wheel.ts';
 import type { Surface } from 'drawz/dom';
+import type { PictureEditor } from 'drawz/web';
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
-import type { Stage } from './picture.ts';
 import { type Place, placeOf } from './view.ts';
 
 /** In pixels of the picture. */
@@ -61,22 +61,23 @@ const cursors: Record<string, string> = { '-1,-1': 'nwse', '1,1': 'nwse', '1,-1'
 /** The frame of a crop over the picture. */
 export function CropFrame({
   surface,
-  stage,
+  editor,
   area,
   ratio,
   onChange,
 }: {
   surface: Surface;
-  stage: Stage;
+  editor: PictureEditor;
   area: Area;
   ratio: number | null;
   onChange: (area: Area) => void;
 }) {
-  const [place, setPlace] = useState<Place>(() => placeOf(surface, stage));
+  const [place, setPlace] = useState<Place>(() => placeOf(surface, editor));
+  const { size } = editor;
   const box = useRef<HTMLDivElement | null>(null);
   const held = useRef<{ handle: Handle | null; from: Area; x: number; y: number } | null>(null);
   // The camera is outside React.
-  useEffect(() => surface.camera?.subscribe(() => setPlace(placeOf(surface, stage))), [surface, stage]);
+  useEffect(() => surface.camera?.subscribe(() => setPlace(placeOf(surface, editor))), [surface, editor]);
   // React listens to the wheel without being able to stop it.
   useEffect(() => {
     const el = box.current;
@@ -84,7 +85,7 @@ export function CropFrame({
     el?.addEventListener('wheel', wheel, { passive: false });
     return () => el?.removeEventListener('wheel', wheel);
   }, [surface]);
-  const scale = place.width / stage.w;
+  const scale = place.width / size.width;
   const down = (handle: Handle | null) => (e: PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -97,12 +98,12 @@ export function CropFrame({
     const [dx, dy] = [(e.clientX - h.x) / scale, (e.clientY - h.y) / scale];
     const { from, handle } = h;
     if (!handle) {
-      onChange({ ...from, x: clamp(Math.round(from.x + dx), 0, stage.w - from.w), y: clamp(Math.round(from.y + dy), 0, stage.h - from.h) });
+      onChange({ ...from, x: clamp(Math.round(from.x + dx), 0, size.width - from.w), y: clamp(Math.round(from.y + dy), 0, size.height - from.h) });
       return;
     }
     const x = (handle[0] < 0 ? from.x : from.x + from.w) + dx;
     const y = (handle[1] < 0 ? from.y : from.y + from.h) + dy;
-    onChange(dragged(from, handle, x, y, stage, ratio));
+    onChange(dragged(from, handle, x, y, { w: size.width, h: size.height }, ratio));
   };
   const up = () => (held.current = null);
   return (

@@ -1,29 +1,17 @@
-import {
-  alphaOf,
-  colorChange,
-  COLORS,
-  defaultAction,
-  fontSizeFor,
-  isToolId,
-  opaqueOf,
-  type SelectionAction,
-  setLook,
-  sizeChange,
-  type ToolId,
-  withOpacity,
-} from 'drawz';
+import { COLORS, defaultAction, isToolId, opaqueOf, type SelectionAction, setLook, sizeChange, swatchChange, type ToolId } from 'drawz';
 import type { Surface } from 'drawz/dom';
 import { DrawingCanvas } from 'drawz/react';
 import { ToolbarProvider } from 'drawz/react/toolbar';
 import { ACTION_LABELS, actionOf, type HistoryAction, selectionActionOf, shortcutOf } from 'drawz/toolbar';
-import { configureInk } from 'drawz/web';
+import { configureInk, type PictureEditor, type PictureStep } from 'drawz/web';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { DrawzSelectionBar } from '@/components/drawz/drawz-selection-bar';
 import { type Act, type Calls, fail, send, type Setup } from './app.ts';
 import { type Area, CropFrame, shaped } from './crop.tsx';
-import { type Op, Picture, type Stage } from './picture.ts';
-import { fit, limits, scaleOf, showUnder } from './view.ts';
+import { Picture } from './picture.ts';
+import { fit, limits, placeOf, scaleOf, showUnder } from './view.ts';
 import './style.css';
 
 /** Keys that the app's menus have, and tools that leave nothing in a picture. */
@@ -31,12 +19,12 @@ const NOT_HERE = ['tool.comment', 'tool.ruler', 'edit.bringForward', 'edit.sendB
 const NO_KEYS = ['front', 'forward', 'backward', 'back', 'ungroup'];
 
 /** The tools that change the whole picture. The app has their buttons. */
-const ACTS: Record<Act, { op?: Op; is: (e: KeyboardEvent) => boolean }> = {
+const ACTS: Record<Act, { step?: PictureStep; is: (e: KeyboardEvent) => boolean }> = {
   crop: { is: (e) => plain(e, 'KeyX') },
-  'turn-left': { op: { kind: 'turn', by: 270 }, is: (e) => command(e, 'KeyL') },
-  'turn-right': { op: { kind: 'turn', by: 90 }, is: (e) => command(e, 'KeyR') },
-  'flip-x': { op: { kind: 'flip', axis: 'x' }, is: (e) => plain(e, 'KeyH', true) },
-  'flip-y': { op: { kind: 'flip', axis: 'y' }, is: (e) => plain(e, 'KeyV', true) },
+  'turn-left': { step: { kind: 'rotate', by: 270 }, is: (e) => command(e, 'KeyL') },
+  'turn-right': { step: { kind: 'rotate', by: 90 }, is: (e) => command(e, 'KeyR') },
+  'flip-x': { step: { kind: 'flip', axis: 'x' }, is: (e) => plain(e, 'KeyH', true) },
+  'flip-y': { step: { kind: 'flip', axis: 'y' }, is: (e) => plain(e, 'KeyV', true) },
   resize: { is: (e) => plain(e, 'KeyI') },
 };
 
@@ -53,12 +41,15 @@ interface Cropping {
 }
 
 function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
-  const [stage, setStage] = useState(picture.stage);
+  const { drawing, editor } = picture;
+  const { controller } = drawing;
+  // Each step gives the picture another place on the page.
+  const [region, setRegion] = useState(editor.region);
   const [surface, setSurface] = useState<Surface | null>(null);
   const [crop, setCrop] = useState<Cropping | null>(null);
   const under = useRef<HTMLCanvasElement | null>(null);
-  const live = useRef<{ surface: Surface | null; crop: Cropping | null; stage: Stage }>({ surface, crop, stage });
-  live.current = { surface, crop, stage };
+  const live = useRef<{ surface: Surface | null; crop: Cropping | null }>({ surface, crop });
+  live.current = { surface, crop };
 
   const tell = useMemo(() => {
     const last: Record<string, string> = {};
@@ -73,105 +64,101 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
       waiting = true;
       queueMicrotask(() => {
         waiting = false;
-        const now = picture.stage;
-        const { controller } = now.drawing;
         const { surface: on, crop: c } = live.current;
-        const zoom = on && live.current.stage === now ? Math.round(scaleOf(on, now) * 1000) : 0;
-        say('state', picture.mark(), Number(controller.canUndo()), Number(controller.canRedo()), zoom, now.w, now.h);
+        const { width, height } = editor.size;
+        const zoom = on ? Math.round(scaleOf(on, editor) * 1000) : 0;
+        say('state', picture.mark(), Number(controller.canUndo()), Number(controller.canRedo()), zoom, width, height);
         const brush = controller.brush();
-        const held = controller.getSelectedIds().map((id) => controller.scene.get(id)?.type);
-        // The library gives the size of letters only for the tool, not for text that is selected.
-        const letters = held.length > 0 && held.every((type) => type === 'text') ? fontSizeFor('text', brush.size) : null;
         const color = /^#([0-9a-f]{6})$/i.exec(opaqueOf(brush.color))?.[1] ?? '000000';
         const { min, max } = brush.sizeRange;
-        say('bar', controller.getTool(), color.toLowerCase(), Math.round(brush.size * 10), letters ?? brush.sizeShown, min, max);
+        say('bar', controller.getTool(), color.toLowerCase(), Math.round(brush.size * 10), brush.sizeShown, min, max);
         if (c) say('crop', c.shape, c.area.w, c.area.h);
         else say('crop', 'off');
       });
     };
-  }, [picture]);
+  }, [picture, controller, editor]);
 
   const run = useCallback(
-    (op: Op) => {
+    (step: PictureStep) => {
       live.current.surface?.closeText();
-      picture.apply(op);
+      picture.apply(step).catch(fail);
     },
     [picture],
   );
 
   const act = useCallback(
     (what: Act) => {
-      const { surface: on, stage: now } = live.current;
-      const { op } = ACTS[what];
-      if (op) return run(op);
+      const { surface: on } = live.current;
+      const { step } = ACTS[what];
+      if (step) return run(step);
       if (what === 'resize') return void send('resize');
       on?.closeText();
-      now.drawing.controller.deselect();
-      if (on) fit(on, now, 32);
-      setCrop((c) => (c ? null : { area: { x: 0, y: 0, w: now.w, h: now.h }, shape: 0 }));
+      controller.deselect();
+      if (on) fit(on, editor, 32);
+      setCrop((c) => (c ? null : { area: whole(editor), shape: 0 }));
     },
-    [run],
+    [run, controller, editor],
   );
 
   const endCrop = useCallback(
     (keep: boolean) => {
-      const { crop: c, stage: now, surface: on } = live.current;
+      const { crop: c, surface: on } = live.current;
+      const { width, height } = editor.size;
       setCrop(null);
-      if (keep && c && (c.area.w !== now.w || c.area.h !== now.h)) run({ kind: 'crop', ...c.area });
-      else if (on) fit(on, now);
+      if (keep && c && (c.area.w !== width || c.area.h !== height)) run({ kind: 'crop', x: c.area.x, y: c.area.y, width: c.area.w, height: c.area.h });
+      else if (on) fit(on, editor);
     },
-    [run],
+    [run, editor],
   );
 
   // The picture lives outside React.
   useEffect(() => {
-    picture.onStage = () => {
-      setCrop(null);
-      setStage(picture.stage);
+    let shown = editor.region;
+    return editor.subscribe(() => {
+      if (editor.region === shown) return;
+      shown = editor.region;
+      // Not in the middle of an Undo, but before anything is painted.
+      queueMicrotask(() =>
+        flushSync(() => {
+          setCrop(null);
+          setRegion(editor.region);
+        }),
+      );
       tell();
-    };
-  }, [picture, tell]);
+    });
+  }, [editor, tell]);
 
   useEffect(() => {
     tell();
-    return stage.drawing.subscribe(tell);
-  }, [stage, tell]);
+    return drawing.subscribe(tell);
+  }, [drawing, tell]);
 
   useEffect(tell, [crop, tell]);
 
-  // The pixels under a surface, which comes and goes with its stage.
+  // The picture under a surface.
   useEffect(() => {
     const canvas = under.current;
     if (!surface || !canvas) return;
-    fit(surface, stage);
+    fit(surface, editor);
     let fits = true;
-    // In a view that has no size yet, the camera moves by itself when it gets one.
-    let sized = false;
     const stop = surface.camera?.subscribe(() => {
       fits = false;
       tell();
     });
     const resized = new ResizeObserver(() => {
-      const { width, height } = surface.element.getBoundingClientRect();
-      if (!width || !height || (!fits && sized)) return;
-      sized = true;
-      fit(surface, stage);
+      if (!fits || !surface.element.clientWidth) return;
+      fit(surface, editor);
       fits = true;
     });
     resized.observe(surface.element);
     tell();
-    let end = () => {};
-    let gone = false;
-    picture.base(stage).then((whole) => {
-      if (!gone) end = showUnder(canvas, surface, stage, whole, setup.clear);
-    }, fail);
+    const end = showUnder(canvas, surface, editor, setup.clear);
     return () => {
-      gone = true;
       end();
       stop?.();
       resized.disconnect();
     };
-  }, [picture, surface, stage, setup, tell]);
+  }, [editor, region, surface, setup, tell]);
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
@@ -185,12 +172,21 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
     return () => removeEventListener('keydown', keys, true);
   }, [endCrop]);
 
+  // With nothing to let go of, the library leaves Escape to the page, and the system would beep.
+  useEffect(() => {
+    const quiet = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') e.preventDefault();
+    };
+    addEventListener('keydown', quiet);
+    return () => removeEventListener('keydown', quiet);
+  }, []);
+
   useEffect(() => {
     const zoom: Calls['zoom'] = (how) => {
-      const { surface: on, stage: now } = live.current;
+      const { surface: on } = live.current;
       if (!on?.camera) return;
-      if (how === 'fit') fit(on, now);
-      else on.camera.zoomBy(how === 'in' ? 1.25 : how === 'out' ? 0.8 : 1 / scaleOf(on, now));
+      if (how === 'fit') fit(on, editor);
+      else on.camera.zoomBy(how === 'in' ? 1.25 : how === 'out' ? 0.8 : 1 / scaleOf(on, editor));
     };
     const calls: Calls = {
       zoom,
@@ -202,32 +198,30 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
       },
       tool(id) {
         if (!isToolId(id)) return;
-        picture.stage.drawing.controller.setTool(id);
+        controller.setTool(id);
         tell();
       },
       color(hex) {
-        const { controller } = picture.stage.drawing;
-        const brush = controller.brush();
-        controller.applyBrushChange(colorChange(brush, controller.getStyle(), withOpacity(hex, alphaOf(brush.color))));
+        controller.applyBrushChange(swatchChange(controller.brush(), controller.getStyle(), hex));
         tell();
       },
       size(value) {
-        const { controller } = picture.stage.drawing;
         controller.applyBrushChange(sizeChange(controller.brush(), controller.getStyle(), value));
         tell();
       },
       act,
-      resize: (w, h) => run({ kind: 'size', w, h }),
+      resize: (width, height) => run({ kind: 'resize', width, height }),
       shape(at) {
-        const { crop: c, stage: now } = live.current;
+        const { crop: c } = live.current;
+        const all = whole(editor);
         const shape = SHAPES[at];
         if (!c || shape === undefined) return;
-        const ratio = shape === 0 ? now.w / now.h : shape;
-        setCrop({ shape: at, area: ratio ? shaped({ x: 0, y: 0, w: now.w, h: now.h }, ratio) : c.area });
+        const ratio = shape === 0 ? all.w / all.h : shape;
+        setCrop({ shape: at, area: ratio ? shaped(all, ratio) : c.area });
       },
       endCrop,
-      undo: () => (live.current.crop ? endCrop(false) : picture.stage.drawing.controller.undo()),
-      redo: () => picture.stage.drawing.controller.redo(),
+      undo: () => (live.current.crop ? endCrop(false) : controller.undo()),
+      redo: () => controller.redo(),
       save(id) {
         live.current.surface?.closeText();
         picture.save(id).catch((e: unknown) => send(`save/${id}/failed`, e instanceof Error ? e.message : String(e)));
@@ -239,7 +233,7 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
     };
     Object.assign(window, { ab: calls });
     void send('ready');
-  }, [picture, endCrop, act, run, tell]);
+  }, [picture, controller, editor, endCrop, act, run, tell]);
 
   const options = useMemo(() => {
     const resolve = (e: KeyboardEvent): string | null => {
@@ -248,38 +242,31 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
       const zoom = e.metaKey && !e.shiftKey ? { Equal: 'in', Minus: 'out', Digit0: 'actual', Digit9: 'fit' }[e.code] : e.code === 'Digit0' ? 'fit' : '';
       if (zoom) return `zoom.${zoom}`;
       const action = defaultAction(e);
-      if (action === 'tool.none') return 'leave';
-      if (action?.startsWith('color.')) return `colour.${action.slice(6)}`;
       return action && NOT_HERE.includes(action) ? null : action;
     };
     const onAction = (action: string) => {
       const { ab } = window as unknown as { ab: Calls };
-      const { controller } = stage.drawing;
       if (action.startsWith('zoom.')) ab.zoom(action.slice(5) as 'in');
-      // The keys of the library give a colour only to the next mark, and never to the highlighter.
-      else if (action.startsWith('colour.')) ab.color(COLORS[Number(action.slice(7)) - 1] ?? COLORS[0]);
-      else if (action === 'leave') {
-        controller.deselect();
-        ab.tool('select');
-      } else act(action as Act);
+      else act(action as Act);
       return true;
     };
-    const { min, max } = limits(stage);
-    return { camera: { min, max }, keys: { resolve, onAction }, clip: () => clipOf(live.current) };
-  }, [stage, act]);
+    const keys = { resolve, onAction, colorSlots: COLORS, colors: 'selection', escape: 'select' } as const;
+    return { keys, clip: () => clipOf(live.current.surface, editor) };
+  }, [editor, act]);
 
   return (
-    <ToolbarProvider key={stage.id} drawing={stage.drawing} sampleColor={null} labels={{ shortcut: shortcutFor }}>
+    <ToolbarProvider drawing={drawing} sampleColor={null} labels={{ shortcut: shortcutFor }}>
       <div className="flex h-dvh flex-col">
         <div className="bg-stage relative min-h-0 flex-1 overflow-hidden">
           <canvas ref={under} className="absolute inset-0 size-full" />
-          <DrawingCanvas key={stage.id} drawing={stage.drawing} onSurface={setSurface} interactive={!crop} {...options} />
+          {/* The camera of a surface keeps its limits, which are for a size. */}
+          <DrawingCanvas key={editor.unit} drawing={drawing} onSurface={setSurface} interactive={!crop} camera={limits(editor)} {...options} />
           {surface && crop && (
             <CropFrame
               surface={surface}
-              stage={stage}
+              editor={editor}
               area={crop.area}
-              ratio={SHAPES[crop.shape] === 0 ? stage.w / stage.h : (SHAPES[crop.shape] ?? null)}
+              ratio={SHAPES[crop.shape] === 0 ? editor.size.width / editor.size.height : (SHAPES[crop.shape] ?? null)}
               onChange={(area) => setCrop({ ...crop, area })}
             />
           )}
@@ -290,11 +277,16 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
   );
 }
 
+/** All of the picture, as a crop. */
+function whole({ size }: PictureEditor): Area {
+  return { x: 0, y: 0, w: size.width, h: size.height };
+}
+
 /** Nothing is drawn beside the picture, where it would not be saved. */
-function clipOf({ surface, stage }: { surface: Surface | null; stage: Stage }) {
+function clipOf(surface: Surface | null, editor: PictureEditor) {
   if (!surface) return [];
-  const [zoom, , , , x, y] = surface.viewport;
-  return [{ x: x + stage.x * zoom, y: y + stage.y * zoom, w: (stage.w / stage.unit) * zoom, h: (stage.h / stage.unit) * zoom }];
+  const { x, y, width, height } = placeOf(surface, editor);
+  return [{ x, y, w: width, h: height }];
 }
 
 function shortcutFor(item: ToolId | HistoryAction | SelectionAction): string {

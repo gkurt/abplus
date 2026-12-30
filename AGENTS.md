@@ -72,7 +72,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/font.rs`: showing fonts. `src/font/apple.rs` uses CoreText (`font.m`), and `src/font/drawn.rs` is for elsewhere: `file.rs` reads what is
   in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawz, which
-  `DRAWZ` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawz.
+  `DRAWZ` names (now 0.7.0). It also writes `tools.txt`, which a test holds `src/edit/tools.rs` to. Commit all of it. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawz.
 - `src/edit/rich.rs`: the editor for Markdown as it looks. `src/edit/rich/`: `read.rs` makes blocks of a file (`tree.rs`) and knows the lines of each,
   `write.rs` puts the file together again, `line.rs` writes one line of text, `wire.rs` is the JSON of the page, and `tries.rs` makes random edits for tests.
 - `src/rich/`: its page, made with ProseMirror. `bun src/rich/build.mjs` checks out the packages of `source/bun.lock` and builds `page/` from `source/`.

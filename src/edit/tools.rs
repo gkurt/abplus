@@ -364,6 +364,20 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_agrees_with_drawz() {
+        let facts: Vec<Vec<&str>> = include_str!("../draw/tools.txt").lines().map(|l| l.split('\t').collect()).collect();
+        let of = |name| &facts.iter().find(|f| f[0] == name).unwrap()[1..];
+        let numbers = |name| of(name).iter().map(|n| n.parse().unwrap()).collect::<Vec<f64>>();
+        assert_eq!(of("colours"), COLOURS.map(|c| format!("#{:06X}", c.1)));
+        assert_eq!(numbers("sizes"), [SIZES[0], SIZES[1], SIZE]);
+        assert_eq!(numbers("letters"), [LETTERS]);
+        for t in &TOOLS {
+            let keys = facts.iter().find(|f| f[0] == "tool" && f[1] == t.id).unwrap_or_else(|| panic!("drawz has no {}", t.id));
+            assert!(keys[2..].iter().any(|k| k.eq_ignore_ascii_case(t.key)), "{}: {:?}, not {}", t.id, &keys[2..], t.key);
+        }
+    }
+
+    #[test]
     fn a_narrow_panel_gets_menus() {
         let own = |id| Own { id, icon: &icons::MORE, name: "", key: "", on: false, apart: id == "a" };
         let all = [own("a"), own("b"), own("c"), own("d"), own("e")];
