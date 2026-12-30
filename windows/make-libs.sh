@@ -16,6 +16,8 @@ def kernel32 kernel32; def bcrypt bcrypt; def ws2_32 ws2_32; def ntdll ntdll; de
 # WebView2's loader asks for these three.
 def advapi32 advapi32; def ole32 ole32
 "$B/llvm-lib" /nologo /llvmlibempty /out:"$O/uuid.lib"
+# The updater's downloads ask for these.
+def secur32 secur32; def crypt32 crypt32; def version version
 def synchronization api-ms-win-core-synch-l1-2-0
 # vcruntime140.dll is not part of Windows, but ucrtbase.dll is and exports the same functions.
 def ucrt ucrtbase
