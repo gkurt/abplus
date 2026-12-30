@@ -9,6 +9,11 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let system = env::var("CARGO_CFG_TARGET_OS").unwrap();
     link_core(&out, system == "windows");
+    if system == "windows" {
+        // The icon. `icon/other.py` makes this file.
+        println!("cargo:rerun-if-changed=icon/built/app.res");
+        println!("cargo:rustc-link-arg-bins={}/icon/built/app.res", env::var("CARGO_MANIFEST_DIR").unwrap());
+    }
     if system == "macos" {
         link_macos(&out);
     }

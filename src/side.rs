@@ -19,7 +19,7 @@ use crate::system::home;
 use crate::view::{Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{APP, Done, Dragged, State};
-use crate::{checkouts, fileops, folder_icons, icons};
+use crate::{checkouts, commands, fileops, folder_icons, icons};
 
 pub const ROW: f32 = 28.0;
 pub const ICON: f32 = 16.0;
@@ -93,6 +93,8 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .justify_end()
         .gap(2.0)
         .window_drag()
+        .children(commands::menu_button(s, w, k, layer))
+        .child(el().grow(1.0))
         .child(gear(s, w, k))
         .child(theme_button(k))
         .child(panel_button(w, k));
@@ -550,8 +552,8 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let files = &mut s.win_mut(w).files;
     let before = files.tree.cursor().map(|c| (c.to_owned(), files.tree.is_expanded(c)));
     if let Some((id, _)) = &before
-        && (matches!(ev.key, Key::Command(_)) || ev.mods.cmd)
-        && s.file_key(w, Path::new(id), ev)
+        && fileops::takes(ev)
+        && s.file_key(w, Path::new(id), ev, tx)
     {
         return true;
     }

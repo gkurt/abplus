@@ -1,13 +1,10 @@
 //! What the app remembers, and which app opens which files.
 
 use std::collections::BTreeMap;
-use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
 use std::{env, fs};
 
-use crate::system::{IS_MACOS, NAME, settings_folder};
+use crate::system::{IS_MACOS, settings_folder};
 use crate::viewer::Viewer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -27,7 +24,7 @@ pub struct Settings {
     pub root: Option<PathBuf>,
     /// Tabs and windows come back at the next start.
     pub reopen: bool,
-    /// AB+ has an icon in the menu bar, and goes on without windows.
+    /// AB+ has an icon in the menu bar or the tray, and goes on without windows.
     pub menu_bar: bool,
     /// Look for a new version of AB+ once a day.
     pub updates: bool,
@@ -166,7 +163,7 @@ impl Settings {
                     }
                 }
                 "reopen" => s.reopen = value == "true",
-                "menu_bar" => s.menu_bar = IS_MACOS && value == "true",
+                "menu_bar" => s.menu_bar = value == "true",
                 "updates" => s.updates = value == "true",
                 "update_checked" => s.update_checked = value.parse().unwrap_or(0),
                 "skipped" => s.skipped = Some(value.into()),
@@ -232,67 +229,25 @@ pub fn all_extensions() -> impl Iterator<Item = &'static str> {
 /// The app that opens each type, by extension. A type that nothing opens is left out.
 pub type Defaults = BTreeMap<String, PathBuf>;
 
-/// Whether AB+ can become the app that opens a type of file.
 #[cfg(target_os = "macos")]
-pub const SETS_DEFAULTS: bool = true;
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn ab_in_finder() -> bool;
-    fn ab_show_finder_settings();
-    fn ab_default_app(ext: *const c_char, out: *mut c_char, len: usize) -> bool;
-    fn ab_set_default_app(ext: *const c_char, app: *const c_char, done: extern "C" fn(*mut c_void, *const c_char), context: *mut c_void);
-}
-
+#[path = "settings/macos.rs"]
+mod native;
 #[cfg(target_os = "linux")]
 #[path = "settings/linux.rs"]
-pub mod native;
+mod native;
 #[cfg(windows)]
 #[path = "settings/windows.rs"]
-pub mod native;
-#[cfg(not(target_os = "macos"))]
+mod native;
 pub use native::*;
 
 pub fn defaults() -> Defaults {
-    let one = |ext: &str| {
-        let c = CString::new(ext).ok()?;
-        let mut out = [0 as c_char; 2048];
-        // SAFETY: `ab_default_app` writes a terminated string of at most `len` bytes.
-        unsafe {
-            ab_default_app(c.as_ptr(), out.as_mut_ptr(), out.len())
-                .then(|| PathBuf::from(CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned()))
-        }
-    };
-    GROUPS.iter().flat_map(|g| g.extensions).filter_map(|e| Some((e.to_string(), one(e)?))).collect()
+    GROUPS.iter().flat_map(|g| g.extensions).filter_map(|e| Some((e.to_string(), default_app(e)?))).collect()
 }
 
-/// This app's bundle, or `None` when it runs without one and so can't be a default.
-pub fn bundle() -> Option<PathBuf> {
-    let exe = env::current_exe().ok()?;
-    exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_owned)
-}
-
-/// Makes each app the default for its extension, and returns what macOS refused.
+/// Makes each app the default for its extension, and returns what the system refused.
 /// Blocks: macOS can ask the person about a change.
 pub fn set_defaults(changes: &Defaults) -> Vec<(String, String)> {
-    extern "C" fn done(context: *mut c_void, error: *const c_char) {
-        // SAFETY: `context` is the box made below, and AppKit answers once.
-        let send = unsafe { Box::from_raw(context.cast::<Sender<Option<String>>>()) };
-        let error = (!error.is_null()).then(|| unsafe { CStr::from_ptr(error) }.to_string_lossy().into_owned());
-        let _ = send.send(error);
-    }
-    let mut failed = Vec::new();
-    for (ext, app) in changes {
-        let (Ok(e), Ok(a)) = (CString::new(ext.as_str()), CString::new(app.to_string_lossy().into_owned())) else { continue };
-        let (send, receive) = channel::<Option<String>>();
-        unsafe { ab_set_default_app(e.as_ptr(), a.as_ptr(), done, Box::into_raw(Box::new(send)).cast()) };
-        match receive.recv_timeout(Duration::from_secs(120)) {
-            Ok(None) => {}
-            Ok(Some(why)) => failed.push((ext.clone(), why)),
-            Err(_) => failed.push((ext.clone(), format!("{NAME} did not answer"))),
-        }
-    }
-    failed
+    changes.iter().filter_map(|(ext, app)| Some((ext.clone(), set_default_app(ext, app).err()?))).collect()
 }
 
 /// The changes that make `app` open `extensions`. Notes the app that each one had in `before`.
@@ -313,18 +268,6 @@ pub fn take_over(extensions: &[&str], app: &Path, now: &Defaults, before: &mut D
 pub fn give_back(app: &Path, now: &Defaults, before: &Defaults) -> Defaults {
     let ours = |ext: &String| now.get(ext).is_some_and(|a| a == app);
     before.iter().filter(|(ext, old)| ours(ext) && old.exists()).map(|(e, a)| (e.clone(), a.clone())).collect()
-}
-
-/// Whether Finder's menu has AB+. macOS asks the person, not the app.
-pub fn in_finder() -> bool {
-    // SAFETY: it takes nothing and returns a flag.
-    bundle().is_some() && unsafe { ab_in_finder() }
-}
-
-/// Opens the list in System Settings where it is turned on.
-pub fn show_finder_settings() {
-    // SAFETY: called on the main thread, as button presses are.
-    unsafe { ab_show_finder_settings() }
 }
 
 #[cfg(test)]
@@ -370,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: default apps")]
+    #[cfg(target_os = "macos")]
     fn common_types_have_a_default_app() {
         assert!(defaults().contains_key("txt"));
     }

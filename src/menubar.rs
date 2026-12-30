@@ -48,10 +48,20 @@ fn menu(shown: &Shown) -> Vec<TrayItem> {
     out
 }
 
+/// macOS colours it. The others show it as it is, on light and dark bars.
+fn art() -> Option<TrayIcon> {
+    if IS_MACOS {
+        return TrayIcon::from_png(include_bytes!("../icon/menubar.png")).ok().map(|i| i.point_size(26.0, 18.0).template(true));
+    }
+    TrayIcon::from_png(include_bytes!("../icon/built/64.png")).ok()
+}
+
 fn on_event(event: TrayEvent) {
     let Some(app) = APP.get() else { return };
     match event {
         TrayEvent::Menu(id) => app.update(move |s, tx| run(s, &id, tx)),
+        // The settings say whether a tray shows the icon.
+        TrayEvent::HostChanged(_) => app.update(|_, _| {}),
         TrayEvent::FilesDropped(files) => app.update(move |s, tx| s.open_files(&files, tx)),
         _ => {}
     }
@@ -82,9 +92,15 @@ fn run(s: &mut State, id: &str, tx: &mut Tx) {
 }
 
 impl State {
+    /// The app goes on without a window. An icon that no tray shows would leave nothing to open one with.
+    pub fn stays(&self) -> bool {
+        let shown = || self.menu_bar.as_ref().is_some_and(|m| m.tray.host_shown() == Some(true));
+        self.settings.menu_bar && (IS_MACOS || shown())
+    }
+
     /// Shows or hides the icon and keeps its menu up to date.
     pub fn keep_menu_bar(&mut self) {
-        if cfg!(any(test, feature = "tooling")) || !IS_MACOS {
+        if cfg!(any(test, feature = "tooling")) {
             return;
         }
         if !self.settings.menu_bar {
@@ -99,12 +115,8 @@ impl State {
                 bar.shown = shown;
             }
             None => {
-                let Ok(icon) = TrayIcon::from_png(include_bytes!("../icon/menubar.png")) else { return };
-                let spec = TraySpec::new("abplus", "AB+", icon.point_size(26.0, 18.0).template(true))
-                    .tooltip("AB+")
-                    .menu(menu(&shown))
-                    .menu_on_primary_click(true)
-                    .accept_file_drops(true);
+                let Some(icon) = art() else { return };
+                let spec = TraySpec::new("abplus", "AB+", icon).tooltip("AB+").menu(menu(&shown)).menu_on_primary_click(true).accept_file_drops(true);
                 self.menu_bar = Tray::new(spec, on_event).ok().map(|tray| MenuBar { tray, shown });
             }
         }
@@ -123,13 +135,18 @@ impl State {
     pub fn open_files(&mut self, files: &[PathBuf], tx: &mut Tx) {
         let w = self.some_window(tx);
         for f in files {
-            self.go_to(w, f);
-            let repo = self.repo_at(f).filter(|r| f.is_dir() && r.canonicalize().ok() == f.canonicalize().ok());
-            if let Some(root) = repo {
-                self.open_repo(w, &root);
-            }
+            self.show_from_outside(w, f);
         }
         tx.unhide_app();
         self.raise(self.front);
+    }
+
+    /// Shows a file, or a folder with the repository in it.
+    pub fn show_from_outside(&mut self, w: crate::window::WinId, f: &std::path::Path) {
+        self.go_to(w, f);
+        let repo = self.repo_at(f).filter(|r| f.is_dir() && r.canonicalize().ok() == f.canonicalize().ok());
+        if let Some(root) = repo {
+            self.open_repo(w, &root);
+        }
     }
 }

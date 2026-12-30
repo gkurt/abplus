@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use rune::{Chord, El, Key, KeyEvent, Keybind, MenuItem, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Kit, TextInput};
+use rune::{Chord, El, Icon, Key, KeyEvent, Keybind, MenuItem, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune_kit::{IconButton, Kit, Menu, MenuEntry, Placement, TextInput};
 
 use crate::finder::{card, score};
 use crate::system::IS_MACOS;
@@ -92,10 +92,49 @@ pub fn menu_items() -> impl Iterator<Item = MenuItem<State>> {
     })
 }
 
+const QUIT: &str = "mod+q";
+
+/// The button of the menu with every command, for systems without a menu bar.
+pub fn menu_button(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    if IS_MACOS {
+        return None;
+    }
+    let item = |c: &'static Command| {
+        let item = rune_kit::MenuItem::new(c.name).on_select_tx(|s: &mut State, tx: &mut Tx| c.go(s, tx));
+        if c.keys.is_empty() { item } else { item.shortcut(Keybind::new(c.keys).label()) }
+    };
+    let of = |menu: &'static str| ALL.iter().filter(move |c| c.menu == menu).map(item);
+    let mut out = Menu::new(format!("main-menu-{w}"))
+        .label("Menu")
+        .placement(Placement::BottomStart)
+        .min_width(230.0)
+        .open_state(&s.win(w).main_menu, move |s: &mut State| &mut s.win_mut(w).main_menu);
+    for menu in ["File", "View"] {
+        out = out.item(rune_kit::MenuItem::new(menu).submenu_entries(of(menu).map(MenuEntry::item).collect()));
+    }
+    out = of("").fold(out.separator(), Menu::item).separator();
+    out = out
+        .item(rune_kit::MenuItem::new("Quit AB+").shortcut(Keybind::new(QUIT).label()).on_select_tx(|_: &mut State, tx: &mut Tx| tx.request_quit()));
+    let button = IconButton::new(&LINES).help("Menu").shortcut("F10").build(k).key("main-menu");
+    Some(out.trigger(button).build(k, layer))
+}
+
+static LINES: Icon =
+    Icon { name: "ab-menu", view: 16.0, body: r#"<path d="M3 4.5H13M3 8H13M3 11.5H13" stroke="currentColor" stroke-linecap="round" fill="none"/>"# };
+
 /// Runs the command of a shortcut. On macOS the menu bar does that.
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if IS_MACOS {
         return false;
+    }
+    if ev.key == Key::Function(10) {
+        let w = s.window_of(tx.window_key());
+        s.win_mut(w).main_menu.toggle();
+        return true;
+    }
+    if Chord::parse(QUIT).is_ok_and(|keys| keys.matches_tx(ev, tx)) {
+        tx.request_quit();
+        return true;
     }
     let is_it = |c: &&Command| !c.keys.is_empty() && Chord::parse(c.keys).is_ok_and(|keys| keys.matches_tx(ev, tx));
     let Some(command) = ALL.iter().find(is_it) else { return false };

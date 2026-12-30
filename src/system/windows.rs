@@ -1,4 +1,4 @@
-use std::ffi::{CStr, OsStr, OsString, c_int, c_void};
+use std::ffi::{CStr, OsStr, c_int, c_void};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -41,6 +41,7 @@ unsafe extern "system" {
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> c_int;
     fn CloseHandle(handle: Handle) -> c_int;
     safe fn GetCurrentThread() -> Handle;
+    safe fn AttachConsole(process: u32) -> c_int;
     fn SetThreadPriority(thread: Handle, priority: c_int) -> c_int;
 }
 
@@ -109,11 +110,6 @@ pub fn open_address(address: impl AsRef<OsStr>) -> io::Result<bool> {
     let (verb, address) = (wide(OsStr::new("open")), wide(address.as_ref()));
     // SAFETY: the texts end with a zero and outlive the call.
     Ok(unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), address.as_ptr(), null(), null(), SHOW) } > 32)
-}
-
-/// Bytes that a system function gave for a path or a text.
-pub fn os_string(bytes: Vec<u8>) -> OsString {
-    String::from_utf8_lossy(&bytes).into_owned().into()
 }
 
 pub fn os_text(text: &CStr) -> &OsStr {
@@ -282,6 +278,12 @@ pub fn to_local(time: i64) -> i64 {
     let mut clock = [0; 9];
     // SAFETY: both point to live values, and `clock` has the layout of `struct tm`.
     unsafe { if _localtime64_s(&mut clock, &time) == 0 { _mkgmtime64(&mut clock) - time } else { 0 } }
+}
+
+/// Writes to the terminal that this was started from, if there is one. A program with windows has to ask for it.
+pub fn use_terminal() {
+    const PARENT: u32 = u32::MAX;
+    AttachConsole(PARENT);
 }
 
 /// Lets everything else go first.

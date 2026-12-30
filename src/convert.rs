@@ -1270,7 +1270,7 @@ mod tests {
     fn addresses_name_files() {
         let path = sample("notes.md");
         let url = format!("abplus:convert?file={}&file=relative&file=/no/such/file", path.display().to_string().replace('/', "%2F"));
-        assert_eq!(crate::files_in(&url, "convert"), [path]);
-        assert!(crate::files_in("https://example.com/convert?file=/etc/hosts", "convert").is_empty());
+        assert_eq!(crate::launch::files_in(&url, "convert"), [path]);
+        assert!(crate::launch::files_in("https://example.com/convert?file=/etc/hosts", "convert").is_empty());
     }
 }

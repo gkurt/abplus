@@ -6,7 +6,7 @@ pub mod film;
 mod markup;
 mod photo;
 mod program;
-mod sums;
+pub mod sums;
 mod system;
 mod words;
 

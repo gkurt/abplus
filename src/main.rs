@@ -1,4 +1,6 @@
 //! Opens any file and shows what is in it. The Blood core reads the file, this draws it with Rune.
+// Otherwise Windows opens a terminal beside the window.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod access;
 mod archive;
@@ -24,6 +26,7 @@ mod git;
 mod html;
 mod icons;
 mod keys;
+mod launch;
 mod links;
 mod live;
 mod load;
@@ -59,7 +62,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -220,8 +223,6 @@ pub struct State {
     pub changing: bool,
     pub change_result: Option<String>,
     pub apps: openin::Apps,
-    /// The file that was copied here, and the number that macOS gave to that.
-    pub copied: Option<(std::ffi::c_long, PathBuf)>,
     /// The files opened last, newest first.
     pub recent: Vec<PathBuf>,
     /// The session as it was last written. `None` keeps it from being written.
@@ -244,11 +245,8 @@ pub struct State {
     dragged_tab: Option<window::TabId>,
 }
 
-/// The file named on the command line, for `setup`, which can't capture anything.
-static FIRST: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
-
-/// The files to compare that the command line names, also for `setup`.
-static PAIR: Mutex<Option<[PathBuf; 2]>> = Mutex::new(None);
+/// What the command line names, for `setup`, which can't capture anything.
+static FIRST: Mutex<Vec<launch::Asked>> = Mutex::new(Vec::new());
 
 /// The last session, for `setup`.
 static SESSION: Mutex<Option<session::Session>> = Mutex::new(None);
@@ -290,7 +288,6 @@ impl State {
             changing: false,
             change_result: None,
             apps: openin::Apps::default(),
-            copied: None,
             recent: Vec::new(),
             saved: None,
             to_restore: Vec::new(),
@@ -1288,21 +1285,8 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
     }
 }
 
-/// The files and folders in an address of ours, which is how Finder's menu and the command ask. Anything can open such an address, so it
-/// may only show something.
-fn files_in(url: &str, what: &str) -> Vec<PathBuf> {
-    let Some(list) = url.strip_prefix("abplus:").and_then(|u| u.trim_start_matches('/').strip_prefix(what)?.strip_prefix('?')) else {
-        return Vec::new();
-    };
-    list.split('&')
-        .filter_map(|p| p.strip_prefix("file="))
-        .take(1000)
-        .map(|p| PathBuf::from(links::decoded(p)))
-        .filter(|p| p.is_absolute() && p.exists())
-        .collect()
-}
-
 fn main() {
+    system::use_terminal();
     let rest = || env::args_os().skip(2).collect::<Vec<_>>();
     if env::args_os().nth(1).is_some_and(|a| a == model::HELPER) {
         std::process::exit(model::help(&rest()));
@@ -1314,7 +1298,7 @@ fn main() {
     if comparing {
         match compare::named(&rest()) {
             Ok(both) if system::IS_MACOS => std::process::exit(compare::hand_over(&both)),
-            Ok(both) => *PAIR.lock().unwrap() = Some(both),
+            Ok(_) => {}
             Err(why) => {
                 eprintln!("abp: {why}");
                 std::process::exit(2);
@@ -1331,7 +1315,12 @@ fn main() {
     // `abp data.csv`, or `abp --snap out.png -- data.csv` with Rune's own flags first.
     let args: Vec<_> = env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
-    *FIRST.lock().unwrap() = args.get(at).filter(|a| !a.to_string_lossy().starts_with('-')).map(PathBuf::from);
+    if !launch::is_first() {
+        return;
+    }
+    // The command `abp` starts the app without names on macOS, and this is only for trying it there.
+    let named = if system::IS_MACOS { &args[at..args.len().min(at + 1)] } else { &args[at..] };
+    *FIRST.lock().unwrap() = launch::read(named, &env::current_dir().unwrap_or_default());
     let last = session::Session::load();
     let place = session::first_place(&last);
     *SESSION.lock().unwrap() = Some(last);
@@ -1354,15 +1343,17 @@ fn main() {
             if let Some(last) = SESSION.lock().unwrap().take() {
                 s.restore(last);
             }
-            match FIRST.lock().unwrap().take() {
-                Some(p) => {
-                    s.check_favorites();
-                    s.go_to(w, &std::path::absolute(&p).unwrap_or(p));
-                }
-                None => s.refresh(w),
+            let asked = std::mem::take(&mut *FIRST.lock().unwrap());
+            if asked.is_empty() {
+                s.refresh(w);
+            } else {
+                s.check_favorites();
             }
-            if let Some([a, b]) = PAIR.lock().unwrap().take() {
-                s.compare(w, &a, &b);
+            for what in asked {
+                match what {
+                    launch::Asked::File(path) if system::IS_MACOS => s.go_to(w, &path),
+                    what => s.show_asked(w, what),
+                }
             }
             s.start_updates();
         }),
@@ -1376,15 +1367,18 @@ fn main() {
         app = app.logical_position((x, y));
     }
     let _ = APP.set(app.handle());
-    let app = app
-        .on_open_files(|s, files, tx| s.open_files(files, tx))
-        .on_open_url(|s, url, tx| {
+    // On the others, files and addresses come on the command line of another start.
+    let app = if system::IS_MACOS {
+        app.on_open_files(|s, files, tx| s.open_files(files, tx)).on_open_url(|s, url, tx| {
             let w = s.some_window(tx);
-            match &files_in(url, "compare")[..] {
-                [a, b] => s.compare(w, a, b),
-                _ => s.ask_convert(w, files_in(url, "convert").into_iter().filter(|p| p.is_file()).collect()),
-            }
+            s.show_address(w, url);
         })
+    } else {
+        app.on_open_args(launch::started_again)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let app = app.on_modifiers(fileops::native::on_modifiers);
+    let app = app
         // Someone clicks the icon in the Dock, and every window may be closed.
         .on_reopen(|s, _, tx| {
             let none = s.windows.is_empty();
@@ -1392,7 +1386,7 @@ fn main() {
             none
         })
         // The tabs are in the titlebar. Without this macOS moves the window from any press there, on a tab too.
-        .titlebar(rune::Titlebar::new(tabs::STRIP))
+        .titlebar(tabs::titlebar())
         .on_focus(on_focus)
         // The app goes on while another window is open.
         .keep_running()

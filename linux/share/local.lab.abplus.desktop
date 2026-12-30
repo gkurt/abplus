@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=AB+
+GenericName=File Viewer
+Comment=Opens any file and shows what is in it
+Exec=abp %U
+TryExec=abp
+Icon=local.lab.abplus
+Terminal=false
+StartupNotify=true
+StartupWMClass=local.lab.abplus
+Categories=Utility;Viewer;TextTools;
+Keywords=table;csv;json;log;hex;sqlite;parquet;archive;pdf;compare;convert;
+MimeType=text/csv;text/tab-separated-values;text/x-psv;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;application/vnd.oasis.opendocument.spreadsheet;application/vnd.sqlite3;application/vnd.apache.parquet;application/json;application/x-ndjson;application/geo+json;application/schema+json;application/x-ipynb+json;application/yaml;application/toml;text/x-ini;application/x-plist;application/xml;application/pdf;text/markdown;text/plain;text/x-log;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;application/vnd.oasis.opendocument.text;application/rtf;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.openxmlformats-officedocument.presentationml.slideshow;application/vnd.ms-powerpoint;application/vnd.oasis.opendocument.presentation;application/epub+zip;message/rfc822;application/x-mimearchive;application/x-webarchive;text/html;application/vnd.apple.pages;application/vnd.apple.numbers;application/vnd.apple.keynote;image/png;image/jpeg;image/gif;image/webp;image/svg+xml;image/bmp;image/vnd.microsoft.icon;image/heif;image/avif;image/tiff;image/vnd.adobe.photoshop;image/x-icns;model/gltf-binary;model/gltf+json;model/stl;model/obj;model/x-ply;model/3mf;model/vnd.usdz+zip;model/vnd.usd;model/vnd.collada+xml;font/ttf;font/otf;font/collection;font/woff;font/woff2;video/mp4;video/quicktime;video/x-matroska;video/webm;video/vnd.avi;audio/mpeg;audio/mp4;audio/vnd.wave;audio/x-aiff;audio/flac;audio/ogg;audio/x-opus+ogg;application/zip;application/x-tar;application/x-compressed-tar;application/gzip;application/zstd;application/x-xz;application/x-7z-compressed;application/vnd.rar;text/javascript;text/jsx;text/css;text/x-python;application/x-ruby;text/rust;text/x-go;text/x-csrc;text/x-chdr;text/x-c++src;text/x-java;text/x-kotlin;text/x-swift;application/x-php;text/x-lua;application/x-shellscript;application/sql;text/x-scss;text/x-less;text/x-vue;text/x-svelte;application/graphql;text/x-hcl;text/x-nix;text/x-zig;text/x-elm;text/x-clojure;text/x-blood;x-scheme-handler/abplus;
+Actions=window;
+
+[Desktop Action window]
+Name=New Window
+Exec=abp --new-window

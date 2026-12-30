@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPlacement};
-use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
+use rune::{SharedWindowSpec, Tx, WindowHandle, WindowOptions, WindowPlacement};
+use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome, MenuState};
 
 use crate::State;
 use crate::commands::Palette;
@@ -14,7 +14,6 @@ use crate::files::Files;
 use crate::finder::Finder;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
-use crate::tabs::STRIP;
 
 pub type WinId = u64;
 pub type TabId = u64;
@@ -91,6 +90,8 @@ pub struct Win {
     pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
+    /// The menu of the app, where the system has no bar for it.
+    pub main_menu: MenuState,
     /// Its last tab is gone, so it closes.
     pub closing: bool,
     handle: Option<WindowHandle>,
@@ -121,6 +122,7 @@ impl Win {
             deleting: None,
             acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
+            main_menu: MenuState::new(),
             closing: false,
             handle: None,
             title: String::new(),
@@ -350,12 +352,16 @@ impl State {
         }
         let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", size, crate::view::view)
             .options(options)
-            .titlebar(Titlebar::new(STRIP))
+            .titlebar(crate::tabs::titlebar())
             .poll(crate::poll)
             .on_key(crate::on_key)
             .on_focus(crate::on_focus)
             .on_placement(on_placement)
             .on_close(on_close);
+        #[cfg(not(target_os = "macos"))]
+        {
+            spec = spec.on_mods(crate::fileops::native::on_modifiers);
+        }
         match at {
             Place::Beside => spec = spec.logical_position((x + 28.0, y + 28.0)),
             Place::Points((x, y)) => spec = spec.logical_position((x - 80.0, y - 20.0)),
@@ -478,7 +484,7 @@ pub fn on_close(s: &mut State, tx: &mut Tx) {
     let key = tx.window_key().unwrap_or(MAIN).to_owned();
     let Some(at) = s.windows.iter().position(|w| w.key == key) else { return };
     // The last window comes back at the next start, so it is saved while it is still here.
-    let stays = s.settings.menu_bar && !s.quitting;
+    let stays = s.stays() && !s.quitting;
     if s.windows.len() == 1 {
         if stays { s.save_session() } else { s.quit() }
     }

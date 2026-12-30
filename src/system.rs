@@ -12,6 +12,8 @@ use rune::NativeView;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[cfg(target_os = "linux")]
+pub mod freedesktop;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
