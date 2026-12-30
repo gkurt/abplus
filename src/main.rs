@@ -43,6 +43,7 @@ mod session;
 mod settings;
 mod side;
 mod tabs;
+mod update;
 mod view;
 mod viewer;
 mod web;
@@ -154,6 +155,7 @@ pub enum Done {
     },
     /// A file of an archive.
     Unpacked(archive::Opened),
+    Update(update::Step),
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -218,6 +220,7 @@ pub struct State {
     pub waiting: Option<edit::Waiting>,
     /// To do as soon as a window can.
     pub next: Option<edit::Then>,
+    pub updates: update::Updates,
     /// Searches for files under way.
     finding: usize,
     #[cfg(test)]
@@ -276,6 +279,7 @@ impl State {
             asking: None,
             waiting: None,
             next: None,
+            updates: update::Updates::default(),
             finding: 0,
             #[cfg(test)]
             workers: Arc::default(),
@@ -676,6 +680,7 @@ impl State {
             Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
             Done::Saved { pane, result } => self.saved(pane, result),
             Done::Unpacked(done) => archive::opened(self, done),
+            Done::Update(step) => self.update_step(step),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults { now, icons } => {
                 self.defaults = Some(now);
@@ -999,6 +1004,7 @@ impl State {
                 || self.changing
                 || settings
                 || self.apps.waiting()
+                || self.updates.busy()
                 || self.panes.iter().any(Pane::busy))
         {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
@@ -1264,6 +1270,7 @@ fn main() {
     if env::args_os().nth(1).is_some_and(|a| a == convert::COMMAND) {
         std::process::exit(convert::command(&rest()));
     }
+    update::help_if_asked();
     // `abp data.csv`, or `abp --snap out.png -- data.csv` with Rune's own flags first.
     let args: Vec<_> = env::args_os().skip(1).collect();
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
@@ -1297,6 +1304,7 @@ fn main() {
                 }
                 None => s.refresh(w),
             }
+            s.start_updates();
         }),
         poll: Some(poll),
         on_key: Some(on_key),

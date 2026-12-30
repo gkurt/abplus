@@ -10,7 +10,7 @@ use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::view::notice;
 use crate::window::WinId;
-use crate::{State, access};
+use crate::{State, access, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -21,6 +21,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .gap(28.0)
         .child(looks(s, k))
         .child(mac(s, k))
+        .child(update::view::section(s, w, k))
         .child(file_access(s, w, k))
         .child(defaults(s, k))
         .child(tips(k));
@@ -60,7 +61,7 @@ fn tips(k: &Kit) -> El {
     col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))
 }
 
-fn heading(what: &str, k: &Kit) -> El {
+pub fn heading(what: &str, k: &Kit) -> El {
     text(what).font(type_::TITLE).color(k.c.text_base).role("heading")
 }
 

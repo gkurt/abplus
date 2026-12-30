@@ -500,6 +500,14 @@ fn website(page: &str) -> Option<(&'static str, &'static str, &'static str)> {
     }
 }
 
+fn open_url(url: String) -> Result<(), String> {
+    if cfg!(any(test, feature = "tooling")) {
+        return Err(format!("Test build: would open {url}"));
+    }
+    let done = Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
+    if done.success() { Ok(()) } else { Err("The browser did not open".into()) }
+}
+
 /// The address of a file or folder on the website of its repository, at the branch there that the open one follows.
 fn web_address(root: &Path, path: &Path) -> Result<String, String> {
     let page = origin(root).ok_or("This repository has no website")?;
@@ -941,16 +949,12 @@ impl State {
     pub fn open_on_web(&mut self, w: WinId, path: &Path) {
         let Some(root) = self.repo_at(path) else { return };
         let path = path.to_owned();
-        self.work(move || {
-            let open = |url: String| {
-                if cfg!(any(test, feature = "tooling")) {
-                    return Err(format!("Test build: would open {url}"));
-                }
-                let done = Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
-                if done.success() { Ok(()) } else { Err("The browser did not open".into()) }
-            };
-            Done::Told { win: w, result: web_address(&root, &path).and_then(open).map_err(|e| format!("{e}.")) }
-        });
+        self.work(move || Done::Told { win: w, result: web_address(&root, &path).and_then(open_url).map_err(|e| format!("{e}.")) });
+    }
+
+    /// Opens a page of the web in the browser.
+    pub fn open_page(&mut self, w: WinId, url: String) {
+        self.work(move || Done::Told { win: w, result: open_url(url).map_err(|e| format!("{e}.")) });
     }
 
     /// Repositories can have been made or deleted.

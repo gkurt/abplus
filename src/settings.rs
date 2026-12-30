@@ -29,6 +29,12 @@ pub struct Settings {
     pub reopen: bool,
     /// AB+ has an icon in the menu bar, and goes on without windows.
     pub menu_bar: bool,
+    /// Look for a new version of AB+ once a day.
+    pub updates: bool,
+    /// When that was done last, in seconds since 1970.
+    pub update_checked: u64,
+    /// The version that is not offered again.
+    pub skipped: Option<String>,
     /// The viewer picked last for each extension.
     pub viewers: BTreeMap<String, Viewer>,
     /// The app that opened each extension last from "Open in".
@@ -51,6 +57,9 @@ impl Default for Settings {
             root: None,
             reopen: true,
             menu_bar: true,
+            updates: true,
+            update_checked: 0,
+            skipped: None,
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
@@ -92,9 +101,12 @@ impl Settings {
             Theme::Dark => "dark",
         };
         let mut out = format!(
-            "theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\nmenu_bar={}\n",
-            self.hidden, self.panel, self.panel_width, self.reopen, self.menu_bar
+            "theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\nmenu_bar={}\nupdates={}\nupdate_checked={}\n",
+            self.hidden, self.panel, self.panel_width, self.reopen, self.menu_bar, self.updates, self.update_checked
         );
+        if let Some(v) = &self.skipped {
+            out += &format!("skipped={v}\n");
+        }
         if let Some(r) = &self.root {
             out += &format!("root={}\n", r.display());
         }
@@ -129,6 +141,9 @@ impl Settings {
                 }
                 "reopen" => s.reopen = value == "true",
                 "menu_bar" => s.menu_bar = value == "true",
+                "updates" => s.updates = value == "true",
+                "update_checked" => s.update_checked = value.parse().unwrap_or(0),
+                "skipped" => s.skipped = Some(value.into()),
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(200.0, 600.0),
@@ -307,6 +322,7 @@ mod tests {
         s.open_in.insert("csv".into(), "/Applications/Some App.app".into());
         s.open_in.insert(".terminal".into(), "/Applications/iTerm.app".into());
         s.favorites = vec!["/tmp/b".into(), "/tmp/a".into()];
+        (s.updates, s.update_checked, s.skipped) = (false, 1_800_000_000, Some("0.2.0".into()));
         assert_eq!(Settings::parse(&s.print()), s);
         assert_eq!(Settings::parse("junk\npanel_width=nope\n"), Settings::default());
     }

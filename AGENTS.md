@@ -58,6 +58,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files from macOS.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `src/update.rs`: updates. `src/update/`: `mac.rs` sets up Rune's updater for the app bundle, `view.rs` is the strip and the settings, and
+  `trial.rs` is only for `release/try.py`.
+- `release/`: `version.sh`, `notes.sh` and `manifest.sh` are what `release.yml` runs. `try.py` tries whole updates on this Mac.
 - `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
   colours, `check.sh` tests both without Finder.
 - `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
@@ -149,6 +152,18 @@ The Quick Look extension is sandboxed, may use about 100 MB and should answer wi
 - `.github/workflows/build.yml` signs with the secrets `SIGNING_CERTIFICATE` (a PKCS#12 file in base64) and
   `SIGNING_CERTIFICATE_PASSWORD`. Keep signing in a job of its own, so that no dependency or downloaded tool runs beside the key.
 - An ad hoc signature is enough on the Mac that built it.
+
+Updates use `rune-update`, but not its `UpdaterService`, which downloads before the person agrees and hands over no notes.
+
+- `Cargo.toml` has the only version. `bundle.sh` puts it in every `Info.plist`, with `version.sh number` as `CFBundleVersion`, because
+  macOS takes the extension with the highest one.
+- `release.yml` makes a draft. The key `UPDATE_SIGNING_KEY` is only in its step "Sign", where `manifest.sh` runs with `jq` and OpenSSL. Never
+  give a secret to a job that builds something or runs code from a pull request.
+- The signature covers the name of the artifact but not the notes, so that name has the checksum of the notes, which `Releases::check` compares.
+- Only builds with `ABP_RELEASE` set update themselves, and `ABP_SETTINGS` turns that off too.
+- The new version runs with `--stage-warm` before it is installed and with `--apply-update` to take the old one's place. `help_if_asked`
+  handles both and has to stay before anything else that starts the app.
+- After a change here or in how AB+ starts and quits, run `release/try.py`, whose first lines say how.
 
 ## Testing on someone's Mac
 
