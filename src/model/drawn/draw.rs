@@ -8,11 +8,14 @@ use rune::render::{Gpu, Offscreen};
 use rune::wgpu;
 use wgpu::{BufferUsages, TextureFormat};
 
-use super::scene::{Alpha, BASE, GLOW, Hold, Image, Kind, Material, NORMAL, Scene, Texture, Vertex, bytes_of, encoded, held, small};
+use super::scene::{Alpha, BASE, GLOW, Hold, Image, Kind, Material, Mesh, NORMAL, Scene, Texture, Vertex, bytes_of, encoded, held, small};
 use super::space::{Mat, V3};
 
 /// How many places each pixel is drawn at.
 const SAMPLES: u32 = 4;
+/// A shape with fewer corners of triangles is never made rough, and for others this many cubes are on its longest side.
+const MANY: usize = 150_000;
+const CUBES: usize = 100;
 /// Uniforms for one thing begin at a multiple of this.
 const STEP: usize = 256;
 const COLOUR: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -227,9 +230,59 @@ fn half(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
 
 struct Shape {
     vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    /// Its lines, once they have been asked for, and how many corners they have.
+    fine: Level,
+    /// Fewer triangles, for a large shape that moves. `None` until it is asked for, and `Some(None)` when there is no need.
+    rough: Option<Option<Level>>,
+}
+
+/// The triangles, lines or points of a shape.
+struct Level {
+    indices: (wgpu::Buffer, u32),
+    /// The lines around its triangles, once they have been asked for, and how many corners they have.
     edges: Option<(wgpu::Buffer, u32)>,
+}
+
+impl Level {
+    fn new(e: &Engine, indices: &[u32]) -> Level {
+        Level { indices: (e.buffer(BufferUsages::INDEX, bytes_of(indices)), indices.len() as u32), edges: None }
+    }
+
+    fn find_edges(&mut self, e: &Engine, indices: &[u32]) {
+        let mut all: Vec<u64> = Vec::with_capacity(indices.len());
+        for [a, b, c] in indices.as_chunks::<3>().0 {
+            all.extend([(a, b), (b, c), (c, a)].map(|(a, b)| u64::from(*a.min(b)) << 32 | u64::from(*a.max(b))));
+        }
+        all.sort_unstable();
+        all.dedup();
+        // More than fits in one buffer would hide the shape anyway.
+        all.truncate(30_000_000);
+        let flat: Vec<u32> = all.iter().flat_map(|e| [(e >> 32) as u32, *e as u32]).collect();
+        self.edges = Some((e.buffer(BufferUsages::INDEX, bytes_of(&flat)), flat.len() as u32));
+    }
+}
+
+/// Only the triangles that are left when all corners in a small cube become one of them.
+fn fewer(mesh: &Mesh) -> Option<Vec<u32>> {
+    if mesh.kind != Kind::Triangles || mesh.indices.len() < MANY {
+        return None;
+    }
+    let room = mesh.room();
+    let size = super::space::sub(room.high, room.low);
+    let cube = size[0].max(size[1]).max(size[2]) / CUBES as f32;
+    if !(cube.is_finite() && cube > 0.0) {
+        return None;
+    }
+    let mut first = vec![u32::MAX; CUBES * CUBES * CUBES];
+    let one = |(i, v): (usize, &Vertex)| {
+        let at = super::space::sub(v.at, room.low).map(|n| ((n / cube) as usize).min(CUBES - 1));
+        let first = &mut first[(at[0] * CUBES + at[1]) * CUBES + at[2]];
+        *first = (*first).min(i as u32);
+        *first
+    };
+    let becomes: Vec<u32> = mesh.vertices.iter().enumerate().map(one).collect();
+    let moved = mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| becomes[i as usize]));
+    let left: Vec<[u32; 3]> = moved.filter(|[a, b, c]| a != b && b != c && c != a).collect();
+    Some(left.into_flattened()).filter(|l| l.len() < mesh.indices.len() / 2)
 }
 
 /// What a node's mesh is drawn with. One with a skin has corners of its own.
@@ -273,11 +326,7 @@ impl Drawing {
         let shapes = scene
             .meshes
             .iter()
-            .map(|m| Shape {
-                vertices: e.buffer(BufferUsages::VERTEX, bytes_of(&m.vertices)),
-                indices: e.buffer(BufferUsages::INDEX, bytes_of(&m.indices)),
-                edges: None,
-            })
+            .map(|m| Shape { vertices: e.buffer(BufferUsages::VERTEX, bytes_of(&m.vertices)), fine: Level::new(e, &m.indices), rough: None })
             .collect();
         let mut parts = Vec::new();
         for (node, n) in scene.nodes.iter().enumerate() {
@@ -363,29 +412,28 @@ impl Drawing {
         self.target = Some(Target { size, out: Offscreen::with_format(d, size[0], size[1], COLOUR), colour: layer(COLOUR), depth: layer(DEPTH) });
     }
 
-    fn edges(&mut self) {
-        for (shape, mesh) in self.shapes.iter_mut().zip(&self.scene.meshes) {
-            if shape.edges.is_some() || mesh.kind != Kind::Triangles {
-                continue;
+    /// Makes what this look needs and isn't there yet.
+    fn levels(&mut self, look: &Look, rough: bool) {
+        let e = &*self.engine;
+        for (shape, mesh) in self.shapes.iter_mut().zip(&self.scene.meshes).filter(|(_, m)| m.kind == Kind::Triangles) {
+            if rough && shape.rough.is_none() {
+                shape.rough = Some(fewer(mesh).map(|indices| {
+                    let mut level = Level::new(e, &indices);
+                    level.find_edges(e, &indices);
+                    level
+                }));
             }
-            let mut all: Vec<u64> = Vec::with_capacity(mesh.indices.len());
-            for [a, b, c] in mesh.indices.as_chunks::<3>().0 {
-                all.extend([(a, b), (b, c), (c, a)].map(|(a, b)| u64::from(*a.min(b)) << 32 | u64::from(*a.max(b))));
+            let is_rough = rough && matches!(shape.rough, Some(Some(_)));
+            if look.edges > 0 && !is_rough && shape.fine.edges.is_none() {
+                shape.fine.find_edges(e, &mesh.indices);
             }
-            all.sort_unstable();
-            all.dedup();
-            // More than fits in one buffer would hide the shape anyway.
-            all.truncate(30_000_000);
-            let flat: Vec<u32> = all.iter().flat_map(|e| [(e >> 32) as u32, *e as u32]).collect();
-            shape.edges = Some((self.engine.buffer(BufferUsages::INDEX, bytes_of(&flat)), flat.len() as u32));
         }
     }
 
-    /// The pixels of a picture: red, green, blue and alpha, which the others have been taken by.
-    pub fn draw(&mut self, look: &Look) -> Vec<u8> {
-        if look.edges > 0 {
-            self.edges();
-        }
+    /// The pixels of a picture: red, green, blue and alpha, which the others have been taken by. `rough` leaves out what is
+    /// small in large shapes.
+    pub fn draw(&mut self, look: &Look, rough: bool) -> Vec<u8> {
+        self.levels(look, rough);
         self.target(look.size);
         let places = self.scene.places(look.clip);
         self.move_skins(look.clip, &places);
@@ -442,14 +490,14 @@ impl Drawing {
                 }),
                 ..Default::default()
             });
-            self.record(&mut pass, look, &wheres);
+            self.record(&mut pass, look, &wheres, rough);
         }
         target.out.copy(&mut encoder);
         queue.submit([encoder.finish()]);
         target.out.read(&engine.gpu.device)
     }
 
-    fn record(&self, pass: &mut wgpu::RenderPass, look: &Look, wheres: &[Mat]) {
+    fn record(&self, pass: &mut wgpu::RenderPass, look: &Look, wheres: &[Mat], rough: bool) {
         let e = &*self.engine;
         pass.set_bind_group(0, &self.frame.1, &[]);
         let place = |pass: &mut wgpu::RenderPass, i: usize| pass.set_bind_group(1, &self.places.1, &[(i * STEP) as u32]);
@@ -475,7 +523,8 @@ impl Drawing {
         for i in order {
             let part = &self.parts[i];
             let (mesh, shape, m) = (mesh(part), &self.shapes[part.mesh], material(part));
-            let count = mesh.indices.len() as u32;
+            let level = shape.rough.as_ref().filter(|_| rough).and_then(|r| r.as_ref()).unwrap_or(&shape.fine);
+            let (indices, count) = &level.indices;
             let vertices = part.skinned.as_ref().map_or(&shape.vertices, |s| &s.0);
             pass.set_vertex_buffer(0, vertices.slice(..));
             place(pass, i * 2);
@@ -483,21 +532,21 @@ impl Drawing {
                 Kind::Triangles if look.edges < 2 => {
                     pass.set_pipeline(&e.faces[which(m.alpha == Alpha::Blend, !m.double, wheres[i].volume() < 0.0)]);
                     pass.set_bind_group(2, &self.materials[mesh.material as usize], &[]);
-                    pass.set_index_buffer(shape.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..count, 0, 0..1);
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
                 }
                 Kind::Triangles => {}
                 Kind::Lines => {
                     pass.set_pipeline(&e.lines);
-                    pass.set_index_buffer(shape.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..count, 0, 0..1);
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
                 }
                 Kind::Points => {
                     pass.set_pipeline(&e.points);
                     pass.draw(0..4, 0..mesh.vertices.len() as u32);
                 }
             }
-            if let Some((edges, count)) = shape.edges.as_ref().filter(|_| look.edges > 0) {
+            if let Some((edges, count)) = level.edges.as_ref().filter(|_| look.edges > 0) {
                 place(pass, i * 2 + 1);
                 pass.set_pipeline(&e.overlay);
                 pass.set_index_buffer(edges.slice(..), wgpu::IndexFormat::Uint32);
@@ -557,4 +606,28 @@ fn materials(e: &Engine, scene: &Scene) -> Vec<wgpu::BindGroup> {
         d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("material"), layout: &e.materials, entries: &entries })
     };
     scene.materials.iter().map(one).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_shape_has_a_rough_one() {
+        let side = 300u32;
+        let at = |i: u32| [(i % side) as f32, (i / side) as f32, 0.0];
+        let vertices = (0..side * side).map(|i| Vertex { at: at(i), normal: [0; 4], colour: [255; 4], uv: [0.0; 2] }).collect();
+        let corners = (0..side * side).filter(|i| i % side + 1 < side && i / side + 1 < side);
+        let indices = corners.flat_map(|i| [i, i + 1, i + side, i + 1, i + side + 1, i + side]).collect();
+        let mut mesh = Mesh { kind: Kind::Triangles, flat: true, vertices, indices, material: 0, holds: Vec::new() };
+        let less = fewer(&mesh).unwrap();
+        assert!((15_000..25_000).contains(&(less.len() / 3)), "{}", less.len() / 3);
+        // It has no holes, so it covers as much.
+        let area =
+            |t: &[u32; 3]| super::super::space::cross(super::super::space::sub(at(t[1]), at(t[0])), super::super::space::sub(at(t[2]), at(t[0])))[2];
+        let all: f32 = less.as_chunks::<3>().0.iter().map(area).sum::<f32>().abs() / 2.0;
+        assert!(all > 295.0 * 295.0, "{all}");
+        mesh.indices.truncate(3000);
+        assert!(fewer(&mesh).is_none());
+    }
 }

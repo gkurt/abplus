@@ -34,3 +34,23 @@ pub fn picture(path: &Path, side: u32) -> Option<(u32, u32, Vec<u8>)> {
     }
     raster_rgba_contain(&bytes, side, side, ImageLimits::new().with_first_frame_only(true)).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fonts_and_models_have_small_pictures() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        let mut names = vec!["shapes.ttf"];
+        if crate::model::WORKS && rune::render::Gpu::test_adapter_available() {
+            names.extend(["cube.stl", "cube.obj", "cube.ply", "cube.3mf", "robot.glb"]);
+        }
+        for name in names {
+            let (w, h, rgba) = picture(&samples.join(name), 64).unwrap();
+            assert_eq!((w, h, rgba.len()), (64, 64, 64 * 64 * 4), "{name}");
+            assert!(rgba.as_chunks::<4>().0.iter().any(|p| *p != rgba[..4]), "{name}");
+        }
+        assert!(picture(&samples.join("people.csv"), 64).is_none());
+    }
+}

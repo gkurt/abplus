@@ -272,13 +272,13 @@ impl Sheet {
 
     // The mouse -------------------------------------------------------------------------------------
 
-    fn drag(&mut self, d: &Drag) {
-        let y = d.y + self.scroll().y;
+    fn drag(&mut self, phase: Phase, [x, y]: [f32; 2], clicks: u32, moved: bool) {
+        let y = y + self.scroll().y;
         if self.grid {
-            if d.phase == Phase::Down {
-                let (x, row) = ((d.x / self.cell()) as usize, (y / self.cell()) as usize);
-                let i = row * self.across() + x;
-                if x >= self.across() || i >= self.shown.len() || self.picked == Some(i) {
+            if phase == Phase::Down {
+                let (column, row) = ((x / self.cell()) as usize, (y / self.cell()) as usize);
+                let i = row * self.across() + column;
+                if column >= self.across() || i >= self.shown.len() || self.picked == Some(i) {
                     self.picked = None;
                 } else {
                     self.pick(i as isize);
@@ -286,22 +286,22 @@ impl Sheet {
             }
             return;
         }
-        if d.phase == Phase::Up {
+        if phase == Phase::Up {
             return;
         }
-        let Some(at) = self.layout().map(|l| l.at(d.x - INSET, y - INSET)) else { return };
+        let Some(at) = self.layout().map(|l| l.at(x - INSET, y - INSET)) else { return };
         self.typing = true;
-        if d.phase == Phase::Down {
+        if phase == Phase::Down {
             (self.cursor, self.from) = (at, at);
-            if d.clicks > 1 {
+            if clicks > 1 {
                 let part = |c: char| !c.is_alphanumeric();
-                let whole = d.clicks > 2;
+                let whole = clicks > 2;
                 self.from = self.text[..at]
                     .rfind(|c| if whole { c == '\n' } else { part(c) })
                     .map_or(0, |i| i + self.text[i..].chars().next().map_or(1, char::len_utf8));
                 self.cursor = self.text[at..].find(|c| if whole { c == '\n' } else { part(c) }).map_or(self.text.len(), |i| at + i);
             }
-        } else if d.dx.hypot(d.dy) > 2.0 {
+        } else if moved {
             self.cursor = at;
         }
     }
@@ -596,7 +596,7 @@ impl View {
                     let w = s.window_of(tx.window_key());
                     s.use_pane(w, id);
                 }
-                with(s, id, |s| s.drag(d));
+                with(s, id, |s| s.drag(d.phase, [d.x, d.y], d.clicks, d.dx.hypot(d.dy) > 2.0));
             })
             .on_wheel(move |s: &mut State, ev: WheelEvent, _| {
                 with(s, id, |s| {
@@ -611,5 +611,112 @@ impl View {
                 true
             });
         page.children(parts).child(glass).children(s.bar(id, k))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHAPES: &[u8] = include_bytes!("../../../samples/shapes.ttf");
+
+    fn view(bytes: &[u8], grid: bool) -> View {
+        let v = View::new(&NativeView::new(), Read::open(bytes).unwrap().0, Arc::new(|| {})).unwrap();
+        v.face(0, &[], &[]);
+        v.show(true, grid, false, 48.0);
+        v.sheet().area = [600.0, 400.0];
+        v
+    }
+
+    fn inter() -> View {
+        view(rune_text_fonts::fonts::default_fonts::native_inter_bytes(0), false)
+    }
+
+    fn click(s: &mut Sheet, x: f32, y: f32, clicks: u32) {
+        s.drag(Phase::Down, [x, y], clicks, false);
+        s.drag(Phase::Up, [x, y], clicks, false);
+    }
+
+    #[test]
+    fn a_sample_is_typed_over() {
+        let v = inter();
+        let s = &mut *v.sheet();
+        assert!(s.text.starts_with("The quick brown fox"));
+        click(s, INSET + 1.0, INSET + 10.0, 2);
+        assert_eq!(&s.text[s.selected()], "The");
+        s.put("A\u{7}\r\n");
+        assert!(s.text.starts_with("A\n quick"));
+        let back = s.beside(true);
+        assert_eq!((s.cursor, back), (2, 1));
+        (s.from, s.cursor) = (0, s.text.len());
+        s.put("ab");
+        assert_eq!((&*s.text, s.cursor, s.typed), ("ab", 2, true));
+        s.put(&"x".repeat(LONGEST));
+        assert_eq!(s.text, "ab");
+    }
+
+    #[test]
+    fn characters_are_found_and_picked() {
+        let v = inter();
+        v.show(true, true, false, 48.0);
+        let all = v.now().shown;
+        assert!(all > 1000);
+        for (needle, wants) in [("A", 'A'), ("u+e9", 'é'), ("latin capital letter q", 'Q')] {
+            v.find(needle);
+            let now = v.now();
+            assert!(now.shown < 40 && v.sheet().shown.iter().any(|c| c.0 == wants as u32), "{needle}");
+        }
+        v.find("A");
+        let picked = v.now().picked.unwrap();
+        assert_eq!((picked.character, &*picked.name), (Some('A'), "LATIN CAPITAL LETTER A"));
+        v.find("");
+        assert_eq!(v.now().shown, all);
+        for way in ['r', 'r', 'd', 'u', 'l'] {
+            v.step(way);
+        }
+        assert_eq!(v.now().picked.unwrap().at, 0);
+        (0..400).for_each(|_| v.step('d'));
+        assert_eq!(v.now().picked.unwrap().at, all - 1);
+        let s = &mut *v.sheet();
+        let last = s.scrolls[1].y;
+        s.scrolls[1].y = f32::MAX;
+        s.keep_in();
+        assert!((s.scrolls[1].y - last).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_font_with_few_characters_shows_them() {
+        let v = view(SHAPES, false);
+        assert!(!v.sheet().text.is_empty());
+        v.find("nothing has this name");
+        assert_eq!(v.now().shown, 0);
+        v.step('r');
+        assert!(v.now().picked.is_none());
+    }
+
+    #[test]
+    fn damaged_fonts_never_stop_the_window() {
+        let inter = rune_text_fonts::fonts::default_fonts::native_inter_bytes(0);
+        let k = Kit::neutral(false);
+        for (whole, tries) in [(SHAPES, 200), (&inter[..], 15)] {
+            for n in 0..tries {
+                let mut bad = whole.to_vec();
+                // The first bytes say where the tables are, so most changes are after them.
+                bad.iter_mut().skip(if n % 5 == 0 { 12 } else { 300 } + n).step_by(97 + n * 31 % 4001).for_each(|b| *b ^= (n as u8) | 1);
+                let _ = super::super::small::picture(&bad, 48);
+                let Ok((read, faces)) = Read::open(&bad) else { continue };
+                let v = View::new(&NativeView::new(), read, Arc::new(|| {})).unwrap();
+                let axes: Vec<(u32, f32)> = faces[0].axes.iter().map(|a| (a.tag, a.most)).collect();
+                v.face(0, &axes, &[("liga".into(), false)]);
+                v.sheet().area = [600.0, 400.0];
+                for grid in [false, true] {
+                    v.show(true, grid, true, 48.0);
+                    v.step('r');
+                    v.now();
+                    let _ = v.under(el(), &NativeView::new(), PaneId::default(), &k);
+                }
+                v.find("a");
+            }
+        }
     }
 }

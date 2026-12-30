@@ -473,4 +473,30 @@ mod tests {
             }
         }
     }
+
+    /// Compares what both readers find in the fonts of a list.
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "a tool, not a test"]
+    fn try_files() {
+        for line in std::fs::read_to_string(std::env::var("ABP_TRY").unwrap()).unwrap().lines() {
+            let bytes = std::fs::read(line).unwrap();
+            let start = std::time::Instant::now();
+            let ours = drawn::Read::open(&bytes);
+            let took = start.elapsed();
+            let theirs = Read::open(&bytes);
+            let say = |f: &Face| format!("{} {} {:?} {:?}", f.name, f.glyphs, f.axes, f.features.iter().map(|f| &*f.name).collect::<Vec<_>>());
+            match (ours, theirs) {
+                (Ok((read, a)), Ok((_, b))) => {
+                    println!("{line}: {took:?}, {} and {} faces, small {}", a.len(), b.len(), drawn::small::picture(&bytes, 64).is_some());
+                    for (a, b) in a.iter().zip(&b).filter(|(a, b)| say(a) != say(b)).take(1) {
+                        println!("  ours   {}\n  theirs {}", say(a), say(b));
+                    }
+                    let v = drawn::view::View::new(&NativeView::new(), read, std::sync::Arc::new(|| {})).unwrap();
+                    v.face(0, &[], &[]);
+                }
+                (a, b) => println!("{line}: {:?} {:?}", a.err(), b.err()),
+            }
+        }
+    }
 }

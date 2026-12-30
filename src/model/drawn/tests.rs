@@ -208,11 +208,22 @@ fn try_files() {
             v.drags(10.0, 3.0);
             v.picture().unwrap();
         }
-        println!("{name}: read {took:?}, first {ready:?}, a turn {:?}, {:?} {:?}", start.elapsed() / 20, about.facts, about.clips);
+        let whole = start.elapsed() / 20;
+        v.moves(true);
+        v.picture().unwrap();
+        let start = Instant::now();
+        for _ in 0..20 {
+            v.drags(10.0, 3.0);
+            v.picture().unwrap();
+        }
+        let moving = start.elapsed() / 20;
+        println!("{name}: read {took:?}, first {ready:?}, whole {whole:?}, moving {moving:?}, {:?} {:?}", about.facts, about.clips);
         let keep = |what: &str, p: (u32, u32, Vec<u8>)| {
             fs::write(out.join(format!("{name}-{what}.png")), rune::image::encode_png_rgba8(p.0, p.1, &p.2).unwrap()).unwrap()
         };
         keep("start", first.unwrap());
+        keep("moving", v.picture().unwrap());
+        v.moves(false);
         keep("turned", v.picture().unwrap());
         v.show(true, false, true, 1);
         if clips {

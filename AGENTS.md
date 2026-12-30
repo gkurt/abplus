@@ -244,7 +244,7 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
   `WORKS` is false there.
 - What the process hands back is untrusted too. `Scene::read` checks every number and place in it before anything is drawn.
 - A model is drawn on a thread with a device of the graphics card of its own, and read back as pixels, so a large one never holds up the window. While it
-  turns, the picture is made smaller until it is quick enough, and a full one follows. This works without a window, so small pictures and tests use it too.
+  turns, a large shape has fewer triangles and the picture is made smaller until it is quick enough, and a full one follows. This works without a window, so small pictures and tests use it too.
 - The drawn models and fonts also run in the tests on macOS. `ABP_TRY=list ABP_OUT=folder cargo test --release -- --ignored --nocapture model::drawn::tests::try_files`
   draws a list of models into a folder and says how long that takes.
 - The letters in the font viewer are drawn by Rune from the file itself (`El::glyph_run`), after `layout.rs` has placed them.

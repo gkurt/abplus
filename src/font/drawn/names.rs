@@ -43,7 +43,7 @@ const NEEDED: &[&[u8; 4]] = &[
     b"aalt", b"abvf", b"abvm", b"abvs", b"akhn", b"blwf", b"blwm", b"blws", b"ccmp", b"cfar", b"cjct", b"curs", b"dist", b"dtls", b"fin2", b"fin3",
     b"fina", b"flac", b"half", b"haln", b"init", b"isol", b"ljmo", b"locl", b"ltra", b"ltrm", b"mark", b"med2", b"medi", b"mkmk", b"mset", b"nukt",
     b"pref", b"pres", b"pstf", b"psts", b"rclt", b"rkrf", b"rlig", b"rphf", b"rtla", b"rtlm", b"rvrn", b"size", b"ssty", b"stch", b"tjmo", b"valt",
-    b"vert", b"vjmo", b"vkrn", b"vpal", b"vrt2", b"vrtr",
+    b"vert", b"vjmo", b"vatu", b"vkrn", b"vpal", b"vrt2", b"vrtr",
 ];
 
 const FEATURES: &[(&[u8; 4], &str)] = &[
@@ -102,6 +102,7 @@ const FEATURES: &[(&[u8; 4], &str)] = &[
     (b"trad", "Traditional Forms"),
     (b"twid", "Third Widths"),
     (b"unic", "Unicase"),
+    (b"vhal", "Alternate Vertical Half Metrics"),
     (b"zero", "Slashed Zero"),
 ];
 

@@ -75,7 +75,8 @@ fn work(path: &Path, ext: &str, out: &Path, write: bool) -> Result<(), String> {
     let mut out = BufWriter::with_capacity(1 << 20, File::create(out).map_err(said)?);
     // SAFETY: when another program cuts the file short, only this process ends.
     let bytes = unsafe { Mmap::map(&file) }.map_err(|_| read::DAMAGED)?;
-    let folder = path.parent().filter(|_| matches!(ext, "gltf" | "glb" | "obj"));
+    // A name alone has an empty one.
+    let folder = path.parent().map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p }).filter(|_| matches!(ext, "gltf" | "glb" | "obj"));
     // Everything is open that has to be. In the tests this is no process of its own.
     #[cfg(not(any(test, target_os = "macos")))]
     super::native::shut_in(folder)?;

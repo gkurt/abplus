@@ -129,8 +129,8 @@ impl Shared {
             Ok(d) => d,
             Err(why) => return self.fail(why),
         };
-        // Seconds for a million pixels.
-        let mut cost = 0.0f32;
+        // Seconds for a million pixels, of a whole model and of a rough one.
+        let mut costs = [0.0f32; 2];
         loop {
             let (mut look, moving, ground) = {
                 let mut now = self.lock();
@@ -144,7 +144,8 @@ impl Shared {
                 (look, moving, now.ground.take())
             };
             let area = |s: [u32; 2]| s[0] as f32 * s[1] as f32 / 1e6;
-            let whole = cost * area(look.size);
+            let rough = moving && costs[0] * area(look.size) > SLOW * 1.5;
+            let whole = costs[usize::from(rough)] * area(look.size);
             if moving && whole > SLOW {
                 let by = (SLOW / whole).sqrt().max(0.4);
                 look.size = look.size.map(|s| ((s as f32 * by) as u32).max(1));
@@ -155,12 +156,12 @@ impl Shared {
                 if let Some(lines) = ground {
                     drawing.ground(&lines);
                 }
-                drawing.draw(&look)
+                drawing.draw(&look, rough)
             }));
             let Ok(rgba) = drawn.map_err(|_| ()).and_then(|r| if r.is_empty() { Err(()) } else { Ok(r) }) else {
                 return self.fail(stopped());
             };
-            cost = from.elapsed().as_secs_f32() / area(look.size).max(0.01);
+            costs[usize::from(rough)] = from.elapsed().as_secs_f32() / area(look.size).max(0.01);
             self.pixels.set(look.size[0], look.size[1], rgba);
             self.news.fetch_add(1, Ordering::Relaxed);
             (self.waker)();
@@ -492,7 +493,7 @@ fn glass(id: PaneId) -> El {
         .on_wheel(move |s: &mut State, ev: WheelEvent, _| {
             with(s, id, |v| {
                 let mut s = v.sight();
-                let by = if ev.precise { 1.0 / 300.0 } else { 1.0 / 160.0 };
+                let by = if ev.precise { 1.0 / 300.0 } else { 1.0 / 600.0 };
                 (s.camera, s.glide) = (s.zoomed((-ev.dy * by).clamp(-1.0, 1.0).exp()), None);
                 s.until = s.clock + REST;
             });
@@ -567,7 +568,7 @@ pub fn small(scene: Scene, side: u32) -> Option<Vec<u8>> {
         edges: 0,
         clip: None,
     };
-    let mut rgba = catch_unwind(AssertUnwindSafe(|| Drawing::new(scene).map(|mut d| d.draw(&look)))).ok()?.ok()?;
+    let mut rgba = catch_unwind(AssertUnwindSafe(|| Drawing::new(scene).map(|mut d| d.draw(&look, false)))).ok()?.ok()?;
     if rgba.len() != (side * side * 4) as usize {
         return None;
     }
@@ -596,6 +597,11 @@ impl View {
 
     pub fn drags(&self, x: f32, y: f32) {
         self.sight().camera.turn(-x * TURN, y * TURN);
+    }
+
+    /// Whether it counts as moving, however long nothing happens.
+    pub fn moves(&self, on: bool) {
+        self.sight().until = if on { f64::INFINITY } else { 0.0 };
     }
 
     /// Shows its animation at a time.

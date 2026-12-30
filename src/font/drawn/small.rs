@@ -83,6 +83,28 @@ impl OutlineSink for Cover {
     }
 }
 
+fn has_shape(f: &FontRef, glyph: u16) -> bool {
+    let mut lines = 0;
+    let _ = f.outline_glyph(rune_font::GlyphId::new(glyph), &[], &mut GlyphScratch::new(), &mut Count(&mut lines));
+    lines > 0
+}
+
+struct Count<'a>(&'a mut usize);
+
+impl OutlineSink for Count<'_> {
+    fn move_to(&mut self, _: f32, _: f32) {}
+    fn line_to(&mut self, _: f32, _: f32) {
+        *self.0 += 1;
+    }
+    fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+        *self.0 += 1;
+    }
+    fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+        *self.0 += 1;
+    }
+    fn close(&mut self) {}
+}
+
 /// Red, green, blue and alpha of `side` rows of `side` pixels.
 pub fn picture(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
     let (read, _) = super::Read::open(bytes).ok()?;
@@ -92,7 +114,11 @@ pub fn picture(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
     // A font without letters shows its first signs.
     let ids: Vec<u16> = match named {
         [Some(a), Some(g)] => vec![a.to_u16(), g.to_u16()],
-        _ => read.cells.iter().filter(|c| c.0 != 0x20 && c.0 != 0xa0).map(|c| c.1).take(2).collect(),
+        _ => {
+            let is_letter = |c: &&(u32, u16)| char::from_u32(c.0).is_some_and(char::is_alphanumeric);
+            let letters: Vec<u16> = read.cells.iter().filter(is_letter).map(|c| c.1).take(2).collect();
+            if letters.is_empty() { read.cells.iter().map(|c| c.1).filter(|g| has_shape(&f, *g)).take(2).collect() } else { letters }
+        }
     };
     let em = f32::from(f.head().ok()?.units_per_em.max(1));
     let m = f.scaled_metrics(None, &[]);

@@ -7,7 +7,6 @@ use rune_font::{FontRef, Name, Tag, face_count};
 
 use super::super::{Axis, Face, Feature};
 use super::names;
-use crate::system::NAME;
 
 /// A font that unpacks to more than this isn't read.
 const LARGEST: usize = 256 << 20;
@@ -187,7 +186,7 @@ fn features(f: &FontRef) -> Vec<Feature> {
 
 impl Read {
     pub fn open(bytes: &[u8]) -> Result<(Read, Vec<Face>), String> {
-        let why = || format!("{NAME} can't read this font. It may be damaged");
+        let why = || "AB+ can't read this font. It may be damaged".to_owned();
         let all = unpacked(bytes).ok_or_else(why)?;
         let count = face_count(&all).map_err(|_| why())?.min(FACES);
         let faces: Vec<FontRef> = (0..count).map_while(|i| FontRef::from_index(&all, i).ok().filter(is_whole)).collect();

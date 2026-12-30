@@ -886,7 +886,8 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
 }
 
 fn font(s: &Source, to: &Place) -> Result<String, String> {
-    let plain = native::plain_font(s.doc.file(), 0).ok_or_else(|| format!("{} can't read this font", system::NAME))?;
+    let plain =
+        native::plain_font(s.doc.file(), 0).ok_or_else(|| format!("{} can't read this font", if system::IS_MACOS { system::NAME } else { "AB+" }))?;
     let many = native::plain_font(s.doc.file(), 1).is_some();
     let note = if many { "Only the first font in the file is converted." } else { "" };
     match to.format.id {
