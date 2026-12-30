@@ -97,11 +97,11 @@ pub enum What {
 
 /// Text that is being typed on a page.
 pub struct Writing {
-    page: usize,
+    pub page: usize,
     area: Area,
     pub edit: TextEdit,
     what: What,
-    size: f64,
+    pub size: f64,
     pub colour: Colour,
 }
 
@@ -111,8 +111,8 @@ fn broad(size: f64) -> f64 {
 }
 
 impl Writing {
-    /// It is new, and so has the colour of the next mark.
-    pub fn takes_colour(&self) -> bool {
+    /// It becomes a new mark, and so has the colour and size of the next one.
+    pub fn is_new(&self) -> bool {
         matches!(self.what, What::Text | What::Note)
     }
 

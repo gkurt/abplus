@@ -742,7 +742,7 @@ impl Marks for Editor {
     }
 
     fn colour(&mut self, colour: u32) {
-        if let Some(w) = self.writing.as_mut().filter(|w| w.takes_colour()) {
+        if let Some(w) = self.writing.as_mut().filter(|w| w.is_new()) {
             w.colour = shares(colour);
         } else if self.restyle(|l, _| l.colour = shares(colour)) {
             return;
@@ -757,8 +757,13 @@ impl Marks for Editor {
             kind if sizeless(kind) => {}
             _ => l.width = size * unit,
         });
-        if !done {
-            self.size = size;
+        if done {
+            return;
+        }
+        self.size = size;
+        let unit = self.writing.as_ref().map(|w| self.unit(w.page));
+        if let (Some(w), Some(unit)) = (self.writing.as_mut().filter(|w| w.is_new()), unit) {
+            w.size = size * LETTERS * unit;
         }
     }
 
