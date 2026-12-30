@@ -15,6 +15,11 @@ typedef struct {
 /// Finding more than this takes too long and helps nobody.
 static const NSUInteger MOST = 5000;
 
+/// What part of the pages is in view, and how large they are. A zoom of 0 fits the width.
+typedef struct {
+    double x, y, zoom;
+} PdfSpot;
+
 @interface AbPdfView : PDFView
 @end
 
@@ -38,6 +43,8 @@ static const NSUInteger MOST = 5000;
 }
 @end
 
+static NSScrollView *scroller(PDFView *view) { return view.documentView.enclosingScrollView; }
+
 @interface AbPdf : NSObject <PDFViewDelegate, PDFDocumentDelegate>
 @end
 
@@ -50,6 +57,40 @@ static const NSUInteger MOST = 5000;
     BOOL searching;
     Wake wake;
     void *context;
+    /// Hears when the pages move.
+    BOOL follows;
+    /// The height of what covers the top.
+    CGFloat top;
+    /// Where to go once the view has a size.
+    PdfSpot back;
+    BOOL returns;
+}
+
+- (void)makeRoom {
+    if (top <= 0) return;
+    NSScrollView *in = scroller(view);
+    in.automaticallyAdjustsContentInsets = NO;
+    in.contentInsets = NSEdgeInsetsMake(top, 0, 0, 0);
+}
+
+- (void)sized {
+    if (!returns || view.bounds.size.width < 1 || view.bounds.size.height < 1) return;
+    returns = NO;
+    [self goTo:back];
+}
+
+- (void)goTo:(PdfSpot)spot {
+    if (spot.zoom > 0) view.scaleFactor = spot.zoom;
+    [view layoutDocumentView];
+    [self makeRoom];
+    NSScrollView *in = scroller(view);
+    [in.contentView scrollToPoint:NSMakePoint(spot.x, spot.y)];
+    [in reflectScrolledClipView:in.contentView];
+    [self changed];
+}
+
+- (void)moved {
+    if (follows) [self changed];
 }
 
 - (void)changed {
@@ -120,6 +161,9 @@ void *pdf_new(void *holder, void *document, Wake wake, void *context) {
         view.document = pdf->document;
         for (NSNotificationName name in @[ PDFViewPageChangedNotification, PDFViewScaleChangedNotification ])
             [NSNotificationCenter.defaultCenter addObserver:pdf selector:@selector(changed) name:name object:view];
+        NSClipView *clip = view.documentView.enclosingScrollView.contentView;
+        clip.postsBoundsChangedNotifications = YES;
+        [NSNotificationCenter.defaultCenter addObserver:pdf selector:@selector(moved) name:NSViewBoundsDidChangeNotification object:clip];
         [in addSubview:view];
         return (__bridge_retained void *)pdf;
     }
@@ -181,6 +225,171 @@ void pdf_state(void *pdf, PdfState *out) {
     out->found = (int)p->matches.count;
     out->at = out->found ? (int)p->at + 1 : 0;
     out->searching = p->searching;
+}
+
+// For the editor, which draws over the view and takes the mouse itself. Points are those of a page, as its file counts them.
+
+typedef struct {
+    int page;
+    /// From the top left corner of the view.
+    double x, y, width, height;
+} PdfPlace;
+
+typedef struct {
+    int page;
+    double left, bottom, right, top;
+} PdfLine;
+
+void pdf_spot(void *pdf, PdfSpot *out) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    if (p->returns) {
+        *out = p->back;
+        return;
+    }
+    NSPoint at = scroller(p->view).contentView.bounds.origin;
+    *out = (PdfSpot){ at.x, at.y, p->view.autoScales ? 0 : p->view.scaleFactor };
+}
+
+/// Goes to a spot, as soon as the view has a size.
+void pdf_return(void *pdf, const PdfSpot *spot) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    p->back = *spot;
+    p->returns = YES;
+    p->view.postsFrameChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:p selector:@selector(sized) name:NSViewFrameDidChangeNotification object:p->view];
+    [p sized];
+}
+
+/// Shows another document, which it takes, in the same place.
+void pdf_swap(void *pdf, void *document) {
+    @autoreleasepool {
+        AbPdf *p = (__bridge AbPdf *)pdf;
+        PdfSpot at;
+        pdf_spot(pdf, &at);
+        [p->document cancelFindString];
+        p->document.delegate = nil;
+        [p->matches removeAllObjects];
+        p->document = (__bridge_transfer PDFDocument *)document;
+        p->document.delegate = p;
+        p->view.document = p->document;
+        [p goTo:at];
+    }
+}
+
+/// The pages in view, up to `room` of them.
+int pdf_places(void *pdf, PdfPlace *out, int room) {
+    PDFView *view = ((__bridge AbPdf *)pdf)->view;
+    int count = 0;
+    for (PDFPage *page in view.visiblePages) {
+        if (count == room) break;
+        NSRect r = [view convertRect:[page boundsForBox:view.displayBox] fromPage:page];
+        out[count++] = (PdfPlace){ (int)[view.document indexForPage:page], r.origin.x, view.isFlipped ? r.origin.y : view.bounds.size.height - NSMaxY(r), r.size.width, r.size.height };
+    }
+    return count;
+}
+
+/// From now on it also wakes when pages move or grow. What covers the first `top` points can be scrolled out from under it.
+void pdf_follow(void *pdf, double top) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    p->follows = YES;
+    p->top = top;
+    [p makeRoom];
+}
+
+void pdf_scroll(void *pdf, double dx, double dy) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    NSScrollView *in = scroller(p->view);
+    NSClipView *clip = in.contentView;
+    NSRect to = clip.bounds;
+    to.origin.x -= dx;
+    to.origin.y += clip.isFlipped ? -dy : dy;
+    [clip scrollToPoint:[clip constrainBoundsRect:to].origin];
+    [in reflectScrolledClipView:clip];
+    [p changed];
+}
+
+/// Zooms around a point of the view.
+void pdf_magnify(void *pdf, double by, double x, double y) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    PDFView *view = p->view;
+    NSPoint here = NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y);
+    PDFPage *page = [view pageForPoint:here nearest:YES];
+    NSPoint held = [view convertPoint:here toPage:page];
+    view.scaleFactor = MIN(MAX(view.scaleFactor * by, view.minScaleFactor), view.maxScaleFactor);
+    [view layoutDocumentView];
+    if (!page) return;
+    NSPoint now = [view convertPoint:held fromPage:page];
+    pdf_scroll(pdf, here.x - now.x, view.isFlipped ? here.y - now.y : now.y - here.y);
+}
+
+/// Selects the text between two points, by letters, words (2 clicks) or lines (3), and gives a box for each line of it.
+int pdf_select(void *pdf, int first, double x1, double y1, int last, double x2, double y2, int clicks, PdfLine *out, int room) {
+    @autoreleasepool {
+        AbPdf *p = (__bridge AbPdf *)pdf;
+        NSUInteger count = p->document.pageCount;
+        if (first < 0 || last < 0 || (NSUInteger)first >= count || (NSUInteger)last >= count) {
+            [p->view clearSelection];
+            return 0;
+        }
+        PDFPage *a = [p->document pageAtIndex:(NSUInteger)first], *b = [p->document pageAtIndex:(NSUInteger)last];
+        PDFSelectionGranularity how = clicks >= 3 ? PDFSelectionGranularityLine : clicks == 2 ? PDFSelectionGranularityWord : PDFSelectionGranularityCharacter;
+        PDFSelection *all = [p->document selectionFromPage:a atPoint:NSMakePoint(x1, y1) toPage:b atPoint:NSMakePoint(x2, y2) withGranularity:how];
+        [p->view setCurrentSelection:all.string.length ? all : nil animate:NO];
+        int found = 0;
+        for (PDFSelection *line in all.selectionsByLine) {
+            for (PDFPage *page in line.pages) {
+                NSRect r = [line boundsForPage:page];
+                if (found == room || NSIsEmptyRect(r) || !line.string.length) continue;
+                out[found++] = (PdfLine){ (int)[p->document indexForPage:page], NSMinX(r), NSMinY(r), NSMaxX(r), NSMaxY(r) };
+            }
+        }
+        return found;
+    }
+}
+
+/// The text that is selected goes to the clipboard.
+bool pdf_copy(void *pdf) {
+    NSString *text = ((__bridge AbPdf *)pdf)->view.currentSelection.string;
+    if (!text.length) return false;
+    [NSPasteboard.generalPasteboard clearContents];
+    return [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+}
+
+/// Draws a page into `width` by `height` pixels. Works on any thread, but not on two for the same document.
+bool pdf_draw(void *document, int number, int width, int height, uint8_t *rgba) {
+    @autoreleasepool {
+        PDFPage *page = [(__bridge PDFDocument *)document pageAtIndex:(NSUInteger)number];
+        CGColorSpaceRef colours = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef to = CGBitmapContextCreate(rgba, (size_t)width, (size_t)height, 8, (size_t)width * 4, colours, kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(colours);
+        if (!page || !to) {
+            CGContextRelease(to);
+            return false;
+        }
+        NSRect box = [page boundsForBox:kPDFDisplayBoxCropBox];
+        bool lying = page.rotation % 180 != 0;
+        CGContextSetRGBFillColor(to, 1, 1, 1, 1);
+        CGContextFillRect(to, CGRectMake(0, 0, width, height));
+        CGContextScaleCTM(to, width / (lying ? box.size.height : box.size.width), height / (lying ? box.size.width : box.size.height));
+        [page drawWithBox:kPDFDisplayBoxCropBox toContext:to];
+        CGContextRelease(to);
+        return true;
+    }
+}
+
+/// The values of the text fields and menus of a page, with a zero byte after each. A second opinion for tests.
+size_t pdf_values(void *document, int number, char *out, size_t room) {
+    @autoreleasepool {
+        size_t used = 0;
+        for (PDFAnnotation *a in [(__bridge PDFDocument *)document pageAtIndex:(NSUInteger)number].annotations) {
+            if (![a.type isEqual:@"Widget"] || a.isReadOnly || !a.widgetStringValue.length || [a.widgetFieldType isEqual:PDFAnnotationWidgetSubtypeButton]) continue;
+            const char *value = a.widgetStringValue.UTF8String;
+            if (used + strlen(value) + 1 > room) break;
+            strcpy(out + used, value);
+            used += strlen(value) + 1;
+        }
+        return used;
+    }
 }
 
 /// `context` is not used again after this.

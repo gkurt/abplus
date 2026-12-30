@@ -499,7 +499,7 @@ impl Drop for Name {
 }
 
 /// A name that nothing in `folder` has yet.
-fn free(folder: &Path, stem: &str, ending: &str) -> String {
+pub fn free(folder: &Path, stem: &str, ending: &str) -> String {
     free_but(folder, stem, ending, |_| false)
 }
 

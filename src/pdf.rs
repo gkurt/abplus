@@ -15,13 +15,23 @@ use crate::{State, keys};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Now {
+pub struct Now {
     /// 0 when the page fits the panel's width.
-    zoom: f64,
-    page: i32,
+    pub zoom: f64,
+    pub page: i32,
     at: i32,
     found: i32,
     searching: bool,
+}
+
+impl Now {
+    pub fn matches(&self) -> String {
+        match (self.found, self.searching) {
+            (0, true) => "Searching…".into(),
+            (0, false) => "No matches".into(),
+            (n, more) => format!("{} of {}{}", thousands(self.at as usize), thousands(n as usize), if more { "+" } else { "" }),
+        }
+    }
 }
 
 unsafe extern "C" {
@@ -38,10 +48,29 @@ unsafe extern "C" {
 }
 
 /// A document on its way from the worker that read it to the window.
-struct Read(*mut c_void);
+pub struct Read(*mut c_void);
 
 // SAFETY: only one thread has it at a time.
 unsafe impl Send for Read {}
+
+impl Read {
+    /// The document in `bytes`, with its number of pages. `None` when macOS can't read it.
+    pub fn new(bytes: &[u8]) -> Option<(Read, usize)> {
+        let mut pages = 0;
+        // SAFETY: pdf.m copies the bytes.
+        let read = Read(unsafe { pdf_read(bytes.as_ptr(), bytes.len(), &mut pages) });
+        (!read.0.is_null()).then_some((read, pages.max(0) as usize))
+    }
+
+    pub fn raw(&self) -> *mut c_void {
+        self.0
+    }
+
+    /// For C that takes the document over.
+    pub fn take(&mut self) -> *mut c_void {
+        std::mem::replace(&mut self.0, std::ptr::null_mut())
+    }
+}
 
 impl Drop for Read {
     fn drop(&mut self) {
@@ -53,18 +82,13 @@ impl Drop for Read {
 
 pub fn prepare(source: Source) -> Result<Make, String> {
     let bytes = source.doc.text()?;
-    let mut pages = 0;
-    // SAFETY: pdf.m copies the bytes.
-    let read = Read(unsafe { pdf_read(bytes.as_ptr(), bytes.len(), &mut pages) });
-    if read.0.is_null() {
-        return Err("macOS can't read this PDF. It may be damaged".into());
-    }
+    let (read, pages) = Read::new(&bytes).ok_or("macOS can't read this PDF. It may be damaged")?;
     Ok(Box::new(move |waker| {
         let slot = NativeView::new();
         Box::new(Pages {
             view: View::new(&slot, read, waker),
             slot,
-            pages: pages.max(0) as usize,
+            pages,
             now: Now::default(),
             needle: String::new(),
             on_screen: true,
@@ -73,31 +97,50 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     }))
 }
 
-struct View {
-    raw: *mut c_void,
+pub struct View {
+    pub raw: *mut c_void,
     waker: *mut Waker,
 }
 
 impl View {
     /// `None` without a window system, as in tests.
-    fn new(slot: &NativeView, mut read: Read, waker: Waker) -> Option<View> {
+    pub fn new(slot: &NativeView, mut read: Read, waker: Waker) -> Option<View> {
         extern "C" fn wake(context: *mut c_void) {
             // SAFETY: `context` is the waker below, which outlives the view.
             unsafe { (*context.cast::<Waker>())() }
         }
         let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
         let waker = Box::into_raw(Box::new(waker));
-        let document = std::mem::replace(&mut read.0, std::ptr::null_mut());
         // SAFETY: the holder is a live view, and pdf.m takes the document over.
-        Some(View { raw: unsafe { pdf_new(holder.ns_view.as_ptr(), document, wake, waker.cast()) }, waker })
+        Some(View { raw: unsafe { pdf_new(holder.ns_view.as_ptr(), read.take(), wake, waker.cast()) }, waker })
     }
 
     // SAFETY, for all below: the view is alive until `drop`.
-    fn command(&self, key: char) {
+    pub fn command(&self, key: char) {
         unsafe { pdf_command(self.raw, key as c_char) };
     }
 
-    fn now(&self) -> Now {
+    pub fn find(&self, needle: &str) {
+        if let Ok(text) = CString::new(needle) {
+            unsafe { pdf_find(self.raw, text.as_ptr()) };
+        }
+    }
+
+    /// Goes to the next match, or the one before.
+    pub fn step(&self, back: bool) {
+        unsafe { pdf_step(self.raw, back) };
+    }
+
+    /// Goes to a page, from 1. A zoom of 0 fits the width.
+    pub fn go(&self, page: i32, zoom: f64) {
+        unsafe { pdf_go(self.raw, page, zoom) };
+    }
+
+    pub fn show(&self, on: bool, dark: bool) {
+        unsafe { pdf_shown(self.raw, on, dark) };
+    }
+
+    pub fn now(&self) -> Now {
         let mut now = Now::default();
         unsafe { pdf_state(self.raw, &mut now) };
         now
@@ -114,9 +157,9 @@ impl Drop for View {
     }
 }
 
-struct Pages {
+pub struct Pages {
     /// Before `slot`, so that it goes before the view it is in.
-    view: Option<View>,
+    pub view: Option<View>,
     slot: NativeView,
     pages: usize,
     now: Now,
@@ -135,14 +178,14 @@ impl Pages {
 
     fn step(&self, back: bool) {
         if let Some(v) = &self.view {
-            unsafe { pdf_step(v.raw, back) };
+            v.step(back);
         }
     }
 
     fn dress(&self, dark: bool) {
         self.dark.set(Some(dark));
         if let Some(v) = &self.view {
-            unsafe { pdf_shown(v.raw, self.on_screen, dark) };
+            v.show(self.on_screen, dark);
         }
     }
 }
@@ -179,11 +222,7 @@ impl Body for Pages {
 
     fn summary(&self) -> String {
         if !self.needle.is_empty() {
-            return match (self.now.found, self.now.searching) {
-                (0, true) => "Searching…".into(),
-                (0, false) => "No matches".into(),
-                (n, more) => format!("{} of {}{}", thousands(self.now.at as usize), thousands(n as usize), if more { "+" } else { "" }),
-            };
+            return self.now.matches();
         }
         if self.pages > 1 && self.now.page > 0 {
             return format!("Page {} of {}", thousands(self.now.page as usize), thousands(self.pages));
@@ -221,8 +260,8 @@ impl Body for Pages {
 
     fn search(&mut self, needle: &str) {
         self.needle = needle.trim().to_owned();
-        if let (Some(v), Ok(text)) = (&self.view, CString::new(self.needle.as_str())) {
-            unsafe { pdf_find(v.raw, text.as_ptr()) };
+        if let Some(v) = &self.view {
+            v.find(&self.needle);
         }
     }
 
@@ -260,8 +299,11 @@ impl Body for Pages {
     }
 
     fn resume(&mut self, old: &mut dyn Any) {
-        if let (Some(old), Some(v)) = (old.downcast_ref::<Pages>(), &self.view) {
-            unsafe { pdf_go(v.raw, old.now.page, old.now.zoom) };
+        let Some(v) = &self.view else { return };
+        if let Some(old) = old.downcast_ref::<Pages>() {
+            v.go(old.now.page, old.now.zoom);
+        } else if let Some(at) = crate::edit::pdf::place_of(old) {
+            v.go_back(at);
         }
     }
 

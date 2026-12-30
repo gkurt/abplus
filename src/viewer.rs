@@ -57,9 +57,11 @@ pub enum Viewer {
     Bytes,
     /// A picture that can be drawn on, cropped and turned.
     Draw,
+    /// A PDF whose pages, marks and fields can be changed.
+    Paper,
 }
 
-pub const ALL: [Viewer; 25] = [
+pub const ALL: [Viewer; 26] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -85,6 +87,7 @@ pub const ALL: [Viewer; 25] = [
     Viewer::Cells,
     Viewer::Bytes,
     Viewer::Draw,
+    Viewer::Paper,
 ];
 
 impl Viewer {
@@ -115,6 +118,7 @@ impl Viewer {
             Viewer::Cells => "Edit cells",
             Viewer::Bytes => "Edit bytes",
             Viewer::Draw => "Edit picture",
+            Viewer::Paper => "Edit PDF",
         }
     }
 
@@ -239,6 +243,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Hex => Ok(Some(edit::hex::look(source))),
         Viewer::Bytes => edit::hex::edit(source).map(Some),
         Viewer::Draw => edit::picture::prepare(source).map(Some),
+        Viewer::Paper => edit::pdf::prepare(source).map(Some),
         _ => Ok(None),
     }
 }
@@ -305,6 +310,11 @@ pub trait Body: Any {
     /// Saves what is in an editor now.
     fn save(&mut self) -> Option<Job> {
         None
+    }
+
+    /// `save` gave nothing because the person has to answer something first. It is called again after that.
+    fn asks(&self) -> bool {
+        false
     }
 
     /// `save` has been done.

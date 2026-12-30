@@ -8,9 +8,12 @@ version = "0.1.0"
 dependencies = [
  "memmap2",
  "rune",
+ "rune-deflate",
+ "rune-font",
  "rune-headless",
  "rune-kit",
  "rune-markdown",
+ "rune-text-fonts",
 ]
 
 [[package]]

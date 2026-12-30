@@ -47,6 +47,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
+- `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
+  `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what
+  shows, `work.rs` draws pages on a thread, and `shown.rs` is all that it needs from PDFKit.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
@@ -107,6 +110,14 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
+- The PDF editor writes with Rust of our own, and a view of pages only shows the result. A view for another system needs the functions in
+  `shown.rs`: places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
+- A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and PDFKit read
+  the new bytes before they replace the file. A file that `file.rs` can't read exactly is refused, never repaired.
+- Every mark and field gets an appearance, or other programs show nothing. PDFKit draws notes at 24 points whatever their size, and draws
+  fields in its own way, so check a change to `forms.rs` in Chrome too.
+- A `PDFView` has no size when it is made, so `pdf_return` waits for one before it goes to a place.
+- `ABP_TRY=list cargo test --release -- --ignored edit::pdf::tests::try_files` moves a page in each PDF of a list and compares how the pages look.
 - `facts` in `view.rs` fills the footer of a panel: `Body::summary` on the left, and the type, size and line endings on the right. While
   something is searched, `summary` starts with the count, because the find field shows that part.
 - Rune glides an element from its old place to its new one when both have the same key. Name an element after what it shows, as `crumbs::key`

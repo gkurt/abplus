@@ -29,7 +29,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
 
 /// What the mouse and single keys do, which tooltips leave out.
 fn tips(k: &Kit) -> El {
-    const TIPS: [(&str, &str); 17] = [
+    const TIPS: [(&str, &str); 19] = [
         ("F1 or ⇧⌘P", "Open the command menu"),
         ("F", "Full screen, while no text is being edited"),
         ("M", "Maximize or restore. In the player M mutes the sound"),
@@ -47,6 +47,8 @@ fn tips(k: &Kit) -> El {
         ("Drop a folder on a panel", "Show its contents in that panel"),
         ("Drop a folder on the file tree", "Show it in the tree"),
         ("Drag a tab onto a panel", "Show both side by side"),
+        ("⇧-drag while drawing on a PDF", "Draw a straight line or a square"),
+        ("⇧-click or ⌘-click a page of a PDF", "Choose several pages in the editor"),
     ];
     let one = |(what, does): &(&str, &str)| {
         row()

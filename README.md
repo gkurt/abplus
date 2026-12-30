@@ -63,7 +63,7 @@ file with it in a new tab.
 - **Formatted** for Markdown, **Web page** for HTML and saved pages, **Player** for video and sound
 - **Notebook** for Jupyter, **Book** for EPUB, **3D** for models and **Font** for fonts
 - **Slides** for PowerPoint and OpenDocument presentations, **Document** for Word, RTF and OpenDocument text
-- **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file. **Edit bytes** changes one
+- **Picture**, **Pages** (PDF), **Plain text** and **Hex**, which takes any file. **Edit PDF** and **Edit bytes** change one
 
 A tree is written the way its file is: JSON with its brackets and commas, YAML with its dashes, XML with its tags. Click a row
 to fold it and to see its value and path in full. Alt-click folds all it holds. The arrow keys move
@@ -145,8 +145,8 @@ abp --convert types page.html                # what it can become
 
 ## Editing
 
-Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code, a table in CSV or TSV or a picture. Press it again to go back to
-looking. Nothing moves when you do: text, code and bytes look the same in both, at the same place and with the same folds. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
+Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code, a table in CSV or TSV, a picture or a PDF. Press it again to go back to
+looking. Nothing moves when you do: text, code, PDFs and bytes look the same in both, at the same place and with the same folds. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
 
 **Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
 
@@ -184,6 +184,29 @@ drawn on keep their exact values in PNG, TIFF, BMP and opaque WebP files. JPEG a
 only rotated or flipped, which changes no pixels. WebP is written without loss, so the file can get larger, and a GIF has up to 256
 colours. Drawing on a photo leaves out its HDR and depth data. Pictures of up to 64 megapixels can be edited. Animations, files with
 many pages, RAW, Photoshop, AVIF, CMYK and HDR pictures can't, but a copy as PNG can.
+
+**PDFs** can get marks, new text on their pages, and a picture of a signature. Their forms can be filled in and their pages arranged.
+
+| Keys | |
+| --- | --- |
+| V | Select text, marks and form fields. Drag a mark to move it, and press Backspace to remove it |
+| H, U, S | Highlight, underline or strike out text |
+| N, T | A note, or text on the page |
+| P, R, A | Draw by hand, a rectangle, an arrow |
+| G | Place a signature |
+
+The button at the left shows the pages. Drag them to another place, or duplicate, rotate and delete them. Drop PDFs or pictures between
+them to insert these. "Extract" puts the chosen pages into a new PDF beside the file, and "Split" makes a new PDF of each part.
+
+A signature is drawn or taken from a picture. It is a picture on the page, not a digital signature with a certificate. It is kept, in
+`signature.png` beside the settings, only with "Keep for next time". Saving a PDF that has a digital signature asks first, because
+programs will then report it as altered.
+
+Saving adds the changes at the end of the file and leaves the rest as it was, so the data of deleted pages and removed marks stays in the
+file. Pages extracted to a new PDF don't have it. A new PDF keeps fields, layers, page labels and the title, but not the outline.
+Protected PDFs can't be edited, and neither can damaged ones whose table of contents is wrong. Fields of the XFA kind, passwords and
+digital signature fields can't be filled in, and calculations of a form don't run. Text can have the letters of the Inter font: Latin,
+Greek and Cyrillic, but not Arabic, Chinese, Japanese or emoji.
 
 **Bytes** of any file up to 64 MB can be edited with "Edit bytes" in the list of viewers, or with the pencil in the **Hex** viewer. Type hex
 digits, or click the characters on the right (or press Tab) and type text. Typing changes bytes in place. Turn on "Insert" to add and remove

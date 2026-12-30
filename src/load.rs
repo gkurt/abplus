@@ -171,6 +171,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         | Viewer::Cells
         | Viewer::Bytes
         | Viewer::Draw
+        | Viewer::Paper
         | Viewer::Hex
         | Viewer::Media
         | Viewer::Pages
