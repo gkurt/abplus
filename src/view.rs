@@ -5,11 +5,10 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use rune::tok::type_;
-use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Cx, El, HelpLook, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Callout, CalloutVariant, Cell, ControlSize, Dock, DockDropTarget, DockZoneConfig, IconButton, IconButtonVariant, Kit,
-    Markdown, SegmentedControl, Select, SelectAppearance, SplitPane, Table, TableColumn, TableState, TextInput, root,
+    Markdown, Menu, MenuItem, Placement, SegmentedControl, SplitPane, Table, TableColumn, TableState, TextInput, root,
     shell::{SIDEBAR, resolve_drop_target},
 };
 
@@ -19,6 +18,7 @@ use crate::crumbs::{self, Go};
 use crate::fileops::From;
 use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
+use crate::search::Part;
 use crate::settings::Theme;
 use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
@@ -224,7 +224,13 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
     }
     let body = details::beside(s, p, body, width, k);
     // In full screen the file has the room.
-    out.child(body).children(footer(p, k).filter(|_| !full)).on_press_within(move |s: &mut State| s.use_pane(w, id))
+    out.child(body).children(footer(p, k).filter(|_| !full)).on_press_within(move |s: &mut State, tx: &mut Tx| {
+        // The side panel gives up the keys, so that the letters are for the file again.
+        if tx.focus_within("side") {
+            tx.blur();
+        }
+        s.use_pane(w, id);
+    })
 }
 
 fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -297,24 +303,7 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     if let Some(o) = &p.open
         && o.choices.len() > 1
     {
-        let names: Vec<&str> = o.choices.iter().map(|v| v.name()).collect();
-        bar = bar.child(
-            row().key("viewer").shrink_by(0.0).child(
-                Select::new(format!("viewer-{id}"), &names)
-                    .current(Some(o.viewer.name()))
-                    .label("Viewer")
-                    .appearance(SelectAppearance::Inline)
-                    .open(p.picking)
-                    .on_toggle(move |s: &mut State| s.picking(id, None))
-                    .on_close(move |s: &mut State| s.picking(id, Some(false)))
-                    .on_choose(move |s: &mut State, name, tx| {
-                        s.picking(id, Some(false));
-                        let Some(v) = Viewer::parse(name) else { return };
-                        if tx.mods().alt { s.view_apart(id, v) } else { s.pick_viewer(id, v) }
-                    })
-                    .build(k, layer),
-            ),
-        );
+        bar = bar.child(row().key("viewer").shrink_by(0.0).child(viewers(id, o, p.picking, k, layer)));
     }
     // The strip of tabs has these otherwise.
     if full && s.win(w).full && p.open.is_some() {
@@ -331,6 +320,46 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
         );
     }
     col().w_full().child(bar).children(below).children(find_bar(p, k))
+}
+
+/// The menu of the ways to show a file. The ones that every file has are under a line.
+fn viewers(id: PaneId, o: &Open, open: bool, k: &Kit, layer: &mut Vec<El>) -> El {
+    let look = side::Look::new(k);
+    let art = |v: Viewer| match v.like() {
+        Some(name) => look.art(icons::of(name)),
+        None => icon(&edit::PENCIL, side::ICON).color(look.muted).a11y_hidden(),
+    };
+    let button = row()
+        .key("viewer-button")
+        .h(28.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(6.0)
+        .hover_fill(k.c.hover)
+        .label("Viewer")
+        .child(art(o.viewer))
+        .child(text(o.viewer.name()).font(k.ty.text_small_medium).color(k.c.text_base).nowrap())
+        .child(icon(&icons::CHEVRON, 10.0).color(look.muted));
+    let mut menu = Menu::new(format!("viewer-{id}"))
+        .label("Viewer")
+        .placement(Placement::BottomEnd)
+        .min_width(190.0)
+        .trigger(button)
+        .open(open)
+        .on_toggle(move |s: &mut State| s.picking(id, None))
+        .on_close(move |s: &mut State| s.picking(id, Some(false)));
+    let (own, any): (Vec<Viewer>, Vec<Viewer>) = o.choices.iter().partition(|v| !v.is_for_any(&o.choices));
+    for (i, v) in own.iter().chain(&any).copied().enumerate() {
+        if i == own.len() && i > 0 {
+            menu = menu.separator();
+        }
+        menu = menu.item(MenuItem::new(v.name()).lead(art(v)).checked(v == o.viewer).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.picking(id, Some(false));
+            if tx.mods().alt { s.view_apart(id, v) } else { s.pick_viewer(id, v) }
+        }));
+    }
+    menu.build(k, layer)
 }
 
 /// The field for finding, which shows from Cmd-F to Escape. It takes a row, because web and PDF pages cover what floats over them.
@@ -566,6 +595,26 @@ pub fn facts(p: &Pane) -> Option<[Vec<String>; 2]> {
     Some([left, right])
 }
 
+/// How deep the edges of what scrolls fade.
+pub const FADE: f32 = 20.0;
+
+/// The edges of what scrolls fade while more is under them.
+pub trait Fades {
+    fn scrolls(self) -> Self;
+    fn scrolls_from(self, spec: ScrollSpec) -> Self;
+}
+
+impl Fades for El {
+    fn scrolls(self) -> El {
+        self.scrolls_from(ScrollSpec::default())
+    }
+
+    fn scrolls_from(self, spec: ScrollSpec) -> El {
+        // What is brought into view stops clear of the fade.
+        self.scroll(spec).scroll_edge_fade(FADE).scroll_margin(FADE)
+    }
+}
+
 /// How much a banner matters.
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -613,8 +662,7 @@ const RECENT: usize = 6;
 
 /// The page of a new tab.
 fn welcome(s: &State, w: WinId, k: &Kit) -> El {
-    let title = if s.win(w).hover.is_some() { "Drop to open" } else { "Drop a file here" };
-    let open = Button::new("Open a file")
+    let open = Button::new(if s.win(w).hover.is_some() { "Drop to open" } else { "Open a file" })
         .control_size(ControlSize::Large)
         .shortcut(keys::OPEN)
         .on_press(move |s: &mut State, tx: &mut Tx| s.choose(w, tx))
@@ -622,8 +670,15 @@ fn welcome(s: &State, w: WinId, k: &Kit) -> El {
         .key("open")
         .h(48.0)
         .px(32.0);
-    let out =
-        col().key("welcome").w_full().h_full().grow(1.0).center().gap(16.0).child(text(title).font(type_::TITLE).color(k.c.text_base)).child(open);
+    let search = Button::new("Search files and repositories")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Large)
+        .icon(&rune_kit::glyphs::SEARCH)
+        .shortcut(keys::SEARCH)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.search(w, None, Some(Part::All), tx))
+        .build(k)
+        .key("search");
+    let out = col().key("welcome").w_full().h_full().grow(1.0).center().gap(8.0).child(open).child(search);
     if s.recent.is_empty() {
         return out;
     }
@@ -766,7 +821,7 @@ fn record(id: PaneId, o: &Open, r: &crate::core::Row, k: &Kit) -> El {
                 .child(value.font(k.ty.text_small).wrap_anywhere().w_full()),
         );
     }
-    col().key("record").w(300.0).h_full().min_h(0.0).fill(k.c.page).scroll(ScrollSpec::default()).child(list)
+    col().key("record").w(300.0).h_full().min_h(0.0).fill(k.c.page).scrolls().child(list)
 }
 
 fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
@@ -784,7 +839,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .fill(k.c.bg_base)
-        .scroll(follow)
+        .scrolls_from(follow)
         .on_scroll_offset_state(move |s: &mut State, at, _| {
             if let Some(p) = s.pane_mut(id) {
                 p.scrolled = at.offset[1];
@@ -823,7 +878,7 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
 
 fn markdown(id: PaneId, o: &Open, k: &Kit) -> El {
     let src = o.markdown.as_deref().unwrap_or_default();
-    col().key("markdown").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
+    col().key("markdown").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scrolls().child(
         col().w_full().items_center().px(24.0).py(28.0).child(
             col().w_full().max_w(720.0).selection_group(true).child(
                 Markdown::new(src)

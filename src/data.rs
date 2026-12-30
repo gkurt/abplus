@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, icon, row, text};
+use rune::{Color, ColorSpan, El, Icon, Key, KeyEvent, Mods, Tx, Waker, col, el, icon, row, text};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Button, IconButton, Kit};
 
@@ -25,7 +25,7 @@ use crate::core::{Doc, Node, NodeKind, Tree};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::search::{Place, Seek};
-use crate::view::{count, message, notice, thousands};
+use crate::view::{Fades, count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 
 /// In a list of rows, the end of a node rather than its start.
@@ -807,7 +807,7 @@ impl Body for TreeView {
             out = out.child(notice(&format!("Only the first {most} rows are listed. Fold some parts, or search, to see the rest."), k));
         }
         out = out.child(
-            col().key(self.key.clone()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).scroll_margin(ROW).child(
+            col().key(self.key.clone()).w_full().grow(1.0).min_h(0.0).scrolls().scroll_margin(ROW).child(
                 col()
                     .key("rows")
                     .role("tree")
@@ -1245,7 +1245,7 @@ impl TreeView {
             .fill(k.c.page)
             .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
             .child(head)
-            .child(col().key(format!("detail-{node}")).w_full().max_h(180.0).scroll(ScrollSpec::default()).child(list))
+            .child(col().key(format!("detail-{node}")).w_full().max_h(180.0).scrolls().child(list))
     }
 
     fn mistake_view(&self, m: &Mistake, pane: &Pane, k: &Kit) -> El {
@@ -1285,7 +1285,7 @@ impl TreeView {
                 buttons = buttons.child(Button::new(label).on_press(show).build(k).key(format!("as-{}", viewer.name())));
             }
         }
-        col().key("mistake").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(
+        col().key("mistake").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scrolls().child(
             col().w_full().items_center().px(24.0).py(32.0).child(
                 col()
                     .w_full()

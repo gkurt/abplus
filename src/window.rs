@@ -91,6 +91,8 @@ pub struct Win {
     pub menu: Option<FileMenu>,
     /// The side panel lists the Git repositories instead of files.
     pub checkouts: bool,
+    /// The one that the keys are at in that list.
+    pub repo_at: Option<PathBuf>,
     /// The person is asked whether to delete this for good.
     pub deleting: Option<PathBuf>,
     /// What is being done to files.
@@ -128,6 +130,7 @@ impl Win {
             convert: None,
             menu: None,
             checkouts: false,
+            repo_at: None,
             deleting: None,
             acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],

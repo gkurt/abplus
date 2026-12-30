@@ -114,6 +114,12 @@ impl Names {
     }
 }
 
+/// Which names under `folder` `which` lets through.
+pub fn takes(folder: &Path, which: &Which) -> Result<impl Fn(&Path) -> bool + use<>, String> {
+    let (names, folder) = (Names::new(&which.only)?, folder.to_owned());
+    Ok(move |path: &Path| names.takes(&path.strip_prefix(&folder).unwrap_or(path).to_string_lossy()))
+}
+
 #[derive(Debug)]
 pub struct Results {
     pub path: PathBuf,

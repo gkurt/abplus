@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use rune::{El, Icon, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, Icon, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::diff::{LineRange, Side};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVariant, Kit, MenuItem, TextArea, TextInput, context_menu};
 
@@ -12,7 +12,7 @@ use crate::git::{self, Doing, Join, Op, Programs, Trouble, What};
 use crate::load::file_name;
 use crate::pane::PaneId;
 use crate::system::home;
-use crate::view::selection;
+use crate::view::{Fades, selection};
 
 /// Something to answer before anything happens.
 pub enum Ask {
@@ -431,7 +431,7 @@ impl Repo {
                 .gap(8.0)
                 .items_start()
                 .fill(k.c.surface_raised)
-                .child(col().key("words").grow(1.0).min_w(0.0).py(3.0).max_h(150.0).scroll(ScrollSpec::default()).child(words))
+                .child(col().key("words").grow(1.0).min_w(0.0).py(3.0).max_h(150.0).scrolls().child(words))
                 .child(close.build(k).key("close-told")),
         )
     }

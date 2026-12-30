@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
 
-use rune::{Align, Drag, El, FileDialogOptions, Icon, Phase, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, Drag, El, FileDialogOptions, Icon, Phase, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar as _};
 
 use super::draft::Draft;
@@ -21,7 +21,7 @@ use crate::convert::{Folder, free, native, settle};
 use crate::load::file_name;
 use crate::pane::PaneId;
 use crate::system::NAME;
-use crate::view::{Tone, count};
+use crate::view::{Fades, Tone, count};
 
 const WIDTH: f32 = 190.0;
 const ROW: f32 = 172.0;
@@ -308,7 +308,7 @@ impl Editor {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .scroll(ScrollSpec::default())
+            .scrolls()
             .on_layout(move |s: &mut State, r| on(s, id, |e| e.strip.top = r[1]))
             .on_scroll_offset_state(move |s: &mut State, at, _| on(s, id, |e| e.strip.scrolled = at.offset[1]))
             .child(rows.virtual_rows_version(version));

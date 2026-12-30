@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
-use rune::{Align, El, Key, KeyEvent, PointerPress, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{Align, El, Key, KeyEvent, PointerPress, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Kit, ScrollBar, Spinner};
 
 use crate::core::{Bytes, Doc, Info, Mode};
@@ -16,7 +16,7 @@ use crate::files::{self, Item, Kind};
 use crate::load::{Loaded, file_name};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::side::Look;
-use crate::view::{count, message};
+use crate::view::{Fades, count, message};
 use crate::viewer::{Body, Viewer, extension};
 use crate::window::WinId;
 use crate::{APP, State, folder_icons, git, icons};
@@ -265,7 +265,7 @@ impl Body for Grid {
             )
             .virtual_grid_cols(columns)
             .virtual_rows_version((self.version, self.drawn, s.settings.hidden, columns, s.win(w).acting.len()));
-        out.child(col().key(format!("folder-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(tiles).scroll_bar(k))
+        out.child(col().key(format!("folder-{id}")).w_full().grow(1.0).min_h(0.0).scrolls().child(tiles).scroll_bar(k))
     }
 
     fn summary(&self) -> String {

@@ -127,6 +127,43 @@ impl Viewer {
         }
     }
 
+    /// A file name whose icon stands for this viewer. The editors have a pencil.
+    pub fn like(self) -> Option<&'static str> {
+        Some(match self {
+            Viewer::Table => "a.csv",
+            Viewer::Archive => "a.zip",
+            Viewer::Data => "a.json",
+            Viewer::Log => "a.log",
+            Viewer::Code => "a.xml",
+            Viewer::Reader => "a.md",
+            Viewer::Web => "a.html",
+            Viewer::Slides => "a.pptx",
+            Viewer::Book => "a.epub",
+            Viewer::Notebook => "a.ipynb",
+            Viewer::Document => "a.docx",
+            Viewer::Picture => "a.png",
+            Viewer::Pages => "a.pdf",
+            Viewer::Model => "a.glb",
+            Viewer::Font => "a.ttf",
+            Viewer::Media => "a.mp4",
+            Viewer::Text => "a.txt",
+            Viewer::Hex => "a.bin",
+            Viewer::Repo => ".gitignore",
+            Viewer::Folder | Viewer::Compare | Viewer::Search => "a",
+            Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper => return None,
+        })
+    }
+
+    /// Whether this shows a file only as what every file is, text or bytes, while another of `choices` is made for its type.
+    pub fn is_for_any(self, choices: &[Viewer]) -> bool {
+        match self {
+            Viewer::Hex | Viewer::Bytes => true,
+            Viewer::Text => choices.first() != Some(&Viewer::Text),
+            Viewer::Edit => choices.contains(&Viewer::Cells),
+            _ => false,
+        }
+    }
+
     /// For the settings file.
     pub fn parse(name: &str) -> Option<Viewer> {
         ALL.into_iter().find(|v| v.name() == name)
@@ -431,5 +468,14 @@ mod tests {
             let took = start.elapsed().as_millis();
             println!("{took:>6} ms  {}  {}", path.file_name().unwrap().to_string_lossy(), said.unwrap_or_else(|e| format!("ERROR {e}")));
         }
+    }
+
+    #[test]
+    fn viewers_for_any_file_come_last_in_the_menu() {
+        use Viewer::{Bytes, Cells, Code, Edit, Hex, Reader, Table, Text};
+        let own = |all: &[Viewer]| all.iter().copied().filter(|v| !v.is_for_any(all)).collect::<Vec<_>>();
+        assert_eq!(own(&[Table, Text, Hex, Cells, Edit, Bytes]), [Table, Cells]);
+        assert_eq!(own(&[Reader, Code, Text, Hex, Edit, Bytes]), [Reader, Code, Edit]);
+        assert_eq!(own(&[Text, Hex, Edit, Bytes]), [Text, Edit]);
     }
 }

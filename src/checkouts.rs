@@ -5,21 +5,23 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rune::{El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, SurfaceFit, Tx, col, el, row, text};
+use rune_kit::headless::list_nav::type_select;
 use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::fileops::{From, grips};
 use crate::files::{Kind, id};
-use crate::finder::{SKIP, is_bundle};
+use crate::finder::{SKIP, is_bundle, score};
 use crate::git::{ago, is_root, origin};
 use crate::load::file_name;
+use crate::search::Part;
 use crate::settings::side_file;
-use crate::side::{GAP, Look, PAD, chevron};
+use crate::side::{GAP, Look, PAD, chevron, head, search_button, starts, typed};
 use crate::system::{changed, disk, home, own_tool, step_back};
-use crate::view::{count, notice, thousands};
+use crate::view::{Fades, count, notice, thousands};
 use crate::viewer::Viewer;
 use crate::window::WinId;
 use crate::{Done, State, access, icons, repo};
@@ -37,13 +39,13 @@ pub const PRIVATE: [&str; 6] = ["Desktop", "Documents", "Downloads", "Movies", "
 pub struct Checkout {
     pub path: PathBuf,
     /// The branch, or the start of a commit's hash.
-    branch: String,
+    pub branch: String,
     /// The owner on the website of its origin, such as `github.com/rust-lang`.
     owner: Option<String>,
     /// The repository that this is another worktree of.
     of: Option<PathBuf>,
     /// When Git last did something here, in seconds.
-    used: i64,
+    pub used: i64,
 }
 
 #[derive(Default)]
@@ -53,6 +55,31 @@ pub struct Checkouts {
     looked: Option<Instant>,
     /// The repositories whose other worktrees show.
     unfolded: HashSet<PathBuf>,
+}
+
+/// The list for the search page, which can't reach the state.
+static KNOWN: Mutex<Vec<Checkout>> = Mutex::new(Vec::new());
+
+/// The repositories whose name, folders, branch or owner have each word of `query`, best first. All of them without one.
+pub fn matching(query: &str) -> Vec<Checkout> {
+    let list = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    fitting(&list, query)
+}
+
+fn fitting(list: &[Checkout], query: &str) -> Vec<Checkout> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let own = home();
+    let rank = |c: &Checkout| {
+        let folder = c.path.parent().map(|p| id(p.strip_prefix(&own).unwrap_or(p)).to_lowercase()).unwrap_or_default();
+        words.iter().try_fold(0, |sum, w| {
+            let about = [&folder, &c.branch.to_lowercase(), c.owner.as_deref().unwrap_or_default()].iter().any(|t| t.contains(w.as_str()));
+            Some(sum + score(&file_name(&c.path), w).map(|s| s + 50).or(about.then_some(0))?)
+        })
+    };
+    let mut found: Vec<(i32, &Checkout)> = list.iter().filter_map(|c| Some((-rank(c)?, c))).collect();
+    // Equal ones stay in the order of the list, which starts with what was used last.
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1.clone()).collect()
 }
 
 /// Where Git keeps what it knows of `dir`: a folder in it, or the one that a file in it names.
@@ -261,9 +288,17 @@ impl State {
     /// Shows the repositories in the side panel, or the files again.
     pub fn show_checkouts(&mut self, w: WinId, on: bool) {
         self.win_mut(w).checkouts = on;
-        if on && self.checkouts.looked.is_none_or(|t| t.elapsed() > FRESH) {
+        self.win_mut(w).files.typed = None;
+        if on {
+            self.look_for_checkouts();
+        }
+    }
+
+    /// Searches for repositories, unless that was done a short time ago.
+    pub fn look_for_checkouts(&mut self) {
+        if self.checkouts.looked.is_none_or(|t| t.elapsed() > FRESH) {
             self.find_checkouts();
-        } else if on {
+        } else {
             self.check_checkouts();
         }
     }
@@ -300,36 +335,31 @@ impl State {
         if whole {
             (self.checkouts.looking, self.checkouts.looked) = (false, Some(Instant::now()));
         }
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&list);
         self.checkouts.list = Arc::new(list);
         self.find_avatars();
+        self.repos_changed();
     }
 }
 
-fn place(path: &Path) -> String {
+pub fn place(path: &Path) -> String {
     let folder = path.parent().unwrap_or(path);
     folder.strip_prefix(home()).map_or_else(|_| id(folder), |p| if p.as_os_str().is_empty() { "~".into() } else { format!("~/{}", p.display()) })
 }
 
 pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     let c = &s.checkouts;
-    let needle = s.win(w).files.filter.text.trim().to_lowercase();
-    let has = |c: &Checkout| {
-        id(&c.path).to_lowercase().contains(&needle)
-            || c.branch.to_lowercase().contains(&needle)
-            || c.owner.as_ref().is_some_and(|o| o.contains(&needle))
-    };
-    let fits = |c: &&Checkout| needle.is_empty() || has(c);
     let shown: Vec<Group> = groups(&c.list);
-    let mains = c.list.iter().filter(fits).filter(|c| c.of.is_none()).count();
+    let mains = c.list.iter().filter(|c| c.of.is_none()).count();
     let say = match (c.looking, mains) {
         (true, _) => "Searching…".into(),
         (_, 1) => "1 repository".into(),
         (_, n) => format!("{} repositories", thousands(n)),
     };
-    let head = row()
-        .key("checkouts-head")
+    let line = row()
+        .key("line")
         .w_full()
-        .h(28.0)
+        .h(34.0)
         .pl(PAD * 2.0)
         .pr(PAD)
         .center_y()
@@ -342,32 +372,37 @@ pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
                 .on_press(|s: &mut State| s.find_checkouts())
                 .build(k)
                 .key("search-again"),
-        );
-    let mut out = col().key("checkouts").w_full().grow(1.0).min_h(60.0).child(head);
+        )
+        .child(search_button(s, w, Part::Repos, k));
+    let mut out = col()
+        .key("checkouts")
+        .label("Repositories")
+        .w_full()
+        .grow(1.0)
+        .min_h(60.0)
+        .focusable(true)
+        .on_key(move |s: &mut State, ev: &KeyEvent, tx| s.checkouts_key(w, ev, tx))
+        .child(head(k).key("checkouts-head").child(line));
     if mains == 0 && !c.looking {
-        out = out
-            .child(notice(if needle.is_empty() { "There are no Git repositories in your home folder." } else { "No repository has this name." }, k));
+        out = out.child(notice("There are no Git repositories in your home folder.", k));
     }
     let open = s.pane(s.focused(w)).filter(|p| p.viewer() == Some(Viewer::Repo)).and_then(|p| p.path());
+    let at = s.win(w).repo_at.as_ref();
+    let mark = |c: &Checkout| if at.is_some() { at == Some(&c.path) } else { open == Some(&c.path) };
     let mut rows = Vec::new();
     for g in &shown {
-        let trees = |x: &Checkout| c.list.iter().filter(|o| o.of.as_ref() == Some(&x.path)).collect::<Vec<_>>();
-        // A search finds the folded ones too.
-        let inside: Vec<_> = g.repos.iter().filter(|x| fits(x) || trees(x).iter().any(fits)).collect();
-        if inside.is_empty() {
-            continue;
-        }
-        let closed = needle.is_empty() && s.settings.closed_owners.iter().any(|o| o == g.key());
-        rows.push(head_of(s, g, inside.len(), closed, look, k));
-        for x in inside.into_iter().filter(|_| !closed) {
-            let (all, unfolded) = (trees(x), c.unfolded.contains(&x.path));
-            rows.push(line(w, x, open == Some(&x.path), all.len(), unfolded, look, k));
-            let below = all.iter().filter(|t| if needle.is_empty() { unfolded } else { fits(t) });
-            rows.extend(below.map(|t| line(w, t, open == Some(&t.path), 0, false, look, k)));
+        let closed = s.owner_is_closed(g);
+        rows.push(head_of(s, g, g.repos.len(), closed, look, k));
+        for x in g.repos.iter().filter(|_| !closed) {
+            let all: Vec<_> = trees(&c.list, x).collect();
+            let unfolded = c.unfolded.contains(&x.path);
+            rows.push(self::line(w, x, mark(x), all.len(), unfolded, look, k));
+            rows.extend(all.iter().filter(|_| unfolded).map(|t| self::line(w, t, mark(t), 0, false, look, k)));
         }
     }
     let list = col().key("rows").w_full().px(PAD).pb(PAD).children(rows);
-    out = out.child(col().key("checkouts-list").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list).scroll_bar(k));
+    out = out.child(col().key("checkouts-list").w_full().grow(1.0).min_h(0.0).scrolls().child(list).scroll_bar(k));
+    out = out.children(typed(s, w, 40.0, k));
     if !s.full_access && !c.looking {
         let why = "Desktop, Documents and Downloads are searched once AB+ has full access.";
         out = out.child(
@@ -386,6 +421,64 @@ pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     out
 }
 
+/// The other worktrees of a repository.
+fn trees<'a>(list: &'a [Checkout], of: &'a Checkout) -> impl Iterator<Item = &'a Checkout> {
+    list.iter().filter(|c| c.of.as_ref() == Some(&of.path))
+}
+
+impl State {
+    fn owner_is_closed(&self, g: &Group) -> bool {
+        self.settings.closed_owners.iter().any(|o| o == g.key())
+    }
+
+    /// The keys that move through the list. Letters go to the name that starts with them.
+    fn checkouts_key(&mut self, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+            return false;
+        }
+        let list = self.checkouts.list.clone();
+        let mut rows: Vec<&Checkout> = Vec::new();
+        for g in groups(&list).iter().filter(|g| !self.owner_is_closed(g)) {
+            for c in &g.repos {
+                rows.push(c);
+                rows.extend(trees(&list, c).filter(|_| self.checkouts.unfolded.contains(&c.path)));
+            }
+        }
+        let names: Vec<String> = rows.iter().map(|c| file_name(&c.path)).collect();
+        let open = self.pane(self.focused(w)).filter(|p| p.viewer() == Some(Viewer::Repo)).and_then(|p| p.path()).cloned();
+        let at = self.win(w).repo_at.clone().or(open);
+        let at = at.and_then(|p| rows.iter().position(|c| c.path == p));
+        let last = rows.len().saturating_sub(1);
+        let to = match &ev.key {
+            Key::Down => at.map_or(0, |i| (i + 1).min(last)),
+            Key::Up => at.map_or(last, |i| i.saturating_sub(1)),
+            Key::Home => 0,
+            Key::End => last,
+            Key::Enter => {
+                if let Some(c) = at.and_then(|i| rows.get(i)) {
+                    self.peek_repo(w, &c.path);
+                }
+                return at.is_some();
+            }
+            Key::Escape => return self.win_mut(w).files.typed.take().is_some(),
+            Key::Text(t) => {
+                let before = self.win(w).files.typed.as_ref().map_or("", |t| &t.text);
+                let all = format!("{before}{}", t.to_lowercase());
+                self.show_typed(w, all.clone(), starts(names.iter().map(String::as_str), &all));
+                match type_select(&all, at, names.len(), |i| &names[i]) {
+                    Some(i) => i,
+                    None => return true,
+                }
+            }
+            _ => return false,
+        };
+        let Some(c) = rows.get(to) else { return true };
+        tx.scroll_into_view_in("checkouts-list", format!("checkout:{}", c.path.display()));
+        self.win_mut(w).repo_at = Some(c.path.clone());
+        true
+    }
+}
+
 /// The row above the repositories of an owner, which folds them.
 fn head_of(s: &State, g: &Group, count: usize, closed: bool, look: Look, k: &Kit) -> El {
     let image = g.owner.and_then(|o| s.avatars.get(o.strip_prefix("github.com/")?)?.as_ref()).filter(|i| i.size().is_some());
@@ -401,7 +494,10 @@ fn head_of(s: &State, g: &Group, count: usize, closed: bool, look: Look, k: &Kit
         .key(format!("owner:{key}"))
         .w_full()
         .h(28.0)
-        .mt(4.0)
+        .mt(8.0)
+        .mb(2.0)
+        .fill(k.c.page)
+        .border(1.0, k.c.border_muted)
         .px(PAD)
         .gap(GAP + 2.0)
         .center_y()
@@ -488,6 +584,8 @@ fn line(w: WinId, c: &Checkout, chosen: bool, more: usize, unfolded: bool, look:
         .child(words)
         .child(el().shrink_by(0.0).group_opacity(0.0, 1.0).child(files.build(k).key("files")))
         .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.focus("checkouts", false);
+            s.win_mut(w).repo_at = None;
             if tx.mods().cmd || tx.mods().alt {
                 return s.open_repo(w, &to);
             }
@@ -544,6 +642,29 @@ mod tests {
         assert!(all.contains(&("inner".into(), "01234567", false)));
         let one = all.iter().position(|c| c.0 == "one").unwrap();
         assert_eq!(all[one..one + 2], [("one".into(), "feature/x", false), ("tree".into(), "other", true)]);
+    }
+
+    #[test]
+    fn repositories_are_found_by_name_folder_branch_and_owner() {
+        let one = |path: &str, branch: &str, owner: Option<&str>| Checkout {
+            path: path.into(),
+            branch: branch.into(),
+            owner: owner.map(str::to_owned),
+            of: None,
+            used: 0,
+        };
+        let list = [
+            one("/w/tools/other", "main", Some("github.com/rust-lang")),
+            one("/w/rusty", "fix/tools", None),
+            one("/w/rust", "main", None),
+            one("/x/plain", "main", None),
+        ];
+        let names = |q: &str| fitting(&list, q).iter().map(|c| file_name(&c.path)).collect::<Vec<_>>();
+        assert_eq!(names("rust"), ["rust", "rusty", "other"], "names come before owners");
+        assert_eq!(names("tools"), ["other", "rusty"]);
+        assert_eq!(names("RUST fix"), ["rusty"]);
+        assert_eq!(names("").len(), 4);
+        assert!(names("nothing").is_empty());
     }
 
     #[test]

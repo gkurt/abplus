@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
-use rune::{Align, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextStyle, Tx, Waker, col, el, row, text};
+use rune::{Align, Drag, El, Key, KeyEvent, Phase, TextStyle, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use super::file::{Kept, read_bytes};
@@ -18,7 +18,7 @@ use crate::State;
 use crate::core::Doc;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::system::IS_MACOS;
-use crate::view::{count, notice, thousands};
+use crate::view::{Fades, count, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 
 const MOST: u64 = 64 << 20;
@@ -529,7 +529,7 @@ impl Body for Hex {
         );
         let version = (self.state, self.at, self.from, self.chars, self.columns());
         let rows = rows.virtual_rows_version(version);
-        let list = col().key(format!("hex-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(rows).scroll_bar(k);
+        let list = col().key(format!("hex-{id}")).w_full().grow(1.0).min_h(0.0).scrolls().child(rows).scroll_bar(k);
         out.child(list).child(self.foot(id, k))
     }
 

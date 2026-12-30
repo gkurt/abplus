@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rune::TextEdit;
 use rune_kit::headless::tree::TreeState;
 use rune_kit::natural_cmp;
 
@@ -63,6 +62,14 @@ pub enum Kind {
     Missing,
 }
 
+/// Letters typed in a list to go to a name.
+pub struct Typed {
+    pub text: String,
+    /// Some name starts with them.
+    pub fits: bool,
+    pub ticket: u64,
+}
+
 pub struct Files {
     pub root: PathBuf,
     pub tree: TreeState,
@@ -81,16 +88,14 @@ pub struct Files {
     target: Option<PathBuf>,
     /// A row to scroll to.
     pub found: Option<String>,
-    /// Shows only the names that hold this.
-    pub filter: TextEdit,
     /// The first name of the path above the tree, after a click on one of them.
     pub shown_from: Option<PathBuf>,
     /// The menu of enclosing folders is open.
     pub places: bool,
     /// The roots before this one, the last one at the end.
     pub before: Vec<PathBuf>,
-    /// When a letter was typed in the tree last.
-    pub typed: Option<std::time::Instant>,
+    /// What is being typed to go to a name, for as long as it shows.
+    pub typed: Option<Typed>,
     /// The preview that the arrow keys have asked for.
     pub preview: Option<u64>,
     /// The favorites are folded.
@@ -163,7 +168,6 @@ impl Files {
             error: None,
             target: None,
             found: None,
-            filter: TextEdit::new(""),
             places: false,
             before: Vec::new(),
             typed: None,
@@ -292,7 +296,6 @@ impl Files {
         self.rebuild();
         self.tree.set_expanded(&id(dir), true);
         self.tree.select(&id(dir));
-        self.apply_filter();
     }
 
     /// A row was closed. Folders that were apart share a row again.
@@ -304,12 +307,9 @@ impl Files {
         let row = id(self.row_of(dir));
         self.tree.set_expanded(&row, false);
         self.tree.select(&row);
-        self.apply_filter();
     }
 
     fn rebuild(&mut self) {
-        // While a filter is on, folders that lead to a match only look open.
-        self.tree.clear_filter();
         let mut open: HashSet<PathBuf> =
             self.entries.iter().filter(|e| e.dir && self.tree.is_expanded(&id(&e.path))).map(|e| e.path.clone()).collect();
         open.extend(self.joined.iter().filter(|(_, row)| open.contains(*row)).map(|(d, _)| d.clone()).collect::<Vec<_>>());
@@ -362,18 +362,6 @@ impl Files {
         if let Some(c) = chosen {
             let row = id(self.row_of(&c));
             self.tree.select(&row);
-        }
-        self.apply_filter();
-    }
-
-    /// Shows what the filter field asks for, among the names that have been read.
-    pub fn apply_filter(&mut self) {
-        let needle = self.filter.text.trim().to_lowercase();
-        if needle.is_empty() {
-            self.tree.clear_filter();
-        } else {
-            let entries = &self.entries;
-            self.tree.filter(&|i| entries[i].name.to_lowercase().contains(&needle));
         }
     }
 }
@@ -452,14 +440,7 @@ mod tests {
         fs::write(root.join("a/y.txt"), "").unwrap();
         files.arrived(root.join("a"), list(&root.join("a"), false));
 
-        // A filter opens folders only while it is on.
-        files.tree.set_expanded(&id(&root.join("a")), false);
-        files.filter = TextEdit::new("X.T");
-        files.apply_filter();
-        assert_eq!(names(&files), ["a", "b / c", "x.txt"]);
         files.arrived(root.clone(), Ok(vec![Item { name: "a".into(), dir: true, ..Default::default() }]));
-        files.filter = TextEdit::new("");
-        files.apply_filter();
         assert_eq!(names(&files), ["a"]);
 
         // A link to its own folder ends.

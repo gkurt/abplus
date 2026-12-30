@@ -411,7 +411,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     if m.kind == Kind::Folder {
         menu = menu.item(item("Use as Root", |s, w, p, _| s.set_root(w, p.to_owned())));
-        menu = menu.item(item("Search in Files…", |s, w, p, tx| s.search_in_files(w, Some(p), tx)));
+        menu = menu.item(item("Search in This Folder…", |s, w, p, tx| s.search(w, Some(p), None, tx)));
         if s.repo_at(&m.path).is_some_and(|r| r == m.path) {
             menu = menu.item(item("Show Repository", |s, w, p, _| s.open_repo(w, p)));
         }

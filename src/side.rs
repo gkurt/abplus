@@ -5,18 +5,20 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, PayloadHoverPhase, Tx, col, el, icon, row, text};
+use rune_kit::headless::list_nav::TypeAhead;
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, aria_tree};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner, TextInput};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, SegmentedControl, Spinner};
 
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
 use crate::files::{self, Entry, Kind, id};
 use crate::pane::{Pane, next_version};
+use crate::search::Part;
 use crate::system::home;
-use crate::view::{Tone, banner, panel_button, theme_button};
+use crate::view::{Fades, Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{APP, Done, Dragged, State};
 use crate::{checkouts, commands, fileops, folder_icons, icons};
@@ -34,7 +36,7 @@ const MOST: f32 = 7.5;
 const FADED: f32 = 0.5;
 /// How long the arrow keys have to rest before the panel follows.
 const PAUSE: Duration = Duration::from_millis(80);
-/// Letters typed within this time belong to one name.
+/// Letters typed within this time belong to one name. Rune's tree has the same.
 const TYPING: Duration = Duration::from_millis(1000);
 
 /// Pierre's colours.
@@ -98,19 +100,10 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .child(gear(s, w, k))
         .child(theme_button(k))
         .child(panel_button(w, k));
-    let mut out = col()
-        .key("side")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .fill(k.c.bg_base)
-        .child(head)
-        .child(favorites(s, w, look, k))
-        .child(lists(s, w, k))
-        .child(search(s, w, k));
+    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(lists(s, w, k));
     let checkouts = s.win(w).checkouts;
     if !checkouts {
-        out = out.child(place(s, w, look, k, layer)).children(crate::repo::side_row(s, w, k));
+        out = out.child(place(s, w, look, k, layer).children(crate::repo::side_row(s, w, k)));
     }
     if let Some(e) = &files.error {
         out = out.child(banner(Tone::Problem, e, k).on_close(move |s: &mut State| s.win_mut(w).files.error = None).build(k).key("error"));
@@ -129,21 +122,24 @@ fn lists(s: &State, w: WinId, k: &Kit) -> El {
     row().key("lists-row").w_full().px(PAD).pt(2.0).pb(6.0).child(pick.build(k).w_full())
 }
 
-/// The folder that the tree shows, after the ones around it as far as they fit. Its menu has all of them.
+/// The folder that the tree shows, in a row that differs from those of its files. The folders around it are above, as far as they fit, and
+/// its menu has all of them.
 fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.win(w).files;
+    let (name, art) = (place_name(&files.root), look.art(folder_icons::of(&files.root, true)));
     let button = row()
         .key("root-name")
-        .h(crumbs::HEIGHT)
+        .h(ROW - 4.0)
         .min_w(0.0)
         .shrink()
-        .px(crumbs::PAD)
-        .gap(4.0)
+        .px(PAD)
+        .gap(GAP)
         .center_y()
         .radius(6.0)
         .hover(look.hover)
-        .child(text(place_name(&files.root)).key("name").font(k.ty.text_small_medium).color(k.c.text_base).min_w(0.0).truncate_middle())
-        .child(icon(&icons::CHEVRON, 10.0).color(look.muted));
+        .child(art.shrink_by(0.0))
+        .child(text(name).key("name").font(k.ty.body_medium).color(k.c.text_base).min_w(0.0).truncate_middle())
+        .child(icon(&icons::CHEVRON, 10.0).color(look.muted).shrink_by(0.0));
     let mut menu = Menu::new("places")
         .label("Folders")
         .trigger(button)
@@ -169,18 +165,73 @@ fn place(s: &State, w: WinId, look: Look, k: &Kit, layer: &mut Vec<El>) -> El {
         s.win_mut(w).files.places = false;
         s.choose_folder(w, tx);
     }));
-    let back = back_button(files.before.last().map(|p| place_name(p)), k).on_press(move |s: &mut State| s.root_back(w));
-    let mut out = row().key("place").w_full().px(PAD).py(2.0).center_y().child(back.build(k).key("back"));
-    let last = crumbs::wide(&place_name(&files.root), k.ty.text_small_medium) + 2.0 * crumbs::PAD + 14.0;
     let go: Go = Rc::new(move |s, dir, first, _| {
         s.set_root(w, dir.to_owned());
         s.win_mut(w).files.shown_from = Some(first.to_owned());
     });
     let all: Go = Rc::new(move |s, _, _, _| s.win_mut(w).files.places = true);
-    let room = s.settings.panel_width - 2.0 * PAD - 34.0 - last;
-    out = out.children(crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_small, look, &go, Some(all), files.shown_from.as_deref()));
-    let last = row().key(crumbs::key(&files.root)).min_w(0.0).shrink().center_y().child(menu.build(k, layer));
-    out.child(last).child(el().grow(1.0))
+    let back = back_button(files.before.last().map(|p| place_name(p)), k).on_press(move |s: &mut State| s.root_back(w));
+    let room = s.settings.panel_width - 4.0 * PAD - 26.0;
+    let around = crumbs::before(&crumbs::steps(&files.root), room, k.ty.text_xsmall, look, &go, Some(all), files.shown_from.as_deref());
+    let around = (!around.is_empty()).then(|| row().key("around").w_full().h(crumbs::HEIGHT).px(PAD * 2.0 - crumbs::PAD).center_y().children(around));
+    let root = row()
+        .key("root")
+        .w_full()
+        .px(PAD)
+        .gap(2.0)
+        .center_y()
+        .child(row().key(crumbs::key(&files.root)).grow(1.0).min_w(0.0).center_y().child(menu.build(k, layer)))
+        .child(back.build(k).key("back"))
+        .child(search_button(s, w, Part::All, k));
+    head(k).key("place").py(5.0).gap(1.0).children(around).child(root)
+}
+
+/// The box of a heading over a list, which sets it apart from the rows.
+pub fn head(k: &Kit) -> El {
+    let line = |key: &str| el().key(key).h(1.0).fill(k.c.border_muted).a11y_hidden();
+    col().w_full().shrink_by(0.0).fill(k.c.page).child(line("above").pin(Some(0.0), Some(0.0), Some(0.0), None)).child(line("below").pin(
+        Some(0.0),
+        None,
+        Some(0.0),
+        Some(0.0),
+    ))
+}
+
+/// Opens the page that searches, at one of its lists.
+pub fn search_button(s: &State, w: WinId, part: Part, k: &Kit) -> El {
+    let folder = s.win(w).files.root.clone();
+    IconButton::new(&crate::search::IN_FILES)
+        .variant(IconButtonVariant::Ghost)
+        .help(if part == Part::Repos { "Search repositories" } else { "Search" })
+        .shortcut(if part == Part::Repos { "" } else { crate::keys::SEARCH })
+        .on_press(move |s: &mut State, tx: &mut Tx| s.search(w, Some(&folder), Some(part), tx))
+        .build(k)
+        .key("search")
+}
+
+/// What is being typed to go to a name, over the list.
+pub fn typed(s: &State, w: WinId, top: f32, k: &Kit) -> Option<El> {
+    let t = s.win(w).files.typed.as_ref()?;
+    let ink = if t.fits { k.c.text_base } else { k.c.danger.fg };
+    let words = text(t.text.clone()).font(k.ty.text_small_medium).color(ink).min_w(0.0).truncate_head();
+    Some(
+        row()
+            .key("typed")
+            .pin(None, Some(top), Some(PAD * 2.0), None)
+            .max_w(200.0)
+            .h(28.0)
+            .px(10.0)
+            .gap(6.0)
+            .center_y()
+            .radius(7.0)
+            .fill(k.c.page)
+            .border(1.0, k.c.border_base)
+            .shadow(3.0, 12.0, Color::BLACK.alpha(0.18))
+            .role("status")
+            .label(if t.fits { t.text.clone() } else { format!("No name starts with {}", t.text) })
+            .child(icon(&rune_kit::glyphs::SEARCH, 13.0).color(k.c.icon_muted).shrink_by(0.0))
+            .child(words),
+    )
 }
 
 /// `to` is the name of what it leads to.
@@ -231,13 +282,7 @@ fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {
     }
     let height = (list.len() as f32).min(MOST) * ROW;
     out.child(
-        col()
-            .key("favorites-list")
-            .w_full()
-            .h(height)
-            .scroll(ScrollSpec::default())
-            .child(drop_zone(rows, w, |y| (y / ROW).round().max(0.0) as usize))
-            .scroll_bar(k),
+        col().key("favorites-list").w_full().h(height).scrolls().child(drop_zone(rows, w, |y| (y / ROW).round().max(0.0) as usize)).scroll_bar(k),
     )
 }
 
@@ -304,14 +349,13 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
         })
         .on_key(move |s: &mut State, ev, tx| tree_key(s, w, ev, tx));
     if count == 0 && files.is_listed(&files.root) && files.error.is_none() {
-        let what = if files.tree.is_filtering() { "No match in the open folders" } else { "This folder is empty" };
-        out = out.child(text(what).key("none").font(k.ty.text_xsmall).color(look.muted).wrap().px(PAD * 2.0).py(6.0));
+        out = out.child(text("This folder is empty").key("none").font(k.ty.text_xsmall).color(look.muted).wrap().px(PAD * 2.0).py(6.0));
     }
     let rows = col()
         .key("rows")
         .w_full()
         .px(PAD)
-        .pb(PAD)
+        .py(PAD)
         .virtual_rows(
             count,
             ROW,
@@ -325,11 +369,12 @@ fn tree(s: &State, w: WinId, look: Look, k: &Kit) -> El {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .scroll(ScrollSpec::default())
+            .scrolls()
             .on_layout_tx(move |s: &mut State, r, tx| s.win_mut(w).files.tree.update_viewport(r[3], ROW, tx))
             .child(rows)
             .scroll_bar(k),
     )
+    .children(typed(s, w, 6.0, k))
 }
 
 fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
@@ -353,8 +398,8 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
             s.fold(w, &toggled, open);
         }),
     });
-    let font = if r.matched { k.ty.text_small_medium } else { k.ty.text_small };
-    let ink = if r.selected || r.matched { k.c.text_base } else { look.ink };
+    let font = k.ty.text_small;
+    let ink = if r.selected { k.c.text_base } else { look.ink };
     let ink = if going { ink.alpha(FADED) } else { ink };
     let mut names = row().key("names").grow(1.0).min_w(0.0).center_y();
     if parts.len() > 1 {
@@ -510,41 +555,6 @@ fn gear(s: &State, w: WinId, k: &Kit) -> El {
         .key("settings")
 }
 
-/// Filters what the side panel lists.
-fn search(s: &State, w: WinId, k: &Kit) -> El {
-    let win = s.win(w);
-    let inside = IconButton::new(&crate::search::IN_FILES)
-        .variant(IconButtonVariant::Ghost)
-        .help("Search in files")
-        .shortcut(crate::keys::SEARCH)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.search_in_files(w, Some(&s.win(w).files.root.clone()), tx))
-        .build(k)
-        .key("search-in-files");
-    let field = row().key("side-search").w_full().px(PAD).pb(6.0).gap(2.0).center_y().child(
-        TextInput::new(&win.files.filter)
-            .placeholder(if win.checkouts { "Filter repositories" } else { "Filter files" })
-            .leading_icon(&rune_kit::glyphs::SEARCH)
-            .leading_icon_size(14.0)
-            .clear_button()
-            .width(None)
-            .on_edit(move |s: &mut State| &mut s.win_mut(w).files.filter)
-            .on_change(move |s: &mut State, tx| s.filter_files(w, tx))
-            .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| {
-                let clear = ev.key == Key::Escape && !s.win(w).files.filter.text.is_empty();
-                if clear {
-                    s.win_mut(w).files.filter = rune::TextEdit::new("");
-                    s.filter_files(w, tx);
-                }
-                clear
-            })
-            .build(k)
-            .grow(1.0)
-            .min_w(0.0)
-            .key("file-filter"),
-    );
-    if win.checkouts { field } else { field.child(inside) }
-}
-
 fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.history_key(w, ev) {
         return true;
@@ -558,17 +568,20 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let files = &mut s.win_mut(w).files;
-    if let Key::Text(t) = &ev.key {
-        // Letters go to the name that starts with them. F and M alone are for the file in use.
-        let typing = files.typed.is_some_and(|at| at.elapsed() < TYPING);
-        if !typing && ev.mods == rune::Mods::default() && matches!(&*t.to_lowercase(), "f" | "m") && s.letter(w, &t.to_lowercase(), tx) {
-            return true;
-        }
-        s.win_mut(w).files.typed = Some(Instant::now());
+    if ev.key == Key::Escape && files.typed.take().is_some() {
+        files.tree.type_ahead_mut().reset();
+        return true;
+    }
+    let entries = &files.entries;
+    let what = files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx);
+    let letter = matches!(&ev.key, Key::Text(_)) && !matches!(what, TreeKey::Ignored);
+    if let (true, TypeAhead::Typing { prefix, .. }) = (letter, files.tree.type_ahead_mut().clone()) {
+        let rows = (0..files.tree.visible_len()).filter_map(|i| Some(files.entries.get(files.tree.row(i)?.0)?.name.as_str()));
+        let fits = starts(rows, &prefix);
+        s.show_typed(w, prefix, fits);
     }
     let files = &mut s.win_mut(w).files;
-    let entries = &files.entries;
-    match files.tree.handle_key(ev, &|i| entries[i].name.as_str(), tx) {
+    match what {
         TreeKey::Ignored => return false,
         TreeKey::Open(id) => {
             if ev.mods.cmd || ev.mods.alt {
@@ -594,7 +607,30 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// Whether typing `prefix` leads to one of the names. A letter that is typed again and again goes through the names that start with it.
+pub fn starts<'a>(mut names: impl Iterator<Item = &'a str>, prefix: &str) -> bool {
+    let first = prefix.chars().next().map(String::from).unwrap_or_default();
+    let start = if prefix.chars().all(|c| first.starts_with(c)) { &first } else { prefix };
+    names.any(|n| n.to_lowercase().starts_with(start))
+}
+
 impl State {
+    /// Shows what is being typed to go to a name, until nothing was typed for a while.
+    pub fn show_typed(&mut self, w: WinId, text: String, fits: bool) {
+        let ticket = next_version();
+        self.win_mut(w).files.typed = Some(files::Typed { text, fits, ticket });
+        let Some(app) = APP.get().cloned().filter(|_| !cfg!(feature = "tooling")) else { return };
+        thread::spawn(move || {
+            thread::sleep(TYPING);
+            app.update(move |s, _| {
+                let files = &mut s.win_mut(w).files;
+                if files.typed.as_ref().is_some_and(|t| t.ticket == ticket) {
+                    files.typed = None;
+                }
+            });
+        });
+    }
+
     /// Shows a folder, unless a file or folder is on screen already.
     fn show_first(&mut self, w: WinId, dir: &Path) {
         if self.pane(self.focused(w)).and_then(Pane::path).is_none() {
@@ -658,17 +694,6 @@ impl State {
         }
     }
 
-    /// Applies the filter field. The list starts at its top, or goes back to the open file.
-    fn filter_files(&mut self, w: WinId, tx: &mut Tx) {
-        let files = &mut self.win_mut(w).files;
-        files.apply_filter();
-        if !files.tree.is_filtering() {
-            self.follow(w);
-        } else if let Some(first) = files.tree.visible_id(0) {
-            tx.scroll_into_view_in("files", first);
-        }
-    }
-
     pub fn star(&mut self, path: &Path) {
         if self.settings.favorites.iter().any(|f| f == path) {
             self.settings.favorites.retain(|f| f != path);
@@ -712,3 +737,15 @@ pub static GEAR: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M6.75 3.47L6.98 1.68L9.02 1.68L9.25 3.47L10.32 3.91L11.75 2.81L13.19 4.25L12.09 5.68L12.53 6.75L14.32 6.98L14.32 9.02L12.53 9.25L12.09 10.32L13.19 11.75L11.75 13.19L10.32 12.09L9.25 12.53L9.02 14.32L6.98 14.32L6.75 12.53L5.68 12.09L4.25 13.19L2.81 11.75L3.91 10.32L3.47 9.25L1.68 9.02L1.68 6.98L3.47 6.75L3.91 5.68L2.81 4.25L4.25 2.81L5.68 3.91Z" stroke="currentColor" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" fill="none"/>"#,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_letters_lead_to_a_name() {
+        let fits = |typed: &str| starts(["Makefile", "main.rs", "Öl.txt"].into_iter(), typed);
+        assert!(fits("ma") && fits("mak") && fits("mmm") && fits("ö"));
+        assert!(!fits("mx") && !fits("a") && !fits("mmak"));
+    }
+}

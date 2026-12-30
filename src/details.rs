@@ -17,13 +17,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use rune::{El, Image, MediaInfo, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, Image, MediaInfo, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::core::Bytes;
 use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
-use crate::view::{bytes, selection, thousands};
+use crate::view::{Fades, bytes, selection, thousands};
 use crate::viewer::{Viewer, extension};
 use crate::{Done, State, archive, font, media, pdf, view};
 use words::Line;
@@ -410,7 +410,7 @@ fn view_of(p: &Pane, o: &Open, panel: &Panel, width: f32, k: &Kit) -> El {
 }
 
 fn whole(head: El, list: El, width: f32, k: &Kit) -> El {
-    let list = col().key("details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list).scroll_bar(k);
+    let list = col().key("details-scroll").w_full().grow(1.0).min_h(0.0).scrolls().child(list).scroll_bar(k);
     col().key("details").label("Details").w(width).h_full().min_h(0.0).shrink_by(0.0).fill(k.c.bg_base).child(head).child(list)
 }
 

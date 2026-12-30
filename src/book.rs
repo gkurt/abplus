@@ -8,14 +8,14 @@ use std::cell::Cell;
 use std::ffi::CString;
 use std::path::PathBuf;
 
-use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::State;
 use crate::pane::{Pane, PaneId};
 use crate::search::{Place, Seek};
 use crate::settings;
-use crate::view::{count, message};
+use crate::view::{Fades, count, message};
 use crate::viewer::{Body, Make, Source};
 use crate::web::{Broken, NOTHING, Now, Web, ZOOM_IN, ZOOM_OUT};
 
@@ -236,16 +236,7 @@ impl Book {
                 b.open(&b.entries[i].url);
             })));
         }
-        col()
-            .key("contents")
-            .label("Contents")
-            .w(SIDE)
-            .h_full()
-            .shrink_by(0.0)
-            .fill(k.c.bg_base)
-            .scroll(ScrollSpec::default())
-            .child(list)
-            .scroll_bar(k)
+        col().key("contents").label("Contents").w(SIDE).h_full().shrink_by(0.0).fill(k.c.bg_base).scrolls().child(list).scroll_bar(k)
     }
 }
 

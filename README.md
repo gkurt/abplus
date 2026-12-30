@@ -333,10 +333,14 @@ fills while that goes on. A folder that only one side has is one row. Links are 
 iCloud and what can't be read are marked "?" and not compared. `.git` folders and `.DS_Store` files are left out. Folders are not
 watched: the round arrow compares them again. Together they can have up to 500,000 files.
 
-## Searching in files
+## Searching
 
-Option-Cmd-F opens a page that finds text in all files of the side panel's folder. The button beside "Filter files" and "Search in Files…" in
-the menu of a folder do the same. It searches the text in these:
+Option-Cmd-F opens the search page. So do the button beside the folder's name in the side panel, "Search in This Folder…" in the menu of a
+folder, and the page of a new tab. It finds text in the files of the folder, files by their names, and the Git repositories on the disk
+by their names, folders, branches and owners. **Everything** shows all three, with the first five files and repositories. A click on a heading,
+or the buttons above, show only one of them.
+
+Text is searched in these:
 
 | Files | Where a result is |
 |---|---|
@@ -507,13 +511,13 @@ closes a panel. The View menu can merge all windows.
 Right-click a tab for the commands of its file, and to close other tabs or move it to a new window. In a tab with several panels, the menu is for
 the name that was clicked.
 
-A new tab has a button to open a file, and the recent files. The button on a row removes it from the list, and "Clear all" empties the list.
+A new tab has buttons to open a file and to search, and the recent files. The button on a row removes it from the list, and "Clear all" empties the list.
 
 A tab can be dropped on Finder or another app, which receives the file. Rows of the file tree work the
 same way. A tab dropped on the desktop, or where files are not accepted, opens in a new window.
 
 The buttons at the right of the tabs are for the file in the selected panel: save, edit, convert, open in another app, maximize (M or Shift-Cmd-M)
-and full screen (F or Shift-Cmd-F). F and M work while no text is being edited. In the player, M mutes the sound. Escape goes back.
+and full screen (F or Shift-Cmd-F). F and M work while no text is being edited and the side panel is not in use. In the player, M mutes the sound. Escape goes back.
 
 F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file.
 
@@ -527,13 +531,14 @@ the end. Playing media are not reloaded.
 ## Side panel
 
 Favorites sit above the folder tree. Add one from the menu of a row, or by dragging it there.
-Above the tree is the path of its folder: click a part of it to go there, or the last part or "…" for a menu of them all. Files and folders
-have the same path above them. The arrow before a path goes back to the folder or file that was there before.
+Above the tree is the name of its folder, with a menu of the folders around it, and over that the path to it: click a part of it to go
+there. Files and folders have the same path above them. The arrow before a path goes back to the folder or file that was there before.
 
 Click a folder to expand or collapse it in the tree. Double-click it to show its contents as a grid on the right. A single click does that, too,
 when no file or folder is open. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
 path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
-down keys also show the selected file in the panel. Pictures, films, PDFs and
+down keys also show the selected file in the panel, and typing goes to the name that starts with those letters, which show at the top while you
+type. The list of repositories has the same keys. Pictures, films, PDFs and
 documents have previews.
 
 Drop a folder on the tree to show it there.

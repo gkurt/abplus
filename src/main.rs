@@ -1260,6 +1260,10 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // The menu takes this first, except in headless runs.
         Key::Command('f') if !ev.mods.shift => s.find(w, tx),
         _ => {
+            // Letters in the side panel are for its lists, not for the file.
+            if matches!(ev.key, Key::Text(_)) && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt) && tx.focus_within("side") {
+                return false;
+            }
             let took = p.open.as_mut().and_then(|o| o.body.as_mut()).is_some_and(|b| b.on_key(ev, tx));
             let by = match ev.key {
                 _ if took || ev.mods != rune::Mods::default() => 0,

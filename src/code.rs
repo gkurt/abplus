@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rune::{Align, ColorSpan, Cursor, El, Icon, Key, KeyEvent, ScrollSpec, TextHighlight, Tx, Waker, col, el, icon, row, text as words};
+use rune::{Align, ColorSpan, Cursor, El, Icon, Key, KeyEvent, TextHighlight, Tx, Waker, col, el, icon, row, text as words};
 use rune_kit::syntax::{SessionConfig, SyntaxSession, SyntaxTheme};
 use rune_kit::{IconButton, Kit};
 
@@ -21,7 +21,7 @@ use crate::State;
 use crate::edit::text::Editor;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::search::Seek;
-use crate::view::{count, keep_scroll, message, notice, thousands};
+use crate::view::{FADE, Fades, count, keep_scroll, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 use fold::{Fold, folds};
 use text::{BLOCK, Block, Colours, MAX_MATCHES, Text, cells, find};
@@ -499,11 +499,11 @@ impl Body for Code {
             .virtual_document_copy(self.version, self.copier());
         let place = if self.wrap {
             list = list.w_full();
-            col().scroll(ScrollSpec::default())
+            col().scrolls()
         } else {
             // A little more than the widest line, for the mark of a fold.
             list = list.w((self.gutter() + self.widest as f32 * self.advance + 60.0).max(self.width));
-            col().scroll_xy()
+            col().scroll_xy().scroll_edge_fade(FADE)
         };
         let mut place =
             place.key(format!("lines-{id}")).w_full().grow(1.0).min_h(0.0).scroll_margin_sides([40.0, 40.0, 40.0, self.gutter() + 20.0]).child(list);

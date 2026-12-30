@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::{env, fs, process, thread};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, TreeState, aria_tree};
 use rune_kit::{Kit, natural_cmp};
 
@@ -23,7 +23,7 @@ use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::side::{GAP, ICON, Look, PAD, ROW, chevron, line, name_text};
 use crate::system::{self, is_running, private_folder, to_local};
-use crate::view::{bytes, count, message, notice, thousands};
+use crate::view::{Fades, bytes, count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::window::WinId;
 use crate::{Done, State, icons};
@@ -618,7 +618,7 @@ impl Body for ArchiveView {
                 .grow(1.0)
                 .min_h(0.0)
                 .hover_group_shared(look.group)
-                .scroll(ScrollSpec::default())
+                .scrolls()
                 .scroll_margin(ROW)
                 .on_layout_tx(move |s: &mut State, r, tx| {
                     if let Some(v) = s.body_mut::<ArchiveView>(id) {

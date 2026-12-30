@@ -2,13 +2,13 @@
 
 use std::sync::atomic::Ordering;
 
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown, Switch};
 
 use super::{OWNER, REPO, Release, Stage, Updates, VERSION};
 use crate::State;
 use crate::preferences::heading;
-use crate::view::bytes;
+use crate::view::{Fades, bytes};
 use crate::window::WinId;
 
 impl Updates {
@@ -103,7 +103,7 @@ pub fn strip(s: &State, w: WinId, k: &Kit) -> Option<El> {
             .max_h(220.0)
             .px(12.0)
             .pt(10.0)
-            .scroll(ScrollSpec::default())
+            .scrolls()
             .child(col().w_full().max_w(720.0).child(Markdown::new(n).selectable(true).build(k)))
     });
     let edge = el().w_full().h(1.0).shrink_by(0.0).fill(k.c.border_base);

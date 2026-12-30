@@ -7,14 +7,14 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-use rune::{El, FileDialogOptions, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, FileDialogOptions, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, Progress, SegmentedControl, Spinner};
 
 use super::{About, Format, Group, Made, Options, Work};
 use crate::core::Sort;
 use crate::load::file_name;
 use crate::pane::next_version;
-use crate::view::count;
+use crate::view::{Fades, count};
 use crate::viewer::Viewer;
 use crate::window::WinId;
 use crate::{Done, State};
@@ -462,7 +462,7 @@ fn running(c: &Convert, w: WinId, work: &Work, at: &AtomicUsize, k: &Kit) -> (El
 
 fn results(w: WinId, made: &[(PathBuf, Result<Made, String>)], k: &Kit) -> (El, Vec<El>) {
     let good: Vec<&Made> = made.iter().filter_map(|(_, m)| m.as_ref().ok()).collect();
-    let mut list = col().key("convert-results").w_full().max_h(320.0).gap(10.0).scroll(ScrollSpec::default());
+    let mut list = col().key("convert-results").w_full().max_h(320.0).gap(10.0).scrolls();
     for (i, (from, m)) in made.iter().enumerate() {
         let (name, more, colour) = match m {
             Ok(m) => (file_name(&m.path), m.note.clone(), k.c.text_base),

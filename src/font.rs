@@ -5,12 +5,12 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Arc;
 
-use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, Waker, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl, Slider};
 
 use crate::pane::{Pane, PaneId};
 use crate::system::{NAME, holder};
-use crate::view::{count, selection, thousands};
+use crate::view::{Fades, count, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
 
@@ -417,7 +417,7 @@ impl Font {
             let words = text(value).font(k.ty.text_small).color(k.c.text_base).wrap_anywhere().w_full().selectable(true).selection_color(selection());
             out = out.child(col().key(format!("fact-{name}")).w_full().gap(3.0).child(title(name)).child(words));
         }
-        col().key("about-font").w(ABOUT).h_full().shrink_by(0.0).fill(k.c.bg_base).scroll(ScrollSpec::default()).child(out).scroll_bar(k)
+        col().key("about-font").w(ABOUT).h_full().shrink_by(0.0).fill(k.c.bg_base).scrolls().child(out).scroll_bar(k)
     }
 }
 

@@ -1,7 +1,7 @@
 //! The settings, which have a tab like files do.
 
 use rune::tok::type_;
-use rune::{El, ScrollSpec, col, el, icon as glyph, row, text};
+use rune::{El, col, el, icon as glyph, row, text};
 use rune_kit::{Button, Kit, SegmentedControl, Switch};
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use crate::keys::in_words;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::system::{IS_MACOS, open_address};
-use crate::view::notice;
+use crate::view::{Fades, notice};
 use crate::window::WinId;
 use crate::{State, access, openin, update};
 
@@ -27,14 +27,14 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
         .children(settings::DEFAULTS_PAGE.map(|page| defaults_page(w, page, k)))
         .child(tips(k));
-    col().key("settings-page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page))
+    col().key("settings-page").w_full().grow(1.0).min_h(0.0).scrolls().child(col().w_full().items_center().child(page))
 }
 
 /// What the mouse and single keys do, which tooltips leave out.
 fn tips(k: &Kit) -> El {
-    const TIPS: [(&str, &str); 23] = [
+    const TIPS: [(&str, &str); 24] = [
         ("F1 or ⇧⌘P", "Open the command menu"),
-        ("F", "Full screen, while no text is being edited"),
+        ("F", "Full screen, while no text is being edited and the side panel is not in use"),
         ("M", "Maximize or restore. In the player M mutes the sound"),
         ("← and → in the player", "5 seconds back or forward, or 10 with ⇧. Page Up and Page Down go to another chapter"),
         ("Comma and period in the player", "One picture back or forward. With ⇧ they change the speed"),
@@ -42,6 +42,7 @@ fn tips(k: &Kit) -> El {
         ("A, B, L and S in the player", "Another sound track, repeat a part, repeat everything, and save the picture"),
         ("⌥← and ⌥→", "Go back and forward in a panel"),
         ("⇧⌘T", "Reopen the last closed tab"),
+        ("Letters in the file tree", "Go to the name that starts with them"),
         ("↑ and ↓ in the file tree", "Select another file and show it in the panel"),
         ("Double-click a tab", "Keep a tab with an italic name. The next opened file replaces it otherwise"),
         ("⌥-click a file or folder", "Open it in a new tab"),

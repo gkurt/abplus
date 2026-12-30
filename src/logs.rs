@@ -23,7 +23,7 @@ use crate::core::Doc;
 use crate::data::fold_buttons;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::search::Seek;
-use crate::view::{count, message, notice, selection, thousands};
+use crate::view::{Fades, count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::{State, code, data, links};
 pub use parse::plain;
@@ -962,7 +962,7 @@ impl Body for Logs {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: self.follow })
+                .scrolls_from(ScrollSpec { stick_bottom: self.follow })
                 .on_scroll_offset_state(move |s: &mut State, at, _| {
                     // Scrolling away from the end stops following it, and coming back starts again.
                     on(s, id, |l| l.follow = at.max[1] > 0.0 && at.offset[1] > 0.0 && at.offset[1] >= at.max[1] - 2.0);

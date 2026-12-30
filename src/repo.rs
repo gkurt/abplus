@@ -14,14 +14,14 @@ use std::thread;
 use std::time::Duration;
 
 use act::Acting;
-use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, Tx, Waker, col, el, icon, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, Tx, Waker, col, el, icon, row, text};
 use rune_kit::diff::{DiffMode, DiffState, DiffView, FileDiff, parse};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, ScrollBar, SegmentedControl, SplitAxis, SplitPane};
 
 use crate::compare::narrow_numbers;
 use crate::git::{self, Change, Commit, Lines, MOST_COMMITS, Op, Patch, Status, Trouble, What, ago};
 use crate::pane::{Pane, PaneId, next_version};
-use crate::view::{count, message, notice, selection, thousands};
+use crate::view::{Fades, count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::window::WinId;
 use crate::{State, icons, keys, links, side};
@@ -445,7 +445,7 @@ pub fn side_row(s: &State, w: WinId, k: &Kit) -> Option<El> {
             out = out.child(row().key("changed").h(18.0).px(6.0).center_y().radius(9.0).fill(ink(AMBER, k).alpha(0.14)).child(n).shrink_by(0.0));
         }
     }
-    Some(row().key("repo-row").w_full().px(side::PAD).pb(4.0).child(out.on_press(move |s: &mut State| s.open_repo(w, &root))))
+    Some(row().key("repo-row").w_full().px(side::PAD).child(out.on_press(move |s: &mut State| s.open_repo(w, &root))))
 }
 
 fn changed(s: &Status) -> String {
@@ -726,7 +726,7 @@ impl Repo {
                 move |s: &State, i| s.body::<Repo>(id).map_or_else(el, |r| r.row(id, i, &kit)),
             )
             .virtual_rows_version(self.version);
-        out = out.child(col().key(format!("repo-{id}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(rows).scroll_bar(k));
+        out = out.child(col().key(format!("repo-{id}")).w_full().grow(1.0).min_h(0.0).scrolls().child(rows).scroll_bar(k));
         if let Some((go, at)) = self.go.zip(self.at()) {
             // Only handlers can scroll, and this one runs as soon as it is drawn.
             out = out.child(el().key(format!("go-{go}")).size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
@@ -798,7 +798,7 @@ impl Repo {
                     let words =
                         links::plain(line(rest).key("rest").font(k.ty.text_small).color(k.c.text_base).wrap().w_full(), rest, id, k.c.text_accent);
                     // A long message leaves room for the changes.
-                    head = head.child(col().key("message").w_full().pt(4.0).max_h(180.0).scroll(ScrollSpec::default()).child(words));
+                    head = head.child(col().key("message").w_full().pt(4.0).max_h(180.0).scrolls().child(words));
                 }
             }
             What::Worktree(path) => {

@@ -54,7 +54,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
 - `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
-- `src/search.rs`: "Search in Files", its page and how a result opens. `src/search/`: `run.rs` goes through a folder on several threads,
+- `src/search.rs`: the search page, for text, names of files and repositories (`Part`), and how a result opens. `src/search/`: `run.rs` goes through a folder on several threads,
   `read.rs` gets the text of each format with its places, `matcher.rs` finds in it, `ignore.rs` reads `.gitignore`, and `command.rs` is
   `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
@@ -128,7 +128,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Reading the clipboard can make macOS ask the person. `ab_clipboard_files` reads it unasked only when macOS allows that, and otherwise the
   menu says how many files there are.
 - Copies are made in a hidden folder beside their place and moved with `settle`, which never writes over a file.
-- `checkouts.rs` goes through 180,000 folders in about 8 seconds, so it runs only when the list is opened, and never starts `git`.
+- `checkouts.rs` goes through 180,000 folders in about 8 seconds, so it runs only when the list or the search page is opened, and never starts `git`.
 - The viewers and editors of text and bytes must look the same. `hex.rs` is both, and `edit/text.rs` sets Rune's editor to the measures of
   `code.rs`. `Body::resume` also hands the folds over, and `Pane::scroll_to` the place, when one takes the other's place.
 - Being refused a file doesn't put an app in the Full Disk Access list of macOS 27. Only the person can add it, with the + button there.
@@ -158,6 +158,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - `ABP_TRY=list cargo test --release -- --ignored edit::pdf::tests::try_files` moves a page in each PDF of a list and compares how the pages look.
 - `facts` in `view.rs` fills the footer of a panel: `Body::summary` on the left, and the type, size and line endings on the right. While
   something is searched, `summary` starts with the count, because the find field shows that part.
+- What scrolls uses `scrolls` or `scrolls_from` from `view.rs`, which fade its edges. The heading over a list is a `side::head`.
+- Letters typed in the side panel go to its lists. `on_key` in `main.rs` keeps them from the shortcuts F and M and from the viewers.
+- The search page has no `State`, so the repositories reach it through `KNOWN` in `checkouts.rs`.
+- A new viewer needs an icon in `Viewer::like`. `is_for_any` says which ones are under the line in the menu.
 - Rune glides an element from its old place to its new one when both have the same key. Name an element after what it shows, as `crumbs::key`
   does, not after its place.
 - `grid.rs` refuses a table when `sheet.rs` and the core disagree about any cell.

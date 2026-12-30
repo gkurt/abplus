@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::load::file_name;
 use crate::pane::{Pane, next_version};
 use crate::system::home;
+use crate::view::Fades;
 use crate::window::WinId;
 use crate::{Done, State, icons, side};
 
@@ -31,14 +32,14 @@ pub struct Index {
     recent: usize,
     paths: Vec<PathBuf>,
     /// There are more.
-    cut: bool,
+    pub cut: bool,
 }
 
 pub struct Hit {
-    path: PathBuf,
-    name: String,
+    pub path: PathBuf,
+    pub name: String,
     /// The folder, as it is shown.
-    place: String,
+    pub place: String,
 }
 
 pub struct Finder {
@@ -128,6 +129,11 @@ pub fn score(name: &str, word: &str) -> Option<i32> {
 
 /// The best matches for what was typed. Words can be in any order, and each is in the name or in the folders.
 pub fn find(index: &Index, query: &str) -> Vec<Hit> {
+    find_among(index, query, |_| true)
+}
+
+/// The same for the files that `takes` lets through.
+pub fn find_among(index: &Index, query: &str, takes: impl Fn(&Path) -> bool) -> Vec<Hit> {
     let query = query.trim();
     let mut found: Vec<(i32, usize)> = Vec::new();
     // A whole path works too, for files outside the folder.
@@ -146,7 +152,7 @@ pub fn find(index: &Index, query: &str) -> Vec<Hit> {
             total += s.unwrap_or(0);
             s.is_some()
         });
-        if fits {
+        if fits && takes(path) {
             found.push((-total, i));
         }
     }
@@ -294,7 +300,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> Option<El> {
         .build(k)
         .key("finder-query")
         .autofocus();
-    let mut list = col().key("finder-list").w_full().max_h(ROW * 9.0).scroll(ScrollSpec::default());
+    let mut list = col().key("finder-list").w_full().max_h(ROW * 9.0).scrolls();
     for (i, h) in f.hits.iter().enumerate() {
         let on = i == f.at;
         let mut names = col().grow(1.0).min_w(0.0).child(text(h.name.clone()).font(k.ty.text_small).color(k.c.text_base).w_full().truncate_middle());

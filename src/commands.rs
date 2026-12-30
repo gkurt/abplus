@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
-use rune::{Chord, El, Icon, Key, KeyEvent, Keybind, MenuItem, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Chord, El, Icon, Key, KeyEvent, Keybind, MenuItem, TextEdit, Tx, col, row, text};
 use rune_kit::{IconButton, Kit, Menu, MenuEntry, Placement, TextInput};
 
 use crate::finder::{card, score};
 use crate::system::IS_MACOS;
+use crate::view::Fades;
 use crate::viewer::Viewer;
 use crate::window::{Place, WinId};
 use crate::{State, keys, openin, side};
@@ -38,7 +39,7 @@ pub static ALL: [Command; 36] = [
     c("File", "Edit", keys::EDIT, false, |s, w, _| s.toggle_edit(s.focused(w))),
     c("File", "Save", keys::SAVE, false, |s, w, _| s.save(s.focused(w))),
     c("File", "Find…", keys::FIND, false, |s, w, tx| s.find(w, tx)),
-    c("File", "Search in Files…", keys::SEARCH, true, |s, w, tx| s.search_in_files(w, None, tx)),
+    c("File", "Search…", keys::SEARCH, true, |s, w, tx| s.search(w, None, None, tx)),
     c("File", "Convert…", keys::CONVERT, true, |s, w, tx| s.convert_open(w, tx)),
     c("File", "Compare…", keys::COMPARE, true, |s, w, tx| s.compare_open(w, tx)),
     c("File", "Compare Folders…", "", true, |s, w, tx| s.choose_folders(w, None, tx)),
@@ -275,7 +276,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> Option<El> {
         .key("commands-query")
         .autofocus();
     let all = s.listed(w);
-    let mut list = col().key("commands-list").w_full().max_h(ROW * 11.0).scroll(ScrollSpec::default());
+    let mut list = col().key("commands-list").w_full().max_h(ROW * 11.0).scrolls();
     for (i, e) in all.iter().enumerate() {
         let mut line = row()
             .key(format!("command-{i}"))

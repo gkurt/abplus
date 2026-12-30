@@ -11,7 +11,7 @@ use std::ffi::CStr;
 use std::fmt::Write;
 use std::path::Path;
 
-use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
@@ -19,7 +19,7 @@ use crate::core::{Info, Office};
 use crate::pane::{Pane, PaneId};
 use crate::search::{Place, Seek};
 use crate::system::NAME;
-use crate::view::message;
+use crate::view::{Fades, message};
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
 
@@ -249,7 +249,7 @@ impl Paper {
     fn notes_panel(&self, k: &Kit) -> El {
         let notes = self.slides.get(self.at()).map_or("", |s| s.notes.trim());
         let (said, colour) = if notes.is_empty() { ("No notes for this slide", k.c.text_muted) } else { (notes, k.c.text_base) };
-        col().key("notes").w_full().h(140.0).fill(k.c.page).scroll(ScrollSpec::default()).child(
+        col().key("notes").w_full().h(140.0).fill(k.c.page).scrolls().child(
             text(said).font(k.ty.body).color(colour).w_full().px(16.0).py(12.0).wrap().selectable(true).selection_color(crate::view::selection()),
         )
     }

@@ -1,5 +1,5 @@
-//! "Search in Files": finds text in all files of a folder, also in documents, tables and archives. `search/run.rs` goes through the
-//! folder, `search/read.rs` reads the files, and this is the page with the results.
+//! The search page. It finds text in all files of a folder, also in documents, tables and archives, files by their names, and Git
+//! repositories. `search/run.rs` goes through the folder, `search/read.rs` reads the files, and this is the page with the results.
 
 pub mod command;
 mod ignore;
@@ -19,15 +19,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rune::{El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, TextHighlight, Tx, Waker, col, el, row, text};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit, ScrollBar, Select, SelectAppearance, TextInput, natural_cmp};
+use rune::{El, Icon, Key, KeyEvent, TextEdit, TextHighlight, Tx, Waker, col, el, row, text};
+use rune_kit::{Button, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl, Select, SelectAppearance, TextInput, natural_cmp};
 
+use crate::checkouts::{self, Checkout};
 use crate::core::{Bytes, Doc, Info, Mode};
+use crate::finder::{self, Hit as Name, Index};
 use crate::folder::later;
 use crate::load::{Loaded, file_name};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::side::{Look, chevron, file_icon};
-use crate::view::{Tone, banner, count, message, thousands};
+use crate::view::{Fades, Tone, banner, count, message, thousands};
 use crate::viewer::{Body, Make, Viewer, extension, plain_name};
 use crate::window::WinId;
 use crate::{Done, State, archive, code, edit, icons, office};
@@ -46,8 +48,38 @@ const ROW: f32 = 26.0;
 /// How wide the place of a result can be.
 const PLACE: f32 = 220.0;
 
+/// With everything on one page, this many files and repositories come before the text.
+const FEW: usize = 5;
+
 /// The last search, for a page that is made again.
-static LAST: Mutex<Option<(PathBuf, Query, Which)>> = Mutex::new(None);
+static LAST: Mutex<Option<(PathBuf, Query, Which, Part)>> = Mutex::new(None);
+
+/// What is searched.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Part {
+    #[default]
+    All,
+    Text,
+    Names,
+    Repos,
+}
+
+impl Part {
+    const EACH: [Part; 4] = [Part::All, Part::Text, Part::Names, Part::Repos];
+
+    fn name(self) -> &'static str {
+        match self {
+            Part::All => "Everything",
+            Part::Text => "Text in files",
+            Part::Names => "File names",
+            Part::Repos => "Repositories",
+        }
+    }
+
+    fn has(self, other: Part) -> bool {
+        self == Part::All || self == other
+    }
+}
 
 /// Where a result is, for the viewer that shows it.
 #[derive(Clone, Debug)]
@@ -99,18 +131,26 @@ struct Group {
     closed: bool,
 }
 
-/// A line of the list: a file, one of its results, or how many more it has.
+/// A line of the list: a file, one of its results, or how many more it has. With everything on one page there are also headings.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Row {
+    Head(Part),
+    Repo(u32),
+    Name(u32),
     File(u32),
     Hit(u32, u32),
     More(u32),
 }
 
 enum News {
+    /// Files by their names, and whether the folder has too many to list.
+    Names(Vec<Name>, bool),
     Found(Vec<Results>),
     Done(Result<(), String>),
 }
+
+/// The files under a folder, and whether hidden ones are among them.
+type Listed = Option<(bool, Arc<Index>)>;
 
 pub struct Search {
     folder: PathBuf,
@@ -119,6 +159,15 @@ pub struct Search {
     /// What is searched for now. Its text and list of names come from the fields.
     asked: Query,
     which: Which,
+    part: Part,
+    repos: Vec<Checkout>,
+    names: Vec<Name>,
+    /// Listed once for all searches.
+    index: Arc<Mutex<Listed>>,
+    /// The names are still searched.
+    naming: bool,
+    /// Not all files are among the names.
+    cut: bool,
     groups: Vec<Group>,
     rows: Rc<[Row]>,
     at: Option<Row>,
@@ -164,7 +213,7 @@ impl Search {
     fn new(folder: PathBuf, waker: Waker) -> Search {
         let (send, receive) = channel();
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let (mut asked, mut which) = last.as_ref().map_or_else(Default::default, |(_, q, w)| (q.clone(), w.clone()));
+        let (mut asked, mut which, part) = last.as_ref().map_or_else(Default::default, |(_, q, w, p)| (q.clone(), w.clone(), *p));
         if last.is_none_or(|(f, ..)| f != folder) {
             asked.text.clear();
             which.only.clear();
@@ -175,6 +224,12 @@ impl Search {
             only: TextEdit::new(&*which.only),
             asked,
             which,
+            part,
+            repos: Vec::new(),
+            names: Vec::new(),
+            index: Arc::default(),
+            naming: false,
+            cut: false,
             groups: Vec::new(),
             rows: Rc::new([]),
             at: None,
@@ -212,10 +267,13 @@ impl Search {
         self.which.only = self.only.text.to_owned();
         self.ticket = next_version();
         (self.error, self.stopped, self.tally) = (None, false, Arc::default());
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.folder.clone(), self.asked.clone(), self.which.clone()));
-        if self.asked.text.is_empty() {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.folder.clone(), self.asked.clone(), self.which.clone(), self.part));
+        self.find_repos();
+        self.find_names(pause);
+        if self.asked.text.is_empty() || !self.part.has(Part::Text) {
             return self.clear();
         }
+        self.list();
         // While something is typed the list stays until there is a new one.
         self.old = true;
         let stop = Arc::new(AtomicBool::new(false));
@@ -238,6 +296,51 @@ impl Search {
         });
     }
 
+    fn find_repos(&mut self) {
+        let wanted = self.part == Part::Repos || self.part == Part::All && !self.asked.text.trim().is_empty();
+        self.repos = if wanted { checkouts::matching(&self.asked.text) } else { Vec::new() };
+    }
+
+    fn find_names(&mut self, pause: Duration) {
+        self.naming = self.part == Part::Names || self.part == Part::All && !self.asked.text.trim().is_empty();
+        if !self.naming {
+            self.names.clear();
+            return;
+        }
+        let (folder, query, which, index) = (self.folder.clone(), self.asked.text.clone(), self.which.clone(), self.index.clone());
+        let (ticket, send, waker) = (self.ticket, self.send.clone(), self.waker.clone());
+        thread::spawn(move || {
+            thread::sleep(pause);
+            let all = {
+                // The next search waits here for the list of this one.
+                let mut kept = index.lock().unwrap_or_else(|e| e.into_inner());
+                if kept.as_ref().is_none_or(|k| k.0 != which.hidden) {
+                    *kept = Some((which.hidden, Arc::new(finder::read(folder.clone(), Vec::new(), which.hidden))));
+                }
+                kept.as_ref().expect("just listed").1.clone()
+            };
+            let found = run::takes(&folder, &which).map_or_else(|_| Vec::new(), |takes| finder::find_among(&all, &query, takes));
+            let _ = send.send((ticket, News::Names(found, all.cut)));
+            waker();
+        });
+    }
+
+    /// Searches again from the start, also for the names of files.
+    fn again(&mut self) {
+        *self.index.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.begin(Duration::ZERO);
+    }
+
+    fn show_part(&mut self, part: Part) {
+        if self.part != part {
+            self.part = part;
+            self.at = None;
+            self.groups.clear();
+            (self.turn, self.scrolled) = (next_version(), false);
+            self.begin(Duration::ZERO);
+        }
+    }
+
     fn clear(&mut self) {
         self.old = false;
         self.groups.clear();
@@ -248,6 +351,18 @@ impl Search {
 
     fn list(&mut self) {
         let mut rows = Vec::new();
+        let all = self.part == Part::All;
+        let most = if all { FEW } else { usize::MAX };
+        let lists = [(Part::Repos, self.repos.len(), Row::Repo as fn(u32) -> Row), (Part::Names, self.names.len(), Row::Name)];
+        for (part, count, row) in lists {
+            if all && count > 0 {
+                rows.push(Row::Head(part));
+            }
+            rows.extend((0..count.min(most) as u32).map(row));
+        }
+        if !rows.is_empty() && !self.groups.is_empty() {
+            rows.push(Row::Head(Part::Text));
+        }
         for (g, group) in self.groups.iter().enumerate() {
             let g = g as u32;
             rows.push(Row::File(g));
@@ -265,6 +380,10 @@ impl Search {
 
     fn hear(&mut self, news: News) {
         match news {
+            News::Names(found, cut) => {
+                (self.names, self.cut, self.naming) = (found, cut, false);
+                self.list();
+            }
             News::Found(all) => {
                 if self.old && !all.is_empty() {
                     self.clear();
@@ -313,6 +432,9 @@ impl Search {
     fn key(&self, row: Row) -> String {
         let path = |g: u32| self.groups.get(g as usize).map_or(Path::new(""), |g| &g.found.path).display();
         match row {
+            Row::Head(part) => format!("head:{}", part.name()),
+            Row::Repo(i) => format!("repo:{}", self.repos.get(i as usize).map_or(Path::new(""), |c| &c.path).display()),
+            Row::Name(i) => format!("name:{}", self.names.get(i as usize).map_or(Path::new(""), |n| &n.path).display()),
             Row::File(g) => format!("file:{}", path(g)),
             Row::Hit(g, h) => format!("hit-{h}:{}", path(g)),
             Row::More(g) => format!("more:{}", path(g)),
@@ -339,16 +461,24 @@ impl Search {
     fn list_key(&mut self, ev: &KeyEvent, typing: bool, tx: &mut Tx) -> bool {
         const PAGE: usize = 15;
         let at = self.index();
+        // The headings are only to be pressed.
+        let head = |i: usize| matches!(self.rows.get(i), Some(Row::Head(_)));
         match ev.key {
-            Key::Down => self.move_to(at.map_or(0, |i| i + 1), tx),
-            Key::Up => self.move_to(at.map_or(0, |i| i.saturating_sub(1)), tx),
+            Key::Down => {
+                let next = at.map_or(0, |i| i + 1);
+                self.move_to(if head(next) { next + 1 } else { next }, tx)
+            }
+            Key::Up => {
+                let next = at.map_or(0, |i| i.saturating_sub(1));
+                self.move_to(if head(next) { next.checked_sub(1).unwrap_or(1) } else { next }, tx)
+            }
             Key::PageDown => self.move_to(at.unwrap_or(0) + PAGE, tx),
             Key::PageUp => self.move_to(at.unwrap_or(0).saturating_sub(PAGE), tx),
             Key::Home if !typing => self.move_to(0, tx),
             Key::End if !typing => self.move_to(usize::MAX, tx),
             Key::Left | Key::Right if !typing => match self.at {
                 Some(Row::File(g) | Row::Hit(g, _) | Row::More(g)) => self.fold(g, ev.key == Key::Left),
-                None => return false,
+                _ => return false,
             },
             Key::Enter => {
                 // Return in the field starts what was typed just now, and otherwise goes to a result.
@@ -356,7 +486,7 @@ impl Search {
                     self.begin(Duration::ZERO);
                     return true;
                 }
-                let first = || self.rows.iter().copied().find(|r| matches!(r, Row::Hit(..)));
+                let first = || self.rows.iter().copied().find(|r| matches!(r, Row::Hit(..) | Row::Name(_) | Row::Repo(_)));
                 let Some(row) = self.at.or_else(first) else { return typing };
                 let (id, apart) = (self.pane.get(), ev.mods.cmd || ev.mods.alt);
                 later(tx, move |s, w, _| s.press_found(w, id, row, apart));
@@ -413,7 +543,12 @@ fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Search)) {
 impl Search {
     fn fields(&self, id: PaneId, k: &Kit) -> El {
         let input = TextInput::new(&self.query)
-            .placeholder("Find in files")
+            .placeholder(match self.part {
+                Part::All => "Search for text, files and repositories",
+                Part::Text => "Search for text in files",
+                Part::Names => "Search for files by name",
+                Part::Repos => "Search for repositories",
+            })
             .leading_icon(&rune_kit::glyphs::SEARCH)
             .leading_icon_size(14.0)
             .clear_button()
@@ -440,15 +575,14 @@ impl Search {
                 .key(format!("{key}-{id}"))
                 .shrink_by(0.0)
         };
-        let first = row()
-            .key("search-first")
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(input)
-            .child(toggle("case", "Aa", "Match case", self.asked.case, |p| p.asked.case ^= true))
-            .child(toggle("words", "Word", "Whole words", self.asked.words, |p| p.asked.words ^= true))
-            .child(toggle("regex", ".*", "Regular expression", self.asked.regex, |p| p.asked.regex ^= true));
+        let (words, files) = (self.part.has(Part::Text), self.part != Part::Repos);
+        let mut first = row().key("search-first").w_full().gap(6.0).center_y().child(input);
+        if words {
+            first = first
+                .child(toggle("case", "Aa", "Match case in text", self.asked.case, |p| p.asked.case ^= true))
+                .child(toggle("words", "Word", "Whole words in text", self.asked.words, |p| p.asked.words ^= true))
+                .child(toggle("regex", ".*", "Regular expression for text", self.asked.regex, |p| p.asked.regex ^= true));
+        }
         let first = first.child(if self.stop.is_some() {
             Button::new("Stop").on_press(move |s: &mut State| on(s, id, Search::end)).build(k).key(format!("stop-{id}")).shrink_by(0.0)
         } else {
@@ -456,7 +590,7 @@ impl Search {
                 .variant(IconButtonVariant::Ghost)
                 .help("Search again")
                 .disabled(self.asked.text.is_empty())
-                .on_press(move |s: &mut State| on(s, id, |p| p.begin(Duration::ZERO)))
+                .on_press(move |s: &mut State| on(s, id, Search::again))
                 .build(k)
                 .key(format!("again-{id}"))
         });
@@ -469,23 +603,36 @@ impl Search {
             .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| s.body_mut::<Search>(id).is_some_and(|p| p.list_key(ev, true, tx)))
             .build(k)
             .key(format!("search-only-{id}"));
-        let second = row()
-            .key("search-second")
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .flex_wrap()
-            .child(self.kinds(id).build_trigger(k))
-            .child(only)
-            .child(toggle("hidden", "Hidden files", "Search hidden files too", self.which.hidden, |p| p.which.hidden ^= true))
-            .child(toggle(
+        let at = Part::EACH.iter().position(|p| *p == self.part);
+        let parts = SegmentedControl::new(&Part::EACH.map(Part::name), at)
+            .key("search-part")
+            .label("What to search")
+            .fit()
+            .on_pick(move |s: &mut State, i, _| on(s, id, |p| p.show_part(Part::EACH[i])))
+            .build(k);
+        let mut out = col().key("search-fields").w_full().px(12.0).pb(8.0).gap(8.0).fill(k.c.page).child(first);
+        out = out.child(row().key("search-parts").w_full().child(parts));
+        if !files {
+            return out;
+        }
+        let mut second = row().key("search-second").w_full().gap(6.0).center_y().flex_wrap();
+        second = second.children(words.then(|| self.kinds(id).build_trigger(k))).child(only).child(toggle(
+            "hidden",
+            "Hidden files",
+            "Search hidden files too",
+            self.which.hidden,
+            |p| p.which.hidden ^= true,
+        ));
+        if words {
+            second = second.child(toggle(
                 "ignored",
                 "Ignored files",
-                "Search what .gitignore names and folders such as node_modules too",
+                "Search the text of what .gitignore names and of folders such as node_modules too",
                 self.which.ignored,
                 |p| p.which.ignored ^= true,
             ));
-        col().key("search-fields").w_full().px(12.0).pb(8.0).gap(8.0).fill(k.c.page).child(first).child(second)
+        }
+        out.child(second)
     }
 
     fn kinds(&self, id: PaneId) -> Select {
@@ -519,13 +666,75 @@ impl Search {
 
     fn line(&self, id: PaneId, r: Row, k: &Kit) -> El {
         let look = Look::new(k);
-        let (Row::File(g) | Row::Hit(g, _) | Row::More(g)) = r;
+        let mut out = row().w_full().h(ROW).px(8.0).gap(6.0).center_y().radius(6.0).focusable(false);
+        out = match r {
+            _ if self.at == Some(r) => out.fill(look.chosen()),
+            // A heading over its results.
+            Row::File(_) => out.fill(k.c.page).hover_fill(k.c.hover),
+            _ => out.hover_fill(look.hover),
+        };
+        let quiet = |t: String| text(t).font(k.ty.text_xsmall).color(k.c.text_muted);
+        // A file or repository with its folder after it.
+        let found_as = |out: El, art: El, name: &str, folder: String, more: String| {
+            out.role("button")
+                .label(name.to_owned())
+                .child(art.shrink_by(0.0))
+                .child(text(name.to_owned()).font(k.ty.text_small).color(k.c.text_base).shrink_by(1.0).min_w(60.0).truncate_middle())
+                .child(quiet(folder).grow(1.0).shrink_by(3.0).min_w(0.0).truncate_middle())
+                .child(quiet(more).shrink_by(0.0))
+        };
+        let out = match r {
+            Row::Head(part) => return self.heading(id, part, k),
+            Row::Repo(i) => {
+                let Some(c) = self.repos.get(i as usize) else { return el() };
+                found_as(out, file_icon(icons::of(".gitignore"), k), &file_name(&c.path), checkouts::place(&c.path), c.branch.clone())
+            }
+            Row::Name(i) => {
+                let Some(n) = self.names.get(i as usize) else { return el() };
+                found_as(out, file_icon(icons::of(&n.name), k), &n.name, n.place.clone(), String::new())
+            }
+            Row::File(g) | Row::Hit(g, _) | Row::More(g) => self.text_line(out, g, r, k),
+        };
+        out.on_press(move |s: &mut State, tx: &mut Tx| {
+            let (w, apart) = (s.window_of(tx.window_key()), tx.mods().cmd || tx.mods().alt);
+            // The field gives up the keyboard, so that the arrows fold too.
+            tx.blur();
+            s.press_found(w, id, r, apart);
+        })
+    }
+
+    /// The name of a list, and how many it has. It leads to the list by itself.
+    fn heading(&self, id: PaneId, part: Part, k: &Kit) -> El {
+        let count = match part {
+            Part::Repos => self.repos.len(),
+            Part::Names => self.names.len(),
+            _ => 0,
+        };
+        let more = if count > FEW { format!("Show all {count}") } else { String::new() };
+        row()
+            .w_full()
+            .h(ROW)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .fill(k.c.page)
+            .border(1.0, k.c.border_muted)
+            .radius(6.0)
+            .focusable(false)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(part.name())
+            .child(text(part.name()).font(k.ty.text_xsmall_medium).color(k.c.text_base).grow(1.0))
+            .child(text(more).font(k.ty.text_xsmall).color(k.c.text_muted))
+            .on_press(move |s: &mut State| on(s, id, |p| p.show_part(part)))
+    }
+
+    fn text_line(&self, out: El, g: u32, r: Row, k: &Kit) -> El {
+        let look = Look::new(k);
         let Some(group) = self.groups.get(g as usize) else { return el() };
         let found = &group.found;
-        let mut out = row().w_full().h(ROW).px(8.0).gap(6.0).center_y().radius(6.0).focusable(false);
-        out = if self.at == Some(r) { out.fill(look.chosen()) } else { out.hover_fill(look.hover) };
         let quiet = |t: String| text(t).font(k.ty.text_xsmall).color(k.c.text_muted);
-        out = match r {
+        match r {
             Row::File(_) => {
                 let name = file_name(&found.path);
                 let folder = found.path.parent().and_then(|p| p.strip_prefix(&self.folder).ok()).map(|p| p.display().to_string()).unwrap_or_default();
@@ -560,14 +769,8 @@ impl Search {
                     )
                     .child(words.grow(1.0).min_w(0.0).truncate())
             }
-            Row::More(_) => out.pl(40.0).child(quiet(format!("{} more in this file", thousands((found.count - shown(found)) as usize)))),
-        };
-        out.on_press(move |s: &mut State, tx: &mut Tx| {
-            let (w, apart) = (s.window_of(tx.window_key()), tx.mods().cmd || tx.mods().alt);
-            // The field gives up the keyboard, so that the arrows fold too.
-            tx.blur();
-            s.press_found(w, id, r, apart);
-        })
+            _ => out.pl(40.0).child(quiet(format!("{} more in this file", thousands((found.count - shown(found)) as usize)))),
+        }
     }
 
     fn results(&self, id: PaneId, k: &Kit) -> El {
@@ -578,7 +781,7 @@ impl Search {
             .grow(1.0)
             .min_h(0.0)
             .fill(k.c.bg_base)
-            .scroll(ScrollSpec::default())
+            .scrolls()
             .scroll_margin(ROW)
             .child(
                 col()
@@ -616,13 +819,18 @@ impl Body for Search {
         if let Some(why) = &self.error {
             return out.child(message(why, k));
         }
-        let out = out.children(self.guarded().map(|g| banner(Tone::Info, &g, k).build(k).key("guarded")));
+        let out = out.children(self.guarded().filter(|_| self.part.has(Part::Text)).map(|g| banner(Tone::Info, &g, k).build(k).key("guarded")));
         if !self.rows.is_empty() {
             return out.child(self.results(id, k));
         }
-        let what = if self.asked.text.is_empty() {
-            "Text, code, documents, tables and archives are searched."
-        } else if self.stop.is_some() {
+        let what = if self.part == Part::Repos {
+            if self.asked.text.is_empty() { "The Git repositories are still being looked up." } else { "No repository matches." }
+        } else if self.asked.text.is_empty() && self.part != Part::Names {
+            match self.part {
+                Part::All => "Finds text in files, files by their names, and Git repositories.",
+                _ => "Text, code, documents, tables and archives are searched.",
+            }
+        } else if self.stop.is_some() || self.naming {
             "Searching…"
         } else if self.stopped {
             "Stopped. Nothing was found so far."
@@ -637,8 +845,17 @@ impl Body for Search {
     }
 
     fn summary(&self) -> String {
-        if self.asked.text.is_empty() || self.error.is_some() {
-            return String::new();
+        let several = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{} {many}", thousands(n)) };
+        match self.part {
+            _ if self.error.is_some() => return String::new(),
+            Part::Repos => return several(self.repos.len(), "repository", "repositories"),
+            Part::Names => {
+                // `find` hands over only the best ones.
+                let cut = if self.cut { "  ·  This folder is very large, so not every file is searched" } else { "" };
+                return if self.naming { "Searching…".into() } else { format!("{}{cut}", several(self.names.len(), "file", "files")) };
+            }
+            _ if self.asked.text.is_empty() => return String::new(),
+            _ => {}
         }
         let state = if self.stop.is_some() {
             "Searching…  ·  "
@@ -658,7 +875,7 @@ impl Body for Search {
 
     fn poll(&mut self) -> bool {
         let mut changed = false;
-        let wait = self.stop.is_some() && cfg!(feature = "tooling");
+        let wait = (self.stop.is_some() || self.naming) && cfg!(feature = "tooling");
         let mut next = if wait { self.receive.recv_timeout(Duration::from_secs(20)).ok() } else { self.receive.try_recv().ok() };
         while let Some((ticket, news)) = next {
             if ticket == self.ticket {
@@ -682,18 +899,42 @@ impl Body for Search {
     fn resume(&mut self, old: &mut dyn Any) {
         if let Some(old) = old.downcast_mut::<Search>() {
             std::mem::swap(&mut self.unpacked, &mut old.unpacked);
+            self.index = old.index.clone();
         }
     }
 }
 
 impl State {
-    /// Opens the page that searches a folder, or goes to it. Without one, it is the folder in front or that of the side panel.
-    pub fn search_in_files(&mut self, w: WinId, folder: Option<&Path>, tx: &mut Tx) {
+    /// Opens the search page for a folder, or goes to it. Without one, it is the folder in front or that of the side panel. `part` is what
+    /// it searches, or what it searched last.
+    pub fn search(&mut self, w: WinId, folder: Option<&Path>, part: Option<Part>, tx: &mut Tx) {
+        self.look_for_checkouts();
         let folder = folder.map(Path::to_owned).or_else(|| self.folder_in_front(w)).unwrap_or_else(|| self.win(w).files.root.clone());
         if self.show_pane_with(w, |p| p.viewer() == Some(Viewer::Search) && p.path() == Some(&folder)) {
+            if let Some(part) = part {
+                on(self, self.focused(self.front), |p| p.show_part(part));
+            }
             return tx.focus(field(self.focused(self.front)), true);
         }
+        if let Some(part) = part {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            match last.as_mut() {
+                Some(l) => l.3 = part,
+                None => *last = Some((folder.clone(), Query::default(), Which::default(), part)),
+            }
+        }
         self.show_in(w, &folder, Some(Viewer::Search), None, false);
+    }
+
+    /// The list of repositories is another one.
+    pub fn repos_changed(&mut self) {
+        let ids: Vec<PaneId> = self.panes.iter().map(|p| p.id).collect();
+        for id in ids {
+            on(self, id, |p| {
+                p.find_repos();
+                p.list();
+            });
+        }
     }
 
     /// Opens a result, or folds a file.
@@ -702,6 +943,15 @@ impl State {
         p.at = Some(row);
         p.version = next_version();
         let (g, h) = match row {
+            Row::Head(part) => return p.show_part(part),
+            Row::Repo(i) => {
+                let Some(path) = p.repos.get(i as usize).map(|c| c.path.clone()) else { return };
+                return if apart { self.open_repo(w, &path) } else { self.peek_repo(w, &path) };
+            }
+            Row::Name(i) => {
+                let Some(path) = p.names.get(i as usize).map(|n| n.path.clone()) else { return };
+                return if apart { self.open_kept(w, &path) } else { self.peek(w, &path, false) };
+            }
             Row::Hit(g, h) => (g, h),
             Row::File(g) | Row::More(g) => {
                 let closed = p.groups.get(g as usize).is_some_and(|g| g.closed);
