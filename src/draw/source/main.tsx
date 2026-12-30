@@ -68,6 +68,8 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
         const { width, height } = editor.size;
         const zoom = on ? Math.round(scaleOf(on, editor) * 1000) : 0;
         say('state', picture.mark(), Number(controller.canUndo()), Number(controller.canRedo()), zoom, width, height);
+        // It takes a second, so it begins before the first stroke.
+        if (controller.getTool() === 'highlighter') void picture.writing.look();
         const brush = controller.brush();
         const { min, max } = brush.sizeRange;
         const color = hexDigits(brush.color) ?? '000000';

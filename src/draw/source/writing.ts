@@ -82,14 +82,19 @@ export class Writing {
     this.first = size;
   }
 
-  /** The line at a point of the page, with its paragraph. */
-  async at({ x, y }: Point): Promise<TextRun | null> {
-    if (this.byHand || !this.first) return null;
+  /** Asks the app for the lines, once. */
+  look(): Promise<Rect[][]> {
     this.all ??= new Promise((tell) => {
       this.tell = tell;
       void send('words');
     });
-    const all = await this.all;
+    return this.all;
+  }
+
+  /** The line at a point of the page, with its paragraph. */
+  async at({ x, y }: Point): Promise<TextRun | null> {
+    if (this.byHand || !this.first) return null;
+    const all = await this.look();
     const { steps, region, unit } = this.editor();
     const { blocks, upright } = after(steps, this.first, all);
     const [px, py] = [(x - region.x) * unit, (y - region.y) * unit];
