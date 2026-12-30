@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use crate::picker::Left;
 use crate::system::{IS_MACOS, settings_folder};
 use crate::viewer::Viewer;
 
@@ -40,6 +41,10 @@ pub struct Settings {
     pub favorites: Vec<PathBuf>,
     /// The owners whose repositories are folded in the side panel.
     pub closed_owners: Vec<String>,
+    /// A window of AB+ opens for the dialogs of other apps.
+    pub dialogs: bool,
+    /// The apps that keep their dialogs.
+    pub own_dialogs: Vec<Left>,
     /// The app that opened each extension before AB+ took it over.
     pub before: BTreeMap<String, PathBuf>,
 }
@@ -61,6 +66,8 @@ impl Default for Settings {
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
             closed_owners: Vec::new(),
+            dialogs: false,
+            own_dialogs: Vec::new(),
             before: BTreeMap::new(),
         }
     }
@@ -145,6 +152,12 @@ impl Settings {
         for o in &self.closed_owners {
             out += &format!("closed_owner={o}\n");
         }
+        if self.dialogs {
+            out += "dialogs=true\n";
+        }
+        for l in &self.own_dialogs {
+            out += &format!("own_dialog={}\n", l.print());
+        }
         for (ext, app) in &self.before {
             out += &format!("before.{ext}={}\n", app.display());
         }
@@ -172,6 +185,8 @@ impl Settings {
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(200.0, 600.0),
                 "favorite" => s.favorites.push(value.into()),
                 "closed_owner" => s.closed_owners.push(value.into()),
+                "dialogs" => s.dialogs = value == "true",
+                "own_dialog" => s.own_dialogs.extend(Left::parse(value)),
                 "root" => s.root = Some(value.into()),
                 _ => {
                     if let Some(ext) = key.strip_prefix("before.") {
@@ -307,6 +322,7 @@ mod tests {
         s.open_in.insert("csv".into(), "/Applications/Some App.app".into());
         s.open_in.insert(".terminal".into(), "/Applications/iTerm.app".into());
         s.favorites = vec!["/tmp/b".into(), "/tmp/a".into()];
+        (s.dialogs, s.own_dialogs) = (true, vec![Left { bundle: "com.example.app".into(), name: "An App".into() }]);
         (s.updates, s.update_checked, s.skipped) = (false, 1_800_000_000, Some("0.2.0".into()));
         assert_eq!(Settings::parse(&s.print()), s);
         assert_eq!(Settings::parse("junk\npanel_width=nope\n"), Settings::default());

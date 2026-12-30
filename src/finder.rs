@@ -13,7 +13,7 @@ use crate::load::file_name;
 use crate::pane::{Pane, next_version};
 use crate::system::home;
 use crate::view::Fades;
-use crate::window::WinId;
+use crate::window::{Win, WinId};
 use crate::{Done, State, icons, side};
 
 /// A folder with more files than this, or that takes longer to go through, is listed in part.
@@ -229,7 +229,9 @@ impl State {
     /// Goes to the first panel that `suits`, in any window. Returns whether there is one.
     pub fn show_pane_with(&mut self, w: WinId, suits: impl Fn(&Pane) -> bool) -> bool {
         let has = |id: &u64| self.pane(*id).is_some_and(&suits);
-        let open = self.windows.iter().flat_map(|x| x.tabs.iter().map(|t| (x.id, t))).find_map(|(x, t)| {
+        // A window that chooses for another app is apart from the others.
+        let apart = |x: &&Win| x.id == w || (x.picking.is_none() && self.win(w).picking.is_none());
+        let open = self.windows.iter().filter(apart).flat_map(|x| x.tabs.iter().map(|t| (x.id, t))).find_map(|(x, t)| {
             let pane = t.layout.panes().into_iter().copied().find(has)?;
             Some((x, t.id, pane))
         });

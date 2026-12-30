@@ -353,8 +353,17 @@ impl State {
         if dir {
             return self.enter(w, id, path);
         }
+        if self.pick(w, path) {
+            return;
+        }
         self.load_as(id, path, 0, None);
         self.show_in_tree(w, path);
+    }
+
+    /// What is chosen in the folder that is in front, and whether it is a folder.
+    pub fn chosen_in_front(&self, w: WinId) -> Option<(PathBuf, bool)> {
+        let g = self.body::<Grid>(self.focused(w))?;
+        Some((g.chosen()?, g.items[g.at?].dir))
     }
 
     /// The folder that is in front as a grid.

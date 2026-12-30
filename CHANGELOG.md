@@ -16,5 +16,6 @@ The first release.
 - Plays films with subtitles, another sound track, chapters and another speed
 - Shows the details of a file, such as the camera and place of a photo, and finds the text in a picture
 - Previews for Quick Look and commands in Finder's menu
+- Chooses files for the open and save dialogs of other apps, on a Mac. This is an experiment, and off until Settings turns it on
 - Updates itself from the releases on GitHub, on a Mac
 - Runs on Linux too, as a `.deb` package and a `.tar.gz` file. 3D models and fonts don't open there yet

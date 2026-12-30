@@ -79,6 +79,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files: from macOS, or from the cache that
   Linux desktops share, and `thumbs/ours.rs` makes those of pictures.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
+- `src/picker.rs`: a window that chooses a file for a dialog of another app, its strip and its settings. `src/picker.m` finds the dialogs and
+  puts paths in them, through macOS's Accessibility functions.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
 - `src/system/freedesktop.rs`: the types of files, the apps and the default apps of a Linux desktop.
@@ -196,6 +198,19 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Finder's extension is sandboxed, and macOS lets it hand over only types that `CFBundleDocumentTypes` in `bundle.sh` lists.
   Its menu can be tested without Finder by replacing `FIFinderSyncController.defaultController`.
 
+Dialogs of other apps (`src/picker.m`):
+
+- Only the app in front is watched, by a thread of its own, with an `AXObserver` that hears of new windows and sheets. Every question to an app can take
+  a second, so none is asked on the main thread. While a picker is open, a timer also checks that its dialog is still there.
+- A dialog is known by its `AXIdentifier`, `open-panel` or `save-panel`, which no language changes. The path goes through the sheet of
+  Shift-Cmd-G. Its list first shows an old path, and Return would go there, so `go_to` waits until the list has the new one.
+- Keys go to whatever is in front. `press_key` checks that this is the dialog's app right before each one. `keys_are_up` waits until the person has let
+  go of Return and Escape, which would repeat in the dialog and could save a file.
+- The button of a dialog that saves is never pressed. The button of one that opens can be on for what was selected before, so `give`
+  looks for the new file or folder first.
+- What can't be seen from outside: whether a dialog takes several files, and which types it accepts. Files that it shows in grey still go through
+  the sheet of Shift-Cmd-G.
+
 The Quick Look extension is sandboxed, may use about 100 MB and should answer within a second.
 
 - It reads the start of a file or maps it, never the whole into memory. SQLite and ZIP files go through its own readers, because
@@ -279,6 +294,8 @@ Updates use `rune-update`, but not its `UpdaterService`, which downloads before 
 - To try the extension, change the bundle IDs of a copy, register it with `lsregister -f` and `pluginkit -a`, and undo both after
   (`pluginkit -r`, `lsregister -u`). `qlmanage -p -o` crashes on extensions; a `QLPreviewView` in a window off screen works.
 - Never press the default-app buttons in a test: they change the Mac's real defaults.
+- `ABP_DIALOGS_OF=name` lets AB+ watch only the program with that name for dialogs. Always set it in a test, or the test takes over the dialogs of
+  the person. An `abp` that a terminal starts has the terminal's Accessibility permission.
 
 ## Coding Conventions
 

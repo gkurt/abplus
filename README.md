@@ -390,6 +390,31 @@ The chart shows when entries were written, and a click on a bar goes there. E an
 AB+ has an icon in the menu bar with recent files, favorites and commands to open more. Drop files on it to open them. While it is
 there, AB+ keeps running when its last window is closed. Settings has a switch to hide it, and AB+ then quits with its last window.
 
+## Dialogs of other apps
+
+**Experimental**, only on macOS, and off until you turn on "Choose files for other apps in AB+" in Settings. When another app then shows a dialog
+to open or save a file, a window of AB+ opens over it, with the side panel, the search and the viewers. The strip at its bottom names the
+app that asks:
+
+- **Choose**, Return or a double click gives the file to the dialog and presses its button.
+- For a dialog that saves, **Use this folder** takes it to the folder that is selected. The name and the "Save" button stay with you, so
+  AB+ never replaces a file there.
+- **Use the normal dialog** or Escape closes the window for this one dialog. So does closing the window.
+- **Always use the normal dialog in …** leaves an app out. Settings lists these apps, and can take them back.
+
+It needs the Accessibility permission, which only you can give, in System Settings. With it, AB+ reads whether a window of the app in front is a
+file dialog, and the name of that app. In the dialog it finds the fields and buttons, enters the path with Shift-Cmd-G and presses the button. Without the
+permission, or with the setting off, nothing is watched. macOS takes the permission back when an app with no certificate is updated, as it does with
+[full access](#settings).
+
+What it can't do:
+
+- Choose several files. An app doesn't say from outside whether its dialog takes several, so use the normal dialog for that.
+- See which files an app wants. The dialog of macOS takes any path that is entered, also a type that it shows in grey, or a file where the app asks
+  for a folder. The app then says what is wrong with it. If the dialog refuses, the strip says so, and the dialog stays open.
+- Work in apps that draw their own dialogs, or for a dialog that was open before AB+ started, until its app comes to the front again.
+- Work while AB+ isn't running. With its icon in the menu bar it keeps running without a window.
+
 ## Git repositories
 
 When the side panel's folder is in a Git repository, a row under its name shows the branch, how many commits there are to push

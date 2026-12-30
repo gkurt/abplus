@@ -207,7 +207,7 @@ impl State {
 
     fn print_session(&self) -> String {
         let mut out = String::new();
-        for w in &self.windows {
+        for w in self.windows.iter().filter(|w| w.picking.is_none()) {
             let tabs: Vec<(&Tab, String)> = w.tabs.iter().filter_map(|t| Some((t, self.print_tab(t)?))).collect();
             let [x, y, width, height] = w.at;
             let active = tabs.iter().position(|(t, _)| t.id == w.active).unwrap_or(0);
@@ -227,7 +227,7 @@ impl State {
     pub fn keep_session(&mut self) {
         static LAST: AtomicU64 = AtomicU64::new(0);
         // While the app quits its windows close one by one, which is not what should come back.
-        if self.quitting || self.saved.is_none() {
+        if self.quitting || self.saved.is_none() || self.only_picks() {
             return;
         }
         let now = self.print_session();
@@ -245,15 +245,20 @@ impl State {
         });
     }
 
+    /// The only windows are those for dialogs of other apps. What should come back was saved when the last other one closed.
+    fn only_picks(&self) -> bool {
+        self.windows.iter().all(|w| w.picking.is_some())
+    }
+
     pub fn save_session(&self) {
-        if self.saved.is_some() {
+        if self.saved.is_some() && !self.only_picks() {
             Session::save(&self.print_session());
         }
     }
 
     pub fn quit(&mut self) {
         // Without a window, what should come back was saved when the last one closed.
-        if !self.quitting && !self.windows.is_empty() {
+        if !self.quitting {
             self.save_session();
         }
         if !self.quitting {

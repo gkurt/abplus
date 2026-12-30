@@ -124,7 +124,12 @@ impl State {
 
     /// The window in front, or a new one when all are closed.
     pub fn some_window(&mut self, tx: &mut Tx) -> crate::window::WinId {
-        if self.windows.is_empty() {
+        if self.win(self.front).picking.is_some()
+            && let Some(other) = self.windows.iter().find(|w| w.picking.is_none())
+        {
+            self.front = other.id;
+        }
+        if self.windows.iter().all(|w| w.picking.is_some()) {
             let place = crate::window::Place::Frame(self.win(0).at);
             self.front = self.open_window(None, place, tx);
         }

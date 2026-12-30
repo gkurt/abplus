@@ -88,6 +88,8 @@ pub struct Win {
     pub finder: Option<Finder>,
     pub palette: Option<Palette>,
     pub convert: Option<crate::convert::dialog::Convert>,
+    /// It chooses a file for a dialog of another app.
+    pub picking: Option<crate::picker::Picking>,
     pub menu: Option<FileMenu>,
     /// The side panel lists the Git repositories instead of files.
     pub checkouts: bool,
@@ -128,6 +130,7 @@ impl Win {
             finder: None,
             palette: None,
             convert: None,
+            picking: None,
             menu: None,
             checkouts: false,
             repo_at: None,
@@ -521,7 +524,8 @@ pub fn on_close(s: &mut State, tx: &mut Tx) {
     if s.windows.len() == 1 {
         if stays { s.save_session() } else { s.quit() }
     }
-    let win = s.windows.remove(at);
+    let mut win = s.windows.remove(at);
+    s.picker_closed(win.picking.take());
     s.gone.at = win.at;
     s.panes.retain(|p| !win.tabs.iter().any(|t| t.layout.contains(&p.id)));
     match s.windows.first() {

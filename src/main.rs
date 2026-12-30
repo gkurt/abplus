@@ -40,6 +40,7 @@ mod office;
 mod openin;
 mod pane;
 mod pdf;
+mod picker;
 mod picture;
 mod preferences;
 mod repo;
@@ -171,6 +172,11 @@ pub enum Done {
     /// The same for a result of a search.
     UnpackedFound(search::Unpacked),
     Update(update::Step),
+    /// A dialog of another app has taken what was chosen for it, or not.
+    Given {
+        win: WinId,
+        result: Result<(), String>,
+    },
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -201,6 +207,8 @@ pub struct State {
     pub full_access: bool,
     /// Finder shows AB+ in its menu.
     pub in_finder: bool,
+    /// macOS lets AB+ see the dialogs of other apps, and the settings ask for that.
+    pub dialogs_allowed: bool,
     /// Whether the window is dark now, which the system can decide.
     pub dark: Cell<bool>,
     /// The person wants less motion.
@@ -275,6 +283,7 @@ impl State {
             app_icons: HashMap::new(),
             full_access: false,
             in_finder: false,
+            dialogs_allowed: false,
             dark: Cell::new(false),
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
@@ -719,6 +728,7 @@ impl State {
             Done::Unpacked(done) => archive::opened(self, done),
             Done::UnpackedFound(done) => self.unpacked_found(done),
             Done::Update(step) => self.update_step(step),
+            Done::Given { win, result } => self.given(win, result),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults { now, icons } => {
                 self.defaults = Some(now);
@@ -1107,6 +1117,7 @@ impl State {
             self.win_mut(w).files.tree.reveal(&id, tx);
             changed = true;
         }
+        changed |= self.keep_picking(w);
         self.name_window(w, tx);
         self.restore_windows(tx);
         self.keep_session();
@@ -1250,7 +1261,11 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.open_finder(w);
         return true;
     }
-    let Some(p) = s.pane_mut(focus) else { return false };
+    let leaves = ev.key == Key::Escape && !s.pane(focus).is_some_and(Pane::is_finding) && s.win(w).tab().and_then(window::Tab::solo).is_none();
+    if leaves && picker::on_key(s, w, ev) {
+        return true;
+    }
+    let Some(p) = s.pane_mut(focus) else { return picker::on_key(s, w, ev) };
     match &ev.key {
         Key::Escape if p.is_finding() => s.stop_finding(focus, tx),
         Key::Escape if p.picked.is_some() => {
@@ -1278,7 +1293,7 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.step_among(focus, by, picture::shows);
                 return true;
             }
-            return took || (ev.key == Key::Escape && s.leave_solo(w, tx));
+            return took || (ev.key == Key::Escape && s.leave_solo(w, tx)) || picker::on_key(s, w, ev);
         }
     }
     true
@@ -1298,6 +1313,9 @@ pub fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
         // The person may come back from System Settings.
         if s.has_settings() && !s.changing {
             s.look_at_system();
+        }
+        if s.settings.dialogs && !s.dialogs_allowed {
+            s.watch_dialogs();
         }
     }
 }
@@ -1380,6 +1398,7 @@ fn main() {
                 }
             }
             s.start_updates();
+            s.watch_dialogs();
         }),
         poll: Some(poll),
         on_key: Some(on_key),

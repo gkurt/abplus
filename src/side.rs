@@ -461,7 +461,9 @@ fn tree_row(s: &State, w: WinId, i: usize, look: Look, k: &Kit) -> El {
                 s.fold(w, &kept, false);
                 return s.open_kept(w, &kept);
             }
-            s.keep_tab(w);
+            if !s.pick(w, &kept) {
+                s.keep_tab(w);
+            }
         });
     out = out.children(files.above(path).zip((0..r.depth).rev()).map(|(folder, level)| rail(w, folder, level, look)));
     grips(out, w, path, name, if dir { Kind::Folder } else { Kind::File }, From::Tree)
@@ -586,7 +588,7 @@ fn tree_key(s: &mut State, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
         TreeKey::Open(id) => {
             if ev.mods.cmd || ev.mods.alt {
                 s.open_kept(w, Path::new(&id));
-            } else {
+            } else if !s.pick(w, Path::new(&id)) {
                 s.peek(w, Path::new(&id), false);
             }
         }

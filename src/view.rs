@@ -24,8 +24,8 @@ use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
-    Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
-    tabs, update,
+    Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, picker, preferences, repo,
+    side, tabs, update,
 };
 
 /// The height of the strip at the top of each panel.
@@ -88,7 +88,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
     let update = (!alone).then(|| update::view::strip(s, w, &k)).flatten();
-    let page = col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().grow(1.0).min_h(0.0)).children(update);
+    let picker = picker::strip(s, w, &k);
+    let page = col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().grow(1.0).min_h(0.0)).children(update).children(picker);
     let covered = !layer.is_empty();
     let all = root(page, layer).on_paste_content(move |s: &mut State, what, tx| {
         let id = s.focused(w);

@@ -11,7 +11,7 @@ use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
 use crate::system::{IS_MACOS, open_address};
 use crate::view::{Fades, notice};
 use crate::window::WinId;
-use crate::{State, access, openin, update};
+use crate::{State, access, openin, picker, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -22,6 +22,7 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .gap(28.0)
         .child(looks(s, k))
         .child(if IS_MACOS { mac(s, k) } else { tray(s, k) })
+        .children(picker::WORKS.then(|| picker::section(s, w, k)))
         .child(update::view::section(s, w, k))
         .children(IS_MACOS.then(|| file_access(s, w, k)))
         .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
@@ -180,7 +181,7 @@ fn icon_switch(s: &State, label: &str) -> Switch {
     })
 }
 
-fn line(name: &str, more: &str, k: &Kit) -> El {
+pub fn line(name: &str, more: &str, k: &Kit) -> El {
     col()
         .grow(1.0)
         .min_w(0.0)
