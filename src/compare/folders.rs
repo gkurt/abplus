@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -174,7 +174,7 @@ fn order(name: &OsString) -> (String, OsString) {
 }
 
 /// Reading a file that is only in iCloud would download it.
-fn in_cloud(data: &Metadata) -> bool {
+pub fn in_cloud(data: &Metadata) -> bool {
     system::flags(data) & system::NOT_HERE != 0
 }
 
@@ -211,12 +211,13 @@ pub fn read(roots: &[PathBuf; 2], files: &[(u32, PathBuf)], stop: &AtomicBool, m
     });
 }
 
+/// Opens a plain file. It may have become a link or a pipe since it was listed, and a pipe would never end.
+pub fn open_plain(path: &Path) -> io::Result<File> {
+    let file = system::open_plain(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(io::ErrorKind::InvalidInput.into()) }
+}
+
 fn same(a: &Path, b: &Path, room: &mut (Vec<u8>, Vec<u8>), stop: &AtomicBool) -> Option<bool> {
-    // The file may have become a link or a pipe since it was listed. A pipe would never end.
-    let open = |p: &Path| {
-        let file = system::open_plain(p).ok()?;
-        file.metadata().ok()?.is_file().then_some(file)
-    };
     let fill = |file: &mut File, room: &mut [u8]| {
         let mut n = 0;
         while n < room.len() {
@@ -229,7 +230,7 @@ fn same(a: &Path, b: &Path, room: &mut (Vec<u8>, Vec<u8>), stop: &AtomicBool) ->
         }
         Some(n)
     };
-    let (mut a, mut b) = (open(a)?, open(b)?);
+    let (mut a, mut b) = (open_plain(a).ok()?, open_plain(b).ok()?);
     while !stop.load(Ordering::Relaxed) {
         let (x, y) = (fill(&mut a, &mut room.0)?, fill(&mut b, &mut room.1)?);
         if room.0[..x] != room.1[..y] {

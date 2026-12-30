@@ -16,6 +16,8 @@ pub const CONVERT: &str = "mod+shift+s";
 pub const SAVE: &str = "mod+s";
 pub const EDIT: &str = "mod+e";
 pub const FIND: &str = "mod+f";
+/// Cmd-Shift-F is taken by full screen.
+pub const SEARCH: &str = "mod+alt+f";
 pub const COMPARE: &str = "mod+shift+d";
 pub const OPEN_LAST: &str = "mod+shift+e";
 // `mod` is Ctrl outside macOS, so these need another key there. `cmd` would be the key with the logo.

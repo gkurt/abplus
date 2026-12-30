@@ -341,6 +341,34 @@ pub struct Export {
     pub ending: &'static str,
 }
 
+/// What each cell says: its own text, and that of its outputs.
+pub fn cells(text: &[u8]) -> Result<Vec<String>, String> {
+    let tree = Tree::read(text, "a.json")?;
+    let whole = Json { tree: &tree, text, at: 0 };
+    let whole = if whole.kind() == NodeKind::List { whole.items().next().unwrap_or(whole) } else { whole };
+    if tree.error.is_some() {
+        return Err("This notebook is damaged".into());
+    }
+    let sheets = whole.get("worksheets").into_iter().flat_map(Json::items).filter_map(|w| w.get("cells"));
+    let said = |cell: Json| {
+        let mut out = cell.get("source").or_else(|| cell.get("input")).map(Json::text).unwrap_or_default();
+        for one in cell.get("outputs").into_iter().flat_map(Json::items) {
+            let data = one.get("data").unwrap_or(one);
+            let shown = match &*one.string("output_type") {
+                "error" | "pyerr" => match one.get("traceback") {
+                    Some(lines) => lines.items().map(|l| l.text() + "\n").collect(),
+                    None => format!("{}: {}", one.string("ename"), one.string("evalue")),
+                },
+                _ => data.get("text/plain").or_else(|| data.get("text")).map(Json::text).unwrap_or_default(),
+            };
+            out += "\n";
+            out += &crate::logs::plain(&shown).0;
+        }
+        out
+    };
+    Ok(whole.get("cells").into_iter().chain(sheets).flat_map(Json::items).map(said).collect())
+}
+
 /// A notebook as Markdown, or as a script with the text in comments.
 pub fn export(text: &[u8], script: bool) -> Result<Export, String> {
     let tree = Tree::read(text, "a.json")?;

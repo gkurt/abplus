@@ -43,8 +43,8 @@ const search = (main, skip) => {
         get at() { return at; },
         get count() { return matches.length; },
         get now() { return matches[at]; },
-        /// Goes to the next match, or for another text to the first one after the element `from`.
-        find(text, back, from) {
+        /// Goes to the next match, or for another text to the first one after the element `from`, or the one `skip` places later.
+        find(text, back, from, skip = 0) {
             if (text !== needle) {
                 needle = text;
                 [matches, at] = [[], -1];
@@ -56,6 +56,7 @@ const search = (main, skip) => {
                 }
                 CSS.highlights.set('found', new Highlight(...matches));
                 if (matches.length) at = back ? matches.length - 1 : Math.max(0, matches.findIndex((r) => !from || !(from.compareDocumentPosition(r.startContainer) & Node.DOCUMENT_POSITION_PRECEDING)));
+                at = Math.min(at + skip, matches.length - 1);
             } else if (matches.length) at = (at + (back ? matches.length - 1 : 1)) % matches.length;
             if (matches[at]) CSS.highlights.set('now', new Highlight(matches[at]));
         },

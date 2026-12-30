@@ -31,7 +31,7 @@ const MOST_TIME: Duration = Duration::from_secs(90);
 /// What has been found shows this often.
 const EVERY: Duration = Duration::from_secs(1);
 /// macOS asks before an app may look into these.
-const PRIVATE: [&str; 6] = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"];
+pub const PRIVATE: [&str; 6] = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Checkout {

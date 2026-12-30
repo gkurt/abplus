@@ -17,7 +17,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::headless::tree::{TreeItemAria, TreeKey, TreeState, aria_tree};
 use rune_kit::{Kit, natural_cmp};
 
-use crate::core::{Doc, Listing, Member, MemberKind, unpack};
+use crate::core::{Bytes, Doc, Listing, Member, MemberKind, Mode, unpack};
 use crate::data::fold_buttons;
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
@@ -153,7 +153,7 @@ fn safe_name(path: &str) -> String {
 }
 
 /// Why a file isn't unpacked, as far as the list tells.
-fn refusal(m: &Member) -> Option<String> {
+pub fn refusal(m: &Member) -> Option<String> {
     match m.kind {
         MemberKind::Link | MemberKind::HardLink if m.link.is_empty() => return Some("it is a link to another file".into()),
         MemberKind::Link | MemberKind::HardLink => return Some(format!("it is a link to {}", clean_text(&m.link))),
@@ -195,6 +195,20 @@ fn extract(run: &Mutex<Run>, archive: &Path, file: &[u8], zip: bool, m: &Member)
         return Err(e);
     }
     Ok(path)
+}
+
+/// Unpacks the file that is called `name` in an archive, and says where it is.
+pub fn extract_named(archive: &Path, name: &str) -> Result<PathBuf, String> {
+    let bytes = Bytes::read(archive).map_err(|e| e.to_string())?;
+    let file = match through_bsdtar(archive, &bytes) {
+        Some(converted) => Bytes::Owned(converted?.tar),
+        None => bytes,
+    };
+    let doc = Doc::open(file, &file_name(archive), 0, Mode::Hex)?;
+    let inside = doc.text()?;
+    let list = Listing::read(&inside)?;
+    let member = list.members.iter().find(|m| m.kind == MemberKind::File && m.path == name).ok_or("it is no longer in the archive")?;
+    extract(&RUN, archive, &inside, list.zip, member)
 }
 
 // 7-Zip and RAR ------------------------------------------------------------------------------------------------------

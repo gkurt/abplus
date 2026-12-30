@@ -27,7 +27,7 @@ const fn c(menu: &'static str, name: &'static str, keys: &'static str, opens: bo
     Command { menu, name, keys, opens, run }
 }
 
-pub static ALL: [Command; 33] = [
+pub static ALL: [Command; 34] = [
     c("", "Settings…", keys::SETTINGS, true, |s, w, _| s.open_settings(w)),
     c("File", "New Window", "mod+n", false, |s, _, tx| _ = s.open_window(None, Place::Beside, tx)),
     c("File", "New Tab", keys::NEW_TAB, true, |s, w, _| s.new_tab(w)),
@@ -37,6 +37,7 @@ pub static ALL: [Command; 33] = [
     c("File", "Edit", keys::EDIT, false, |s, w, _| s.toggle_edit(s.focused(w))),
     c("File", "Save", keys::SAVE, false, |s, w, _| s.save(s.focused(w))),
     c("File", "Find…", keys::FIND, false, |s, w, tx| s.find(w, tx)),
+    c("File", "Search in Files…", keys::SEARCH, true, |s, w, tx| s.search_in_files(w, None, tx)),
     c("File", "Convert…", keys::CONVERT, true, |s, w, tx| s.convert_open(w, tx)),
     c("File", "Compare…", keys::COMPARE, true, |s, w, tx| s.compare_open(w, tx)),
     c("File", "Compare Folders…", "", true, |s, w, tx| s.choose_folders(w, None, tx)),
@@ -75,7 +76,8 @@ fn run<const I: usize>(s: &mut State, tx: &mut Tx) {
 macro_rules! runs {
     ($($i:literal)*) => { [$(run::<$i>),*] };
 }
-static RUNS: [fn(&mut State, &mut Tx); ALL.len()] = runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32];
+static RUNS: [fn(&mut State, &mut Tx); ALL.len()] =
+    runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33];
 
 /// The items of the menu bar.
 pub fn menu_items() -> impl Iterator<Item = MenuItem<State>> {

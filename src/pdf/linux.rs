@@ -28,6 +28,8 @@ pub unsafe fn pdf_command(_pdf: *mut c_void, _key: c_char) {}
 
 pub unsafe fn pdf_find(_pdf: *mut c_void, _text: *const c_char) {}
 
+pub unsafe fn pdf_want(_pdf: *mut c_void, _page: u32, _skip: u32) {}
+
 pub unsafe fn pdf_step(_pdf: *mut c_void, _back: bool) {}
 
 pub unsafe fn pdf_go(_pdf: *mut c_void, _page: i32, _zoom: f64) {}
@@ -56,5 +58,14 @@ pub unsafe fn pdf_words(_bytes: *const u8, _length: usize, _rich: bool, _out: *c
 }
 
 pub unsafe fn pdf_join(_files: *const *const c_char, _count: usize, _out: *const c_char) -> *mut c_char {
+    given(LATER)
+}
+
+pub unsafe fn pdf_each(
+    _bytes: *const u8,
+    _length: usize,
+    _to: *mut c_void,
+    _each: extern "C" fn(*mut c_void, u32, *const c_char) -> bool,
+) -> *mut c_char {
     given(LATER)
 }

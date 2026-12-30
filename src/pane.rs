@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::{Image, TextEdit};
 use rune_kit::{SortDir, TableState};
 
+use crate::code::LINE;
 use crate::core::{Doc, Info, Kind, Row, Sort};
+use crate::search::Seek;
 use crate::viewer::{Body, Viewer};
 
 pub type PaneId = u64;
@@ -130,6 +132,10 @@ pub struct Pane {
     pub ahead: Past,
     /// How wide its title was drawn last.
     pub title_width: f32,
+    /// Where to go in the file that is being read.
+    pub seek: Option<Seek>,
+    /// The row or line to go to once the filter has been applied.
+    pub wanted: Option<u64>,
     /// The first name of its path, after a click on one of them.
     pub shown_from: Option<PathBuf>,
 }
@@ -157,7 +163,7 @@ impl Pane {
     /// What it shows, for going back to it.
     pub fn entry(&self) -> Option<(PathBuf, Option<Viewer>)> {
         let path = self.path().filter(|_| self.with.is_none())?.clone();
-        Some((path, self.viewer().filter(|v| matches!(v, Viewer::Folder | Viewer::Repo))))
+        Some((path, self.viewer().filter(|v| matches!(v, Viewer::Folder | Viewer::Repo | Viewer::Search))))
     }
 
     pub fn new(id: PaneId) -> Pane {
@@ -189,6 +195,8 @@ impl Pane {
             history: Vec::new(),
             ahead: Vec::new(),
             title_width: 0.0,
+            seek: None,
+            wanted: None,
             shown_from: None,
         }
     }
@@ -211,6 +219,7 @@ impl Pane {
         let first = crate::load::file_name(self.path()?);
         Some(match &self.with {
             Some(b) => format!("{first} ↔ {}", crate::load::file_name(b)),
+            None if self.viewer() == Some(Viewer::Search) => format!("Search in {first}"),
             None => first,
         })
     }
@@ -218,6 +227,16 @@ impl Pane {
     /// The viewer in use, or the one that a file which is not read yet will get.
     pub fn viewer(&self) -> Option<Viewer> {
         self.open.as_ref().map(|o| o.viewer).or(self.later.as_ref().and_then(|l| l.viewer))
+    }
+
+    /// Picks a row of the list, and scrolls there once it is drawn.
+    pub fn show_row(&mut self, at: usize) {
+        if self.viewer() == Some(Viewer::Table) {
+            self.picked = Some(at);
+            self.table.select(at.to_string());
+        }
+        // Some lines above it stay in view.
+        self.scroll_to = Some((next_version(), at.saturating_sub(4) as f32 * LINE));
     }
 
     /// Waits for a worker.

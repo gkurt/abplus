@@ -1,7 +1,7 @@
 //! Two files or folders beside each other, with what differs. `diff.rs` finds it, on a worker.
 
 pub mod diff;
-mod folders;
+pub mod folders;
 
 use std::any::Any;
 use std::cell::Cell;

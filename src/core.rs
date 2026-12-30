@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn ev_tree_info(tree: u64, out: *mut u8, out_len: usize) -> u64;
     #[allow(clippy::too_many_arguments)]
     fn ev_tree_take(tree: u64, nodes: *mut Node, node_count: usize, marks: *mut Mark, mark_count: usize, extra: *mut u8, extra_len: usize);
+    fn ev_unpack_start(file: *const u8, file_len: usize, out: *mut u8, out_len: usize) -> u64;
     fn ev_archive(file: *const u8, file_len: usize) -> u64;
     fn ev_archive_take(list: u64, out: *mut u8, out_len: usize) -> u64;
     #[allow(clippy::too_many_arguments)]
@@ -252,6 +253,17 @@ impl Doc {
         let left = unsafe { ev_arrange(*doc, self.file.as_ptr(), self.file.len(), needle.as_ptr(), needle.len(), by as u64, dir) };
         trapped()?;
         Ok(left as usize)
+    }
+
+    /// Where the row with the place `source` is among the first `shown` that are listed, which have to be in the order of the file.
+    pub fn listed(&self, source: u64, shown: usize) -> Option<usize> {
+        let at = |i: usize| self.whole_rows(i, 1).ok()?.first().map(|r| r.source);
+        let (mut from, mut to) = (0, shown);
+        while from < to {
+            let middle = from + (to - from) / 2;
+            if at(middle)? < source { from = middle + 1 } else { to = middle }
+        }
+        (from < shown && at(from)? == source).then_some(from)
     }
 
     pub fn set_header(&self, on: bool) -> Result<(), String> {
@@ -484,6 +496,15 @@ pub fn unpack(file: &[u8], zip: bool, m: &Member, out: &mut impl Write) -> Resul
         out.write_all(part).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The first bytes of what a gzip or zstd file holds, up to `most`. Nothing for other files.
+pub fn unpack_start(file: &[u8], most: usize) -> Result<Vec<u8>, String> {
+    let mut out = vec![0; most];
+    let made = unsafe { ev_unpack_start(file.as_ptr(), file.len(), out.as_mut_ptr(), most) } as usize;
+    trapped()?;
+    out.truncate(made);
+    Ok(out)
 }
 
 pub struct OfficePage {

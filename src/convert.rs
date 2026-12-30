@@ -8,7 +8,7 @@ pub mod dialog;
 mod film;
 pub mod native;
 mod pack;
-mod page;
+pub mod page;
 pub mod paper;
 mod table;
 pub mod tree;

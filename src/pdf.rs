@@ -8,6 +8,7 @@ use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, el};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::pane::{Pane, PaneId};
+use crate::search::{Place, Seek};
 use crate::system::{NAME, holder};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source};
@@ -35,6 +36,7 @@ unsafe extern "C" {
     fn pdf_shown(pdf: *mut c_void, on: bool, dark: bool);
     fn pdf_command(pdf: *mut c_void, key: c_char);
     fn pdf_find(pdf: *mut c_void, text: *const c_char);
+    fn pdf_want(pdf: *mut c_void, page: u32, skip: u32);
     fn pdf_step(pdf: *mut c_void, back: bool);
     fn pdf_go(pdf: *mut c_void, page: i32, zoom: f64);
     fn pdf_state(pdf: *mut c_void, out: *mut Now);
@@ -236,6 +238,12 @@ impl Body for Pages {
         self.needle = needle.trim().to_owned();
         if let (Some(v), Ok(text)) = (&self.view, CString::new(self.needle.as_str())) {
             unsafe { pdf_find(v.raw, text.as_ptr()) };
+        }
+    }
+
+    fn go_to(&mut self, to: &Seek) {
+        if let (Some(v), Place::Page(page)) = (&self.view, &to.place) {
+            unsafe { pdf_want(v.raw, *page, to.before) };
         }
     }
 

@@ -39,6 +39,7 @@ mod pdf;
 mod picture;
 mod preferences;
 mod repo;
+mod search;
 mod session;
 mod settings;
 mod side;
@@ -93,7 +94,8 @@ pub enum Done {
     Arranged {
         pane: PaneId,
         ticket: u64,
-        shown: Result<usize, String>,
+        /// How many rows are left, and where the one is that was wanted.
+        shown: Result<(usize, Option<usize>), String>,
     },
     Listed {
         win: WinId,
@@ -155,6 +157,8 @@ pub enum Done {
     },
     /// A file of an archive.
     Unpacked(archive::Opened),
+    /// The same for a result of a search.
+    UnpackedFound(search::Unpacked),
 }
 
 /// What can be dragged onto the panels and the tabs.
@@ -382,7 +386,7 @@ impl State {
         }
     }
 
-    fn passing_tab(&self, w: WinId) -> Option<TabId> {
+    pub fn passing_tab(&self, w: WinId) -> Option<TabId> {
         self.win(w).tabs.iter().find(|t| t.passing).map(|t| t.id)
     }
 
@@ -397,7 +401,7 @@ impl State {
     }
 
     /// Goes to the tab of this window that has a file, or the grid of a folder.
-    fn show_here(&mut self, w: WinId, path: &Path, dir: bool) -> bool {
+    pub fn show_here(&mut self, w: WinId, path: &Path, dir: bool) -> bool {
         let suits = |id: &&PaneId| {
             let is = |p: &Pane| p.with.is_none() && p.path().is_some_and(|x| x == path) && (!dir || p.viewer() == Some(Viewer::Folder));
             self.pane(**id).is_some_and(is)
@@ -413,6 +417,12 @@ impl State {
 
     /// Opens something in a tab: `tab`, the empty one in front, or a new one.
     pub fn show_in(&mut self, w: WinId, path: &Path, viewer: Option<Viewer>, tab: Option<TabId>, passing: bool) {
+        let id = self.pane_in(w, tab, passing);
+        self.load_as(id, path, 0, viewer);
+    }
+
+    /// The panel for something new, in one of those tabs.
+    pub fn pane_in(&mut self, w: WinId, tab: Option<TabId>, passing: bool) -> PaneId {
         match tab {
             Some(tab) => self.win_mut(w).go(tab),
             None if self.pane(self.focused(w)).is_some() => _ = self.win_mut(w).add_tab(),
@@ -425,7 +435,7 @@ impl State {
         if let Some(t) = self.win_mut(w).tab_mut() {
             t.passing = passing;
         }
-        self.load_as(self.focused(w), path, 0, viewer);
+        self.focused(w)
     }
 
     /// The tab in front stays when another file is picked.
@@ -607,7 +617,11 @@ impl State {
             return;
         }
         let ticket = pane.next_ticket();
-        self.work(move || Done::Arranged { pane: id, ticket, shown: doc.arrange(&needle, sort) });
+        let wanted = pane.wanted.take();
+        self.work(move || {
+            let shown = doc.arrange(&needle, sort).map(|n| (n, wanted.and_then(|w| doc.listed(w, n))));
+            Done::Arranged { pane: id, ticket, shown }
+        });
     }
 
     /// A header click: up, then down, then back to the file's order.
@@ -643,10 +657,13 @@ impl State {
                 let Some(pane) = self.pane_mut(pane).filter(|p| p.ticket == ticket) else { return };
                 pane.arranging = false;
                 match (shown, &mut pane.open) {
-                    (Ok(n), Some(open)) => {
+                    (Ok((n, at)), Some(open)) => {
                         open.relist(n);
                         pane.table.reset_selection();
                         pane.picked = None;
+                        if let Some(at) = at {
+                            pane.show_row(at);
+                        }
                     }
                     (Err(e), _) => pane.error = Some(e),
                     _ => {}
@@ -680,6 +697,7 @@ impl State {
             Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
             Done::Saved { pane, result } => self.saved(pane, result),
             Done::Unpacked(done) => archive::opened(self, done),
+            Done::UnpackedFound(done) => self.unpacked_found(done),
             Done::OpenedIn { pane, result } => openin::opened(self, pane, result),
             Done::Defaults { now, icons } => {
                 self.defaults = Some(now);
@@ -717,7 +735,7 @@ impl State {
                 return;
             }
         };
-        if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare) {
+        if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare | Viewer::Search) {
             self.note_recent(&path);
         }
         let Some(pane) = self.pane_mut(id) else { return };
@@ -777,6 +795,9 @@ impl State {
         pane.applied.clear();
         pane.sort = Sort::None;
         pane.picked = None;
+        if let Some(seek) = pane.seek.take().filter(|s| pane.path() == Some(&s.path)) {
+            self.seek(id, seek);
+        }
     }
 
     /// Puts a file that has changed in place of what was in it before.
@@ -1272,6 +1293,9 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == search::COMMAND) {
+        std::process::exit(search::command::run(&rest()));
     }
     if env::args_os().nth(1).is_some_and(|a| a == convert::COMMAND) {
         std::process::exit(convert::command(&rest()));

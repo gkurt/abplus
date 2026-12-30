@@ -203,6 +203,9 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
         out = out.child(el().key(format!("scroll-{ticket}")).size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
             let Some(p) = s.pane_mut(id) else { return };
             p.scroll_to = None;
+            if let (Some(Viewer::Table), Some(row)) = (p.viewer(), p.picked) {
+                return p.table.reveal(row.to_string(), tx);
+            }
             let list = if p.viewer() == Some(Viewer::Edit) { format!("editor-{id}/scroll") } else { format!("lines-{id}") };
             tx.scroll_to_instant(list, 0.0, y);
         }));
@@ -393,7 +396,7 @@ pub fn actions(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, l
                 .key("edit"),
         );
     }
-    if width >= NARROW && !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare) {
+    if width >= NARROW && !matches!(o.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare | Viewer::Search) {
         out.push(
             button(&CONVERT, "Convert", keys::CONVERT).on_press(move |s: &mut State, tx: &mut Tx| s.convert_open(w, tx)).build(k).key("convert"),
         );
@@ -526,7 +529,7 @@ fn facts(p: &Pane) -> Option<[Vec<String>; 2]> {
         left.push(o.info.format.clone());
         return Some([left, right]);
     }
-    if o.viewer == Viewer::Folder {
+    if matches!(o.viewer, Viewer::Folder | Viewer::Search) {
         return Some([left, right]);
     }
     if has_lines(o) {

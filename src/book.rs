@@ -14,6 +14,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Scroll
 
 use crate::State;
 use crate::pane::{Pane, PaneId};
+use crate::search::{Place, Seek};
 use crate::settings::side_file;
 use crate::view::{count, message};
 use crate::viewer::{Body, Make, Source};
@@ -78,6 +79,8 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             side: None,
             needle: String::new(),
             back: false,
+            skip: 0,
+            wanted: None,
             on_screen: true,
             dressed: Cell::new(None),
             width: Cell::new(800.0),
@@ -120,6 +123,10 @@ struct Book {
     needle: String,
     /// The search goes backwards into the chapter that is loading.
     back: bool,
+    /// Matches to pass over in the next search.
+    skip: u32,
+    /// The chapter that a search in files leads to. A page that still loads can't open another one.
+    wanted: Option<usize>,
     on_screen: bool,
     /// The theme that the page was last told. `None` while it loads.
     dressed: Cell<Option<bool>>,
@@ -214,6 +221,12 @@ impl Book {
             }
             None => self.run(&format!("ab.find({:?},{back})", self.needle)),
         }
+    }
+
+    /// Searches the chapter that has loaded.
+    fn mark(&mut self) {
+        let (back, skip) = (std::mem::take(&mut self.back), std::mem::take(&mut self.skip));
+        self.run(&format!("ab.find({:?},{back},{skip})", self.needle));
     }
 
     fn side_shown(&self) -> bool {
@@ -344,6 +357,19 @@ impl Body for Book {
         self.find(false, true);
     }
 
+    fn go_to(&mut self, to: &Seek) {
+        let Place::Chapter { index, .. } = to.place else { return };
+        let Some(url) = self.chapters.get(index).map(|c| c.url.clone()) else { return };
+        (self.skip, self.start) = (to.before, None);
+        if index != self.chapter() || self.now.loading {
+            self.wanted = Some(index);
+            return self.open(&url);
+        }
+        // The same text again would go to its next match.
+        self.run("ab.find('',false)");
+        self.mark();
+    }
+
     fn on_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
         let name = match &ev.key {
             Key::Command('=' | '+') => {
@@ -392,14 +418,16 @@ impl Body for Book {
                 self.keep();
             }
         }
-        if loaded {
+        let elsewhere = self.wanted.take_if(|_| loaded).filter(|i| *i != self.chapter());
+        if let Some(chapter) = elsewhere {
+            self.open(&self.chapters[chapter].url.clone());
+        } else if loaded {
             self.dressed.set(None);
             if let Some(at) = self.start.take() {
                 self.run(&format!("ab.place({})", at as f32 / 999.0));
             }
             if !self.needle.is_empty() {
-                let back = std::mem::take(&mut self.back);
-                self.run(&format!("ab.find({:?},{back})", self.needle));
+                self.mark();
             }
         }
         changed

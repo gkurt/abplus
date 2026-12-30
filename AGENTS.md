@@ -50,6 +50,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `film.rs` is sound and video, `webp.rs` and `pack.rs` are writers of our own, and `src/convert.m` is what macOS writes.
 - `src/compare.rs`: two files or folders beside each other. `src/compare/diff.rs` finds what differs, on a worker, and
   `src/compare/folders.rs` does for folders: names and sizes first, and then it reads files of the same size while the list shows.
+- `src/search.rs`: "Search in Files", its page and how a result opens. `src/search/`: `run.rs` goes through a folder on several threads,
+  `read.rs` gets the text of each format with its places, `matcher.rs` finds in it, `ignore.rs` reads `.gitignore`, and `command.rs` is
+  `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
@@ -127,6 +130,10 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - Logs and Markdown are known by what is in them (`logs::suits`, `html::is_markdown`). Try a change on many real text files.
 - Rune's diff keeps room for three digits, so `narrow_numbers` in `compare.rs` narrows each row. It relies on the keys of Rune's elements.
 - Comparing folders opens only plain files, never follows links, and never reads a file that is only in iCloud, which would download it.
+- A search in files has the same rules, and leaves out folders that macOS asks about unless it starts in them (`guarded` in `run.rs`). Text
+  is read in blocks and never mapped. A format gets its `How` and its `Place` in `read.rs`, and its viewer goes there with `Body::go_to`.
+- `matcher.rs` takes the end of a line out of every regular expression. Without that `[^a]*` would read the whole block again from each line.
+- A viewer finds the match of a document by counting: `Hit::before` says how often the text comes before it in the page, slide or chapter.
 - `ABP_TRY=list cargo test --release -- --ignored --nocapture try_files` reads models, books and notebooks from a list of paths.
 - `core/ole.blood` reads the container that `.xls` and `.ppt` share. A stream's sectors can lead in circles and every count can be a
   lie, so loops end with the bytes, not with the count. `Placed` in `workbook.blood` holds cells by their place and limits the table.

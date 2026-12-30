@@ -11,7 +11,7 @@ use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, folder, git, html, logs, media, model, office, picture, system};
+use crate::{archive, edit, folder, git, html, logs, media, model, office, picture, search, system};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -90,6 +90,9 @@ fn read(
     missing: &mut Option<&'static str>,
 ) -> Result<Loaded, String> {
     if path.is_dir() {
+        if want == Some(Viewer::Search) {
+            return search::load(path);
+        }
         if want != Some(Viewer::Repo) {
             return folder::load(path);
         }

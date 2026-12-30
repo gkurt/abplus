@@ -20,6 +20,7 @@ use rune_kit::{IconButton, Kit};
 use crate::State;
 use crate::edit::text::Editor;
 use crate::pane::{Pane, PaneId, next_version};
+use crate::search::Seek;
 use crate::view::{count, keep_scroll, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 use fold::{Fold, folds};
@@ -115,6 +116,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             at: 0,
             search: 0,
             searching: false,
+            wanted: None,
             kept: None,
             go: None,
             send,
@@ -200,6 +202,8 @@ pub struct Code {
     at: usize,
     search: u64,
     searching: bool,
+    /// The line that a search in files leads to.
+    wanted: Option<u32>,
     /// The match that was in use before the file changed.
     kept: Option<usize>,
     /// The number of a request to scroll to the match in use.
@@ -290,8 +294,20 @@ impl Code {
         // After a change on disk the reader stays where they are.
         match self.kept.take() {
             Some(at) => self.at = at.min(self.matches.len().saturating_sub(1)),
-            None => self.show_match(),
+            None => self.reach(),
         }
+    }
+
+    /// Goes to the wanted line, or to the first match.
+    fn reach(&mut self) {
+        if let Some(line) = self.wanted.take().filter(|l| (*l as usize) < self.text.count()) {
+            let start = self.text.range(line as usize).start as u32;
+            self.at = self.matches.partition_point(|m| m.0 < start);
+            if self.at == self.matches.len() {
+                self.at = 0;
+            }
+        }
+        self.show_match();
     }
 
     fn step(&mut self, by: isize) -> bool {
@@ -553,6 +569,13 @@ impl Body for Code {
         });
     }
 
+    fn go_to(&mut self, to: &Seek) {
+        self.wanted = to.line();
+        if !self.searching {
+            self.reach();
+        }
+    }
+
     fn resume(&mut self, old: &mut dyn Any) {
         if let Some(editor) = old.downcast_ref::<Editor>() {
             self.closed = editor.closed().clone();
@@ -694,6 +717,7 @@ mod tests {
             at: 0,
             search: 0,
             searching: false,
+            wanted: None,
             kept: None,
             go: None,
             waker: Arc::new(|| {}),

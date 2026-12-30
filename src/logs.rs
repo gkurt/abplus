@@ -22,6 +22,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, Kit};
 use crate::core::Doc;
 use crate::data::fold_buttons;
 use crate::pane::{Pane, PaneId, next_version};
+use crate::search::Seek;
 use crate::view::{count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::{State, code, data, links};
@@ -1037,6 +1038,15 @@ impl Body for Logs {
             _ => return false,
         }
         true
+    }
+
+    fn go_to(&mut self, to: &Seek) {
+        let Some(line) = to.line() else { return };
+        // Of the lines of an entry only the first has a number, and that counts from 1.
+        self.picked = self.log.entries.partition_point(|e| e.number <= line + 1).checked_sub(1).map(|i| i as u32);
+        self.open.extend(self.picked.filter(|e| self.log.entries[*e as usize].number <= line));
+        self.follow = false;
+        self.go = Some(next_version());
     }
 
     fn poll(&mut self) -> bool {

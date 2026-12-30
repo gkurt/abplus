@@ -48,6 +48,8 @@ static const NSUInteger MOST = 5000;
     NSMutableArray<PDFSelection *> *matches;
     NSInteger at;
     BOOL searching;
+    /// The page to find the first match on, from 1, and how many matches there to pass over. 0 for any page.
+    NSUInteger wanted, skipped;
     Wake wake;
     void *context;
 }
@@ -68,11 +70,20 @@ static const NSUInteger MOST = 5000;
     if (matches.count >= MOST) return [document cancelFindString];
     match.color = NSColor.systemYellowColor;
     [matches addObject:match];
-    if (matches.count == 1) [self show:0];
+    if (!wanted) {
+        if (matches.count == 1) [self show:0];
+        return;
+    }
+    NSUInteger page = match.pages.count ? [document indexForPage:match.pages.firstObject] + 1 : 0;
+    if (page < wanted || (page == wanted && skipped && skipped--)) return;
+    wanted = 0;
+    [self show:(NSInteger)matches.count - 1];
 }
 
 - (void)documentDidEndDocumentFind:(NSNotification *)notification {
     searching = NO;
+    if (wanted && matches.count) [self show:0];
+    wanted = 0;
     view.highlightedSelections = matches.count ? matches : nil;
     [self changed];
 }
@@ -156,7 +167,16 @@ void pdf_find(void *pdf, const char *text) {
     [p->view clearSelection];
     NSString *what = @(text) ?: @"";
     p->searching = what.length > 0;
+    p->wanted = 0;
     if (what.length) [p->document beginFindString:what withOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
+}
+
+/// Goes to a page, and the search that has just begun to a match on it.
+void pdf_want(void *pdf, uint32_t page, uint32_t skip) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    if (page > 0 && page <= p->document.pageCount) [p->view goToPage:[p->document pageAtIndex:page - 1]];
+    p->wanted = page;
+    p->skipped = skip;
 }
 
 /// Goes to the next match, or the one before.
