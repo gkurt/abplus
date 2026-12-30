@@ -31,7 +31,7 @@ of these. Tables, data, logs, code, Markdown, archives, pictures, video and soun
 
 - **Video and sound** play on Linux through GStreamer, in the packages `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
   `gstreamer1.0-libav` on Debian and Ubuntu. When a codec needs another package, a message names both. On Windows Media Foundation plays
-  them, and sound shows without its waveform. Converting them needs `ffmpeg`.
+  them, and sound shows without its waveform. Converting them needs `ffmpeg`, and only types that it has an encoder for are offered.
 - **Pictures** are read and written by AB+ itself. HEIC and AVIF need `libheif` on Linux, in the packages `libheif1`, `libheif-plugin-libde265`
   and `libheif-plugin-dav1d`, and `libheif-plugin-x265` and `libheif-plugin-aomenc` to write them. They don't open on Windows. JPEG 2000
   is read but not written.

@@ -1254,7 +1254,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn a_page_becomes_a_word_document_and_a_book() {
         let d = sample();
         let word = crate::core::Office::read(&d.word().unwrap(), "a.docx").unwrap();

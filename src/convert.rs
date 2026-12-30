@@ -395,7 +395,7 @@ impl Source {
         match self.class {
             Class::Picture | Class::Svg => picture::WORKS && if id == "pdf" { pdf::WORKS } else { picture::writes(id) },
             Class::Pdf => pdf::WORKS && (id != "docx" || office::WORKS),
-            Class::Film | Class::Sound => system::IS_MACOS || film::ffmpeg().is_some(),
+            Class::Film | Class::Sound => film::writes(id),
             Class::Model => model::WORKS,
             Class::Font => font::WORKS,
             Class::Web if self.ending == "webarchive" => web::WORKS,
@@ -1215,7 +1215,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures, videos and sound")]
     fn a_stopped_conversion_leaves_nothing() {
         let f = folder();
         let work = Work::default();
@@ -1227,7 +1226,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_get_smaller_and_lose_their_details() {
         let f = folder();
         let o = Options { side: Some(80), bare: true, ..Options::default() };

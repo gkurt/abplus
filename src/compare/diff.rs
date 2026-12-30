@@ -815,7 +815,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_are_compared_by_their_pixels() {
         let shot = |size: [u32; 2], at: usize| {
             let mut rgba = [10, 20, 30, 255].repeat((size[0] * size[1]) as usize);

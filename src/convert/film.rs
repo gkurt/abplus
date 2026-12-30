@@ -16,6 +16,28 @@ pub fn ffmpeg() -> Option<&'static Path> {
     FOUND.get_or_init(|| system::tool("ffmpeg")).as_deref()
 }
 
+/// Whether this type can be made from a film or sound here. Outside macOS all of it goes through ffmpeg, which can lack an encoder.
+pub fn writes(id: &str) -> bool {
+    static ENCODERS: OnceLock<String> = OnceLock::new();
+    if IS_MACOS {
+        return true;
+    }
+    let Some(ffmpeg) = ffmpeg() else { return false };
+    let all = ENCODERS.get_or_init(|| {
+        let done = Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output();
+        done.map(|d| String::from_utf8_lossy(&d.stdout).into_owned()).unwrap_or_default()
+    });
+    let has = |name: &str| all.split_whitespace().any(|w| w == name);
+    match id {
+        "mp4" | "mov" => has("libx264") && has("aac"),
+        "hevc" => has("libx265") && has("aac"),
+        "webm" => has("libvpx-vp9") && has("libopus"),
+        "opus" => has("libopus"),
+        "mp3" => has("libmp3lame"),
+        _ => true,
+    }
+}
+
 /// Writes the frames of a Matroska or AVI file as an MP4 file, untouched.
 fn repacked(s: &Source, folder: &Path, work: &Work) -> Result<Option<PathBuf>, String> {
     let file = s.doc.file();
@@ -44,7 +66,7 @@ fn repacked(s: &Source, folder: &Path, work: &Work) -> Result<Option<PathBuf>, S
 
 pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, String> {
     let id = to.format.id;
-    if matches!(id, "mp3" | "opus" | "mkv" | "webm") {
+    if !IS_MACOS || matches!(id, "mp3" | "opus" | "mkv" | "webm") {
         return with_ffmpeg(s, to, o, work);
     }
     let here = || -> Result<String, String> {
@@ -97,6 +119,7 @@ fn encoder(hevc: bool, quality: f64) -> Vec<String> {
 }
 
 fn with_ffmpeg(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, String> {
+    work.check()?;
     let id = to.format.id;
     let path = |p: &Path| {
         let mut out = std::ffi::OsString::from("file:");
