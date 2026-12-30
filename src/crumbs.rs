@@ -87,7 +87,7 @@ pub fn before(parts: &[Part], room: f32, font: TextStyle, look: Look, go: &Go, d
     out
 }
 
-fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, go: Go, head: PathBuf) -> El {
+pub fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, go: Go, head: PathBuf) -> El {
     let ink = if hidden { look.muted.alpha(0.6) } else { look.muted };
     row()
         .h(HEIGHT)
@@ -103,7 +103,7 @@ fn crumb(name: &str, path: PathBuf, hidden: bool, font: TextStyle, look: Look, g
         .on_press(move |s: &mut State, tx: &mut Tx| go(s, &path, &head, tx))
 }
 
-fn arrow(look: Look) -> El {
+pub fn arrow(look: Look) -> El {
     icon(&icons::CHEVRON, ARROW).color(look.muted.alpha(0.7)).icon_rotation(-std::f32::consts::FRAC_PI_2).shrink_by(0.0).a11y_hidden()
 }
 

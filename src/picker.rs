@@ -16,8 +16,8 @@ use rune_kit::{Button, ButtonVariant, Kit, Switch};
 
 use crate::files::id;
 use crate::load::file_name;
-use crate::pane::Pane;
-use crate::preferences::{heading, line};
+use crate::pane::{Pane, PaneId};
+use crate::preferences::{Page, card, heading, line};
 use crate::repo::act::short_path;
 use crate::system::open_address;
 use crate::window::{Place, SIZE, WinId};
@@ -333,7 +333,7 @@ pub fn strip(s: &State, w: WinId, k: &Kit) -> Option<El> {
 }
 
 /// The part of the settings.
-pub fn section(s: &State, w: WinId, k: &Kit) -> El {
+pub fn section(s: &State, w: WinId, id: PaneId, k: &Kit) -> El {
     let small = |what: &str| text(what.to_owned()).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full();
     let mark = row()
         .key("experimental")
@@ -365,9 +365,13 @@ pub fn section(s: &State, w: WinId, k: &Kit) -> El {
     let limits = "For opening, it chooses one file or folder. For several files, press “Use the normal dialog”. An app doesn't say which files it wants, so the dialog can take one that the app can't open. For saving, it takes the dialog to a folder, \
                   and you give the name and save in the dialog. Some apps have dialogs of their own, which stay as they are.";
     let out = out.child(permission(s, w, k)).child(small(limits).key("dialogs-limits"));
-    if s.settings.own_dialogs.is_empty() {
-        return out;
-    }
+    let names: Vec<&str> = s.settings.own_dialogs.iter().map(|l| &*l.name).collect();
+    if names.is_empty() { out } else { out.child(card(id, Page::Dialogs, names.join(", "), k)) }
+}
+
+/// The page with the apps that keep the normal dialog.
+pub fn left_out(s: &State, k: &Kit) -> El {
+    let none = s.settings.own_dialogs.is_empty().then(|| text("No app is in this list.").font(k.ty.text_small).color(k.c.text_muted));
     let left = s.settings.own_dialogs.iter().map(|l| {
         let bundle = l.bundle.clone();
         let again = Button::new("Use AB+").on_press(move |s: &mut State| {
@@ -378,8 +382,7 @@ pub fn section(s: &State, w: WinId, k: &Kit) -> El {
         let name = text(l.name.clone()).font(k.ty.text_small).color(k.c.text_base).grow(1.0).min_w(0.0).truncate();
         row().key(format!("left-{}", l.bundle)).w_full().h(32.0).gap(8.0).center_y().child(name).child(again.build(k).key("again"))
     });
-    let name = text("Apps that keep the normal dialog").font(k.ty.text_small_medium).color(k.c.text_base);
-    out.child(col().key("dialogs-left").w_full().gap(4.0).child(name).children(left))
+    col().key("dialogs-left").w_full().gap(4.0).children(none).children(left)
 }
 
 fn permission(s: &State, w: WinId, k: &Kit) -> El {

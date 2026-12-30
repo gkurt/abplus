@@ -79,6 +79,7 @@ use crate::edit::Then;
 use crate::edit::rich::Rich;
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Past, next_version};
+use crate::preferences::Page;
 use crate::settings::{Defaults, Settings};
 use crate::viewer::{Body, Viewer};
 use crate::window::{TabId, Win, WinId};
@@ -993,6 +994,12 @@ impl State {
         }
     }
 
+    pub fn show_settings_page(&mut self, id: PaneId, page: Page) {
+        if let Some(p) = self.pane_mut(id) {
+            p.page = page;
+        }
+    }
+
     pub fn has_settings(&self) -> bool {
         self.panes.iter().any(|p| p.settings)
     }
@@ -1161,6 +1168,9 @@ impl State {
 
     /// Shows what a panel had before.
     pub fn back(&mut self, id: PaneId) {
+        if self.pane(id).is_some_and(|p| p.above().is_some()) {
+            return self.show_settings_page(id, Page::Main);
+        }
         self.travel(id, |p| (&mut p.history, &mut p.ahead));
     }
 
@@ -1305,6 +1315,7 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(p) = s.pane_mut(focus) else { return picker::on_key(s, w, ev) };
     match &ev.key {
         Key::Escape if p.is_finding() => s.stop_finding(focus, tx),
+        Key::Escape if p.above().is_some() => s.back(focus),
         Key::Escape if p.picked.is_some() => {
             p.picked = None;
             p.table.reset_selection();

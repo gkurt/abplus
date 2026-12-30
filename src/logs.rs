@@ -5,6 +5,7 @@ pub mod parse;
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -15,7 +16,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use rune::{Align, Color, ColorSpan, El, Icon, Key, KeyEvent, ScrollSpec, Tx, Waker, col, el, row, text};
+use rune::text::measure;
+use rune::{Align, Color, ColorSpan, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, Waker, col, el, row, text};
 use rune_kit::syntax::Syntax;
 use rune_kit::{Button, ButtonVariant, IconButton, Kit};
 
@@ -39,6 +41,8 @@ const OPEN: usize = 60_000;
 /// Bars in the chart.
 const BARS: usize = 120;
 const CHART: f32 = 40.0;
+/// Room below them for the range in view.
+const STRIP: f32 = 6.0;
 const LEVELS: [(Level, &str, &str); 6] = [
     (Level::Error, "Errors", "ERROR"),
     (Level::Warn, "Warnings", "WARN"),
@@ -145,6 +149,11 @@ impl Chart {
     /// The time where a bar starts.
     fn start(&self, i: usize) -> i64 {
         self.from + ((self.to - self.from + 1) as i128 * i as i128 / BARS as i128) as i64
+    }
+
+    /// How far along the chart a time is, from 0 to 1.
+    fn place(&self, at: i64) -> f32 {
+        ((at - self.from) as f64 / (self.to - self.from + 1) as f64).clamp(0.0, 1.0) as f32
     }
 
     fn label(&self, at: i64) -> String {
@@ -285,6 +294,11 @@ struct Logs {
     widest: usize,
     latest: Arc<AtomicU64>,
     waiting: bool,
+    /// How wide the rows are, and what a message has of that, with its font.
+    wide: f32,
+    room: Cell<(f32, Option<TextStyle>)>,
+    /// The rows in view.
+    seen: Range<usize>,
     send: Sender<Found>,
     receive: Receiver<Found>,
     waker: Waker,
@@ -546,6 +560,9 @@ impl Logs {
             widest,
             latest: Arc::default(),
             waiting: false,
+            wide: 0.0,
+            room: Cell::default(),
+            seen: 0..0,
             send,
             receive,
             waker,
@@ -609,13 +626,33 @@ impl Logs {
 
     fn toggle(&mut self, entry: u32) {
         self.picked = Some(entry);
-        if !self.open.remove(&entry) {
+        if !self.open.remove(&entry) && self.has_more(entry) {
             self.open.insert(entry);
         }
         self.version = next_version();
     }
 
-    /// Only entries with more than their row says, or a large log would take long to lay out.
+    /// Whether an entry says more than its row: other lines, fields of JSON, or words that there is no room for.
+    fn has_more(&self, entry: u32) -> bool {
+        let Some(e) = self.log.entries.get(entry as usize) else { return false };
+        if e.end > e.line {
+            return true;
+        }
+        let line = self.log.part(e.start, e.line);
+        let said = said(line, ON_ROW);
+        let main = json(line).filter(|_| !said.fields.is_empty()).map_or(0, |fields| {
+            let h = head(line);
+            let main = named(line, &fields, &parse::MESSAGE);
+            fields.iter().filter(|f| f.value == h.time || f.value == h.word || main == Some(*f)).count()
+        });
+        if said.fields.len() > main || said.message.ends_with('…') {
+            return true;
+        }
+        let (room, font) = self.room.get();
+        font.is_some_and(|font| measure(&said.message, &[], font, None).0 > room)
+    }
+
+    /// Only entries with more lines than their row, or a large log would take long to lay out.
     fn open_all(&mut self, on: bool) {
         let more = |i: &u32| self.log.entries[*i as usize].end > self.log.entries[*i as usize].line;
         self.open = if on { (0..self.len()).filter_map(|i| self.entry(i)).filter(more).take(20_000).collect() } else { BTreeSet::new() };
@@ -741,10 +778,11 @@ impl Logs {
             out = out.fill(k.alpha(k.c.text_accent, 0.14));
         }
         out = out.child(top);
-        if open {
+        if open && (more > 0 || !said.fields.is_empty()) {
             out = out.child(self.rest(&e, &said, look));
         }
-        out.role("button").expanded(open).focusable(false).on_press(move |s: &mut State| on(s, id, |l| l.toggle(n)))
+        out = if open || self.has_more(n) { out.role("button").expanded(open) } else { out.role("row") };
+        out.focusable(false).on_press(move |s: &mut State| on(s, id, |l| l.toggle(n)))
     }
 
     /// The other lines of an open entry, and its fields one under the other.
@@ -843,6 +881,43 @@ impl Logs {
         )
     }
 
+    /// The time of an entry, or of the last one before it that has one.
+    fn time_at(&self, entry: u32) -> Option<i64> {
+        self.log.entries.get(..=entry as usize)?.iter().rev().take(1000).find_map(|e| e.at)
+    }
+
+    /// From when to when the rows in view are.
+    fn in_view(&self) -> Option<(i64, i64)> {
+        let mut times = self.seen.clone().filter_map(|i| self.entry(i).and_then(|e| self.time_at(e)));
+        let first = times.next()?;
+        // Not every log is in order.
+        Some(times.fold((first, first), |(a, b), at| (a.min(at), b.max(at))))
+    }
+
+    /// The range in view, which goes behind the bars, and the picked entry, which goes over them.
+    fn marks(&self, c: &Chart, k: &Kit) -> (Option<El>, Option<El>) {
+        // The chart is as wide as the rows, without the space at its sides.
+        let wide = self.wide - 24.0;
+        if wide <= 0.0 {
+            return (None, None);
+        }
+        let band = self.in_view().map(|(from, to)| {
+            const LEAST: f32 = 6.0;
+            let (a, b) = (c.place(from) * wide, c.place(to) * wide);
+            let long = (b - a).max(LEAST);
+            let at = ((a + b - long) / 2.0).clamp(0.0, wide - long);
+            // Bars can hide all of it, so it goes on below them.
+            let strip = el().absolute(0.0, CHART + STRIP - 3.0).size(long, 3.0).radius(1.5).fill(k.c.text_accent.alpha(0.75));
+            let band = el().key("in-view").absolute(at, 0.0).size(long, CHART + STRIP).radius(3.0).fill(k.c.text_base.alpha(0.10));
+            band.child(strip).inert().a11y_hidden()
+        });
+        let line = self.picked.and_then(|e| self.time_at(e)).map(|at| {
+            let at = (c.place(at) * wide - 1.0).clamp(0.0, wide - 2.0);
+            el().key("picked").absolute(at, 0.0).size(2.0, CHART).radius(1.0).fill(k.c.text_accent).inert().a11y_hidden()
+        });
+        (band, line)
+    }
+
     fn chart(&self, id: PaneId, c: &Chart, k: &Kit) -> El {
         let mut bars = row().key("bars").w_full().h(CHART).gap(1.0).items_end();
         let colours = [level_ink(Level::Error, k), level_ink(Level::Warn, k), k.c.text_muted.alpha(0.45)];
@@ -878,6 +953,7 @@ impl Logs {
             }
             bars = bars.child(bar);
         }
+        let (band, line) = self.marks(c, k);
         let label = |at: i64| text(c.label(at)).font(k.ty.text_xsmall).color(k.c.text_muted);
         col()
             .key("chart")
@@ -887,7 +963,7 @@ impl Logs {
             .pb(6.0)
             .gap(2.0)
             .fill(k.c.page)
-            .child(bars)
+            .child(el().key("marked-bars").w_full().h(CHART + STRIP).children(band).child(bars).children(line))
             .child(row().w_full().child(label(c.from)).child(el().grow(1.0)).child(label(c.to)))
     }
 
@@ -929,10 +1005,20 @@ impl Body for Logs {
             gutter: thousands(self.log.lines).len().max(2) as f32 * 7.3,
             time: self.widest as f32 * 7.3 + 8.0,
         };
+        // What is left for the message on a row, after the spaces, the number, the time and the level.
+        let time = if self.widest > 0 { look.time + 10.0 } else { 0.0 };
+        self.room.set((self.wide - 20.0 - look.gutter - 10.0 - time - 50.0, (self.wide > 0.0).then_some(k.ty.mono)));
         let list = col()
             .key("rows")
             .w_full()
             .py(4.0)
+            .on_layout(move |s: &mut State, r| {
+                on(s, id, |l| {
+                    if l.wide != r[2] {
+                        (l.wide, l.version) = (r[2], next_version());
+                    }
+                })
+            })
             .selection_group(true)
             .virtual_rows(
                 self.len(),
@@ -941,6 +1027,14 @@ impl Body for Logs {
                 move |s: &State, i| s.body::<Logs>(id).map_or_else(el, |l| l.row(id, i, &look)),
             )
             .virtual_rows_version(self.version)
+            .on_visible_rows(move |s: &mut State, rows| {
+                let mut new = false;
+                on(s, id, |l| {
+                    new = l.seen != rows;
+                    l.seen = rows;
+                });
+                new
+            })
             .virtual_document_copy(self.version, self.copier());
         out = out.child(
             col()
@@ -1136,6 +1230,48 @@ mod tests {
         l.follow = true;
         new.resume(&mut l);
         assert!(new.follow && new.open.contains(&1) && new.picked == Some(1));
+    }
+
+    #[test]
+    fn the_chart_knows_what_is_in_view() {
+        let mut l = Logs::new(log(APP), Arc::new(|| {}));
+        let at = |l: &Logs, i: usize| l.log.entries[i].at.unwrap();
+        assert_eq!(l.in_view(), None);
+        l.seen = 1..3;
+        assert_eq!(l.in_view(), Some((at(&l, 1), at(&l, 2))));
+        // Filtered rows have the times of their own entries.
+        l.toggle_level(Level::Warn);
+        l.seen = 0..1;
+        assert_eq!(l.in_view(), Some((at(&l, 2), at(&l, 2))));
+        // After the rows got fewer, the old range can be past the end.
+        l.seen = 5..9;
+        assert_eq!(l.in_view(), None);
+        let c = l.log.chart.as_ref().unwrap();
+        assert!(c.place(c.from) == 0.0 && c.place(c.to) > 0.99 && c.place(c.to + 9_999_999) == 1.0);
+    }
+
+    #[test]
+    fn only_an_entry_with_more_to_show_opens() {
+        let long = "word ".repeat(300);
+        let json = r#"{"time":"2026-12-29T14:32:00Z","level":"info","msg":"short"}"#;
+        let more = r#"{"time":"2026-12-29T14:32:00Z","level":"info","msg":"short","port":80}"#;
+        let one = "2026-12-29 14:32:00 INFO ";
+        let mut l = Logs::new(log(&format!("{one}short\n{one}first\n  second\n{one}{long}\n")), Arc::new(|| {}));
+        assert_eq!((0..3).map(|i| l.has_more(i)).collect::<Vec<_>>(), [false, true, true]);
+        l.toggle(0);
+        assert!(l.open.is_empty() && l.picked == Some(0), "it is only selected");
+        l.toggle(1);
+        assert!(l.open.contains(&1));
+        l.toggle(1);
+        assert!(l.open.is_empty());
+        // The room on the row counts too.
+        let font = Kit::neutral(false).ty.mono;
+        l.room.set((20.0, Some(font)));
+        assert!(l.has_more(0));
+        l.room.set((500.0, Some(font)));
+        assert!(!l.has_more(0));
+        let l = Logs::new(log(&format!("{json}\n{more}\n")), Arc::new(|| {}));
+        assert_eq!((l.has_more(0), l.has_more(1)), (false, true));
     }
 
     #[test]

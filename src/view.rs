@@ -182,7 +182,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
         out = out.children(fileops::doing(s, w, k));
     }
     let body = match &p.open {
-        None if p.settings => preferences::view(s, w, k),
+        None if p.settings => preferences::view(s, w, id, p.page, k),
         None if p.loading.is_some() => message("Opening…", k),
         None => message(
             &format!("Open a file from the side panel, or drop one here. {} finds a file by name.", if IS_MACOS { "Cmd-P" } else { "Ctrl+P" }),
@@ -232,7 +232,10 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     // They stay when there is nowhere to go, so that the path doesn't move. A narrow panel has no room for that.
-    let (back, ahead) = (p.history.last().map(|h| crumbs::place_name(&h.0)), p.ahead.last().map(|h| crumbs::place_name(&h.0)));
+    let (back, ahead) = (
+        p.above().map(str::to_owned).or_else(|| p.history.last().map(|h| crumbs::place_name(&h.0))),
+        p.ahead.last().map(|h| crumbs::place_name(&h.0)),
+    );
     let roomy = width >= 480.0 && !p.settings;
     if roomy || back.is_some() {
         bar = bar.child(side::back_button(back, k).shortcut(keys::BACK).on_press(move |s: &mut State| s.back(id)).build(k).key("back"));
@@ -455,6 +458,13 @@ pub fn actions(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, l
 /// The name of what a panel shows, after the folders that it is in.
 fn title(w: WinId, p: &Pane, name: String, ink: rune::Color, k: &Kit) -> El {
     let font = k.ty.text_small_medium;
+    if let Some(above) = p.above() {
+        let (id, look) = (p.id, side::Look::new(k));
+        let up: Go = Rc::new(move |s, _, _, _| s.back(id));
+        let first = crumbs::crumb(above, Default::default(), false, k.ty.text_small, look, up, Default::default()).key("above");
+        let last = text(p.page.name()).key("name").font(font).color(ink).min_w(0.0).truncate().pl(crumbs::PAD);
+        return row().key("path").w_full().min_w(0.0).center_y().child(first).child(crumbs::arrow(look)).child(last);
+    }
     let last = text(name.clone()).key("name").font(font).color(ink).min_w(0.0).truncate_middle();
     let Some(path) = p.path().filter(|x| p.with.is_none() && archive::origin(x).is_none()) else { return last.w_full() };
     let id = p.id;

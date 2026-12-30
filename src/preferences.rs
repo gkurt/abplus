@@ -7,28 +7,88 @@ use rune_kit::{Button, Kit, Switch};
 use std::path::PathBuf;
 
 use crate::keys::in_words;
+use crate::pane::PaneId;
 use crate::settings::{self, GROUPS, Group, all_extensions};
 use crate::system::{IS_MACOS, open_address};
 use crate::view::{Fades, notice};
 use crate::window::WinId;
-use crate::{State, access, demo, openin, picker, theme, update};
+use crate::{State, access, demo, icons, openin, picker, theme, update};
 
-pub fn view(s: &State, w: WinId, k: &Kit) -> El {
-    let page = col()
+/// A page of the settings. Long lists have their own, which a card on the main one opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    Main,
+    Defaults,
+    Dialogs,
+    Tips,
+}
+
+impl Page {
+    pub fn name(self) -> &'static str {
+        match self {
+            Page::Main => "Settings",
+            Page::Defaults => "Default apps",
+            Page::Dialogs => "Apps that keep the normal dialog",
+            Page::Tips => "Keys and tips",
+        }
+    }
+}
+
+pub fn view(s: &State, w: WinId, id: PaneId, page: Page, k: &Kit) -> El {
+    // Each page scrolls by itself, so that it starts at its top.
+    let scroll = format!("settings-{page:?}");
+    let page = match page {
+        Page::Main => main(s, w, id, k).key("main"),
+        Page::Defaults => defaults(s, k),
+        Page::Dialogs => picker::left_out(s, k),
+        Page::Tips => tips(k),
+    };
+    let inside = col().w_full().max_w(620.0).px(24.0).py(20.0).child(page);
+    col()
+        .key("settings-page")
         .w_full()
-        .max_w(620.0)
-        .px(24.0)
-        .py(20.0)
+        .grow(1.0)
+        .min_h(0.0)
+        .child(col().key(scroll).w_full().grow(1.0).min_h(0.0).scrolls().child(col().w_full().items_center().child(inside)))
+}
+
+/// Leads to another page of the settings.
+pub fn card(id: PaneId, page: Page, more: String, k: &Kit) -> El {
+    row()
+        .key(format!("open-{page:?}"))
+        .w_full()
+        .px(14.0)
+        .py(11.0)
+        .gap(10.0)
+        .center_y()
+        .radius(10.0)
+        .fill(k.c.page)
+        .border(1.0, k.c.border_muted)
+        .hover_fill(k.c.bg_base)
+        .role("button")
+        .label(format!("{}. {more}", page.name()))
+        .child(line(page.name(), &more, k))
+        .child(glyph(&icons::CHEVRON, 12.0).color(k.c.text_muted).icon_rotation(-std::f32::consts::FRAC_PI_2).shrink_by(0.0).a11y_hidden())
+        .on_press(move |s: &mut State| s.show_settings_page(id, page))
+}
+
+fn main(s: &State, w: WinId, id: PaneId, k: &Kit) -> El {
+    let mut lists = col().key("lists").w_full().gap(8.0);
+    if settings::SETS_DEFAULTS && !demo::is_on() {
+        lists = lists.child(card(id, Page::Defaults, defaults_state(s), k));
+    }
+    lists = lists.child(card(id, Page::Tips, "What single keys, the mouse and ⌥ do".into(), k));
+    col()
+        .w_full()
         .gap(28.0)
         .child(looks(s, k))
         .child(if IS_MACOS { mac(s, k) } else { tray(s, k) })
-        .children((picker::WORKS && !demo::is_on()).then(|| picker::section(s, w, k)))
+        .children((picker::WORKS && !demo::is_on()).then(|| picker::section(s, w, id, k)))
         .child(update::view::section(s, w, k))
         .children((IS_MACOS && !demo::is_on()).then(|| file_access(s, w, k)))
-        .children((settings::SETS_DEFAULTS && !demo::is_on()).then(|| defaults(s, k)))
         .children(settings::DEFAULTS_PAGE.map(|page| defaults_page(w, page, k)))
-        .child(tips(k));
-    col().key("settings-page").w_full().grow(1.0).min_h(0.0).scrolls().child(col().w_full().items_center().child(page))
+        .child(lists)
 }
 
 /// What the mouse and single keys do, which tooltips leave out.
@@ -68,16 +128,28 @@ fn tips(k: &Kit) -> El {
             .child(text(in_words(what)).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
             .child(text(in_words(does)).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
     };
-    col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))
+    col().key("tips").w_full().gap(8.0).children(TIPS.iter().map(one))
 }
 
 pub fn heading(what: &str, k: &Kit) -> El {
     text(what).font(type_::TITLE).color(k.c.text_base).role("heading")
 }
 
+/// How many types AB+ opens, in a few words.
+fn defaults_state(s: &State) -> String {
+    match (settings::bundle(), &s.defaults) {
+        (None, _) => settings::NOT_INSTALLED.into(),
+        (_, None) => "Checking…".into(),
+        (app, Some(now)) => {
+            let have = all_extensions().filter(|e| now.get(*e) == app.as_ref()).count();
+            format!("AB+ opens {have} of {} types", all_extensions().count())
+        }
+    }
+}
+
 fn defaults(s: &State, k: &Kit) -> El {
     let app = settings::bundle();
-    let out = col().key("defaults").w_full().gap(12.0).child(heading("Default app", k));
+    let out = col().key("defaults").w_full().gap(12.0);
     let Some(app) = app else {
         return out.child(notice(settings::NOT_INSTALLED, k));
     };
@@ -104,7 +176,7 @@ fn defaults(s: &State, k: &Kit) -> El {
     let state = match &s.change_result {
         _ if s.changing => "Changing…".into(),
         Some(r) => r.clone(),
-        None => format!("AB+ opens {have} of {all} types."),
+        None => defaults_state(s) + ".",
     };
     out = out.child(text(state).key("default-state").font(k.ty.text_small).color(k.c.text_base).wrap().w_full().role("status"));
     let icon = |app: Option<&PathBuf>| match app.and_then(|a| s.app_icons.get(a)) {
@@ -317,4 +389,23 @@ fn looks(s: &State, k: &Kit) -> El {
                 })
                 .build(k),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lists_have_pages_that_lead_back() {
+        let mut s = State::new();
+        let w = s.windows[0].id;
+        s.open_settings(w);
+        let id = s.focused(w);
+        let page = |s: &State| s.pane(id).map(|p| (p.page, p.above()));
+        assert_eq!(page(&s), Some((Page::Main, None)));
+        s.show_settings_page(id, Page::Tips);
+        assert_eq!(page(&s), Some((Page::Tips, Some("Settings"))));
+        s.back(id);
+        assert_eq!(page(&s), Some((Page::Main, None)));
+    }
 }

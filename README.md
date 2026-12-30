@@ -656,7 +656,10 @@ Claude opens a new Claude Code session in the file's repository or folder, with 
 
 ## Settings
 
-Settings (Cmd-,) open in a tab, with a list of tips at the end. They can make AB+ the default app for all the types it lists, or for one group of them. The previous app of
+Settings (Cmd-,) open in a tab. Long lists have pages of their own, which a card opens: the default apps, the keys and tips, and the apps that
+keep their normal dialog. The arrow at the top, "Settings" beside it, or Escape goes back.
+
+"Default apps" can make AB+ the default app for all the types it lists, or for one group of them. The previous app of
 each type is saved, so "Restore previous apps" can undo it. HTML is left out, because on macOS its default app is tied to the
 default browser. Types that already open in AB+ have a check.
 

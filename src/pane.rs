@@ -11,6 +11,7 @@ use rune_kit::{SortDir, TableState};
 
 use crate::code::LINE;
 use crate::core::{Doc, Info, Kind, Row, Sort};
+use crate::preferences::Page;
 use crate::search::Seek;
 use crate::viewer::{Body, Viewer};
 
@@ -98,6 +99,8 @@ pub struct Pane {
     pub with: Option<PathBuf>,
     /// It shows the settings and never a file.
     pub settings: bool,
+    /// Which page of them.
+    pub page: Page,
     /// `loading` has not been started.
     pub later: Option<Later>,
     pub arranging: bool,
@@ -179,6 +182,7 @@ impl Pane {
             loading: None,
             with: None,
             settings: false,
+            page: Page::Main,
             later: None,
             arranging: false,
             ticket: 0,
@@ -228,6 +232,11 @@ impl Pane {
             None if self.viewer() == Some(Viewer::Search) => format!("Search in {first}"),
             None => first,
         })
+    }
+
+    /// The page that the one in view belongs to, when it is one of the settings.
+    pub fn above(&self) -> Option<&'static str> {
+        (self.settings && self.page != Page::Main).then(|| Page::Main.name())
     }
 
     /// The viewer in use, or the one that a file which is not read yet will get.
