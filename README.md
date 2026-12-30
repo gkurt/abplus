@@ -403,7 +403,7 @@ app that asks:
 - **Always use the normal dialog in …** leaves an app out. Settings lists these apps, and can take them back.
 
 It needs the Accessibility permission, which only you can give, in System Settings. With it, AB+ reads whether a window of the app in front is a
-file dialog, and the name of that app. In the dialog it finds the fields and buttons, enters the path with Shift-Cmd-G and presses the button. Without the
+file dialog, where it is, and the name of that app. In the dialog it finds the fields and buttons, enters the path with Shift-Cmd-G and presses the button. Without the
 permission, or with the setting off, nothing is watched. macOS takes the permission back when an app with no certificate is updated, as it does with
 [full access](#settings).
 

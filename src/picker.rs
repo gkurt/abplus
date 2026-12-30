@@ -161,11 +161,6 @@ impl State {
         let at = native::place(dialog.at, SIZE);
         let w = self.open_window(None, Place::Frame(at), tx);
         self.win_mut(w).picking = Some(Picking::new(dialog));
-        if let Some(h) = self.handle(w) {
-            const TO_ACTIVE_SPACE: usize = 1 << 1;
-            const BESIDE_FULL_SCREEN: usize = 1 << 8;
-            h.set_collection_behavior(Some(TO_ACTIVE_SPACE | BESIDE_FULL_SCREEN));
-        }
     }
 
     fn come_to_front(&self, w: WinId) {
@@ -390,7 +385,7 @@ pub fn section(s: &State, w: WinId, k: &Kit) -> El {
 fn permission(s: &State, w: WinId, k: &Kit) -> El {
     let allowed = s.dialogs_allowed;
     let state = if allowed { "macOS allows this" } else { "macOS doesn't allow this yet" };
-    let what = "It needs the Accessibility permission. With it, AB+ reads whether a window of the app in front is a file dialog, and the name of that app. \
+    let what = "It needs the Accessibility permission. With it, AB+ reads whether a window of the app in front is a file dialog, where it is, and the name of that app. \
                 In the dialog it finds the fields and buttons, enters the path that you choose, and presses Open. It reads nothing else in other apps.";
     let how = "Until then no app is watched. In System Settings turn on AB+ under Accessibility. If it is not in the list, press + under the list and pick AB+ in Applications.";
     let more = if allowed { what.to_owned() } else { format!("{what} {how}") };
