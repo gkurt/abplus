@@ -199,6 +199,12 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - `system::move_new` never writes over anything, and is what `settle` uses. Linux renames with `RENAME_NOREPLACE`, or gives a file a second
   name first, and Windows uses `MoveFileExW` without its flag for replacing. A disk that can do none of these gets a check and then a rename, and what
   another program puts there between the two is lost. For folders on Linux the second name is no way out.
+- On Linux a film always plays from a `ByteStream` of ours, never from a path. For a path GStreamer picks parts that can go to the network or to other
+  files. `allowed` in `media/gst.rs` keeps those out where we build the pipeline. Everything there has a time limit, because plugins can hang.
+- `media/gst.rs` has a table of codecs with their Debian packages, for the message about a missing one.
+- The picture of a paused film on Linux arrives only while the window draws, so whatever seeks calls `go` or `await_picture`.
+- Libraries of a Linux system are loaded with `library!` from `system/library.rs`, so that AB+ starts without them. Never link one.
+- After a file is changed on the Mac, the container can see it cut short or not at all for a while. `docker restart` helps.
 - A model has to be read in a sandbox. `sandboxed` in `model/linux.rs` and `model/windows.rs` doesn't make one yet, and has to before `WORKS` is true.
 - `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
   Without `LIB`, a check for Windows leaves the core out with a warning.

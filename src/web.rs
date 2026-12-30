@@ -253,6 +253,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     Ok(shown(source.path, read))
 }
 
+#[cfg(not(target_os = "linux"))]
 /// A video that WebKit plays by itself, with its own buttons.
 pub fn film(path: PathBuf) -> Make {
     shown(path, Ok(Read { film: true, parts: Vec::new(), mail: None, wants: (false, false) }))

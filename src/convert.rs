@@ -395,7 +395,7 @@ impl Source {
         match self.class {
             Class::Picture | Class::Svg => picture::WORKS && (id != "pdf" || pdf::WORKS),
             Class::Pdf => pdf::WORKS && (id != "docx" || office::WORKS),
-            Class::Film | Class::Sound => media::WORKS || film::ffmpeg().is_some(),
+            Class::Film | Class::Sound => system::IS_MACOS || film::ffmpeg().is_some(),
             Class::Model => model::WORKS,
             Class::Font => font::WORKS,
             Class::Web if self.ending == "webarchive" => web::WORKS,

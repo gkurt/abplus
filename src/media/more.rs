@@ -8,16 +8,17 @@ use std::thread;
 use std::time::Duration;
 
 use rune::{
-    Align, ClipboardContent, ClipboardImage, Color, El, FileDialogOptions, Icon, Key, KeyEvent, MediaInfo, MediaSource, MediaStream, Player,
-    PlayerState, Span, TextStyle, ThumbnailPrecision, Thumbnails, Tx, Waker, col, el, text,
+    Align, ClipboardContent, ClipboardImage, Color, El, FileDialogOptions, Icon, Key, KeyEvent, MediaSource, Player, PlayerState, Span, TextStyle,
+    Tx, Waker, col, el, text,
 };
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement};
 
-use super::film::{self, Film, Kind, OneSound, Track};
+use super::film::{self, Film, Kind, Track};
+use super::player::{picture_at, with_sound};
 use super::subtitles::{self, BOLD, Cue, ITALIC, UNDERLINE};
-use super::{Playing, Repacked, SPEEDS, clock, vorbis, with};
+use super::{Playing, SPEEDS, clock, with};
 use crate::State;
-use crate::core::{Doc, Movie};
+use crate::core::Doc;
 use crate::load::file_name;
 use crate::pane::PaneId;
 use crate::settings::{self, side_file};
@@ -183,6 +184,10 @@ impl More {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn work(&self, f: impl FnOnce() -> News + Send + 'static) {
         let (send, waker) = (self.send.clone(), self.waker.clone());
         let run = move || {
@@ -253,7 +258,7 @@ impl Playing {
         self.show_text(first);
         let place = settings::place_in(PLACES, &self.more.path).map(|p| p as f64);
         if let Some(p) = place.filter(|p| self.is_long() && *p > EDGE && *p < self.seconds() - EDGE) {
-            self.clip.seek(p);
+            self.go(p);
             (self.more.resumed, self.more.written) = (Some(p), p);
         }
     }
@@ -401,7 +406,7 @@ impl Playing {
         match self.more.part {
             [Some(a), None] => self.more.say(format!("Repeats from {}. Press B again at the end of the part.", clock(a.floor()))),
             [Some(a), Some(b)] => {
-                self.clip.seek(a);
+                self.go(a);
                 self.more.say(format!("Repeats {} to {}", clock(a.floor()), clock(b.floor())));
             }
             _ => self.more.say("Plays everything"),
@@ -412,7 +417,7 @@ impl Playing {
         let [Some(a), Some(b)] = self.more.part else { return };
         let ended = self.clip.state() == PlayerState::Ended;
         if ended || self.clip.is_playing() && self.scrub.is_none() && !self.clip.is_seeking() && self.clip.time() >= b {
-            self.clip.seek(a);
+            self.go(a);
             if ended {
                 self.clip.play();
             }
@@ -428,7 +433,7 @@ impl Playing {
         let back = by < 0 && time - self.more.film.chapters[now].at > 3.0;
         let to = if back { now } else { now.saturating_add_signed(by) };
         if let Some(c) = self.more.film.chapters.get(to) {
-            self.clip.seek(c.at);
+            self.go(c.at);
         }
     }
 
@@ -441,7 +446,7 @@ impl Playing {
         let at = self.clip.presented_time().unwrap_or_else(|| self.clip.time());
         let (source, path) = (self.source.clone(), self.more.path.clone());
         self.more.work(move || {
-            let png = picture_at(source, at);
+            let png = picture_at(source, &path, at);
             if !save {
                 return News::Copied(png.and_then(|p| ClipboardImage::from_png(p).ok_or_else(|| "It is too large to copy.".to_owned())));
             }
@@ -548,7 +553,7 @@ impl Playing {
         if self.more.resumed.is_some() && !self.clip.is_playing() {
             let again = Button::new("Start from the beginning").variant(ButtonVariant::Neutral).on_press(with(id, |p| {
                 p.more.resumed = None;
-                p.clip.seek(0.0);
+                p.go(0.0);
             }));
             out.push(el().key("again").absolute(12.0, 12.0).child(again.build(k).key("start-over")));
         }
@@ -606,7 +611,7 @@ impl Playing {
             let one = |(i, c): (usize, &film::Chapter)| {
                 let (at, name) = (c.at, c.name.chars().take(80).collect::<String>());
                 let i = item(&name).key(format!("chapter-{i}")).shortcut(clock(at.floor())).radio(now == Some(i));
-                MenuEntry::item(i.on_select(with(id, move |p| p.clip.seek(at))))
+                MenuEntry::item(i.on_select(with(id, move |p| p.go(at))))
             };
             menu = menu.item(item("Chapters").submenu_entries(chapters.iter().enumerate().map(one).collect()));
         }
@@ -698,35 +703,6 @@ fn words(c: &Cue, size: f32) -> El {
         .spans(spans.collect::<Vec<_>>())
 }
 
-/// The same film with another of its sounds.
-fn with_sound(doc: Arc<Doc>, id: u64) -> Result<MediaSource, String> {
-    let source = if film::is_matroska(doc.file()) || film::is_avi(doc.file()) {
-        let movie = Movie::read(doc, vorbis(), id)?;
-        if movie.rate == 0 {
-            return Err(format!("macOS can't play {} sound.", movie.sound));
-        }
-        MediaStream::new(Arc::new(Repacked(movie)))
-    } else {
-        MediaStream::new(Arc::new(OneSound::new(doc, id).ok_or("This sound track can't be found.")?))
-    };
-    let source = MediaSource::Stream(source);
-    match MediaInfo::probe(source.clone()) {
-        Ok(_) => Ok(source),
-        Err(why) => Err(format!("This sound track can't play: {why}")),
-    }
-}
-
-/// The picture at a time in full size, as a PNG file.
-fn picture_at(source: MediaSource, at: f64) -> Result<Vec<u8>, String> {
-    let one = Thumbnails::request(source).at(at + 0.0005).max_size(16_384).precision(ThumbnailPrecision::Exact).start();
-    one.wait();
-    let shot = one.frame(0).ok_or("the film has none here")?;
-    if !shot.is_ready() {
-        return Err(shot.error().unwrap_or("the film has none here").into());
-    }
-    shot.pixels().to_png().map_err(|e| e.to_string())
-}
-
 pub static SUBTITLES: Icon = Icon {
     name: "ab-subtitles",
     view: 16.0,
@@ -752,11 +728,10 @@ mod tests {
         assert_eq!((Kept::parse("size=900").size, Kept::parse("size=inf").size), (2.0, 1.0));
     }
 
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     #[test]
     fn a_picture_of_a_film_is_saved_whole() {
         let film = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/clip.mp4");
-        let png = picture_at(MediaSource::from(&*film), 0.5).unwrap();
+        let png = picture_at(MediaSource::from(&*film), &film, 0.5).unwrap();
         assert_eq!(ClipboardImage::from_png(png.clone()).unwrap().size(), (320, 180));
         let folder = std::env::temp_dir().join(format!("abplus-shot-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

@@ -25,10 +25,14 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 AB+ builds and starts on Linux. The Windows version compiles, but nobody has run it.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
-pictures that macOS reads. Videos and most sound don't play. The picture editor, "Open in", copying files to the clipboard,
-the Trash and small pictures in folders are missing too, and so are conversions that go through any of these. Tables, data, logs, code, Markdown,
-archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
+bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models, fonts,
+and HEIC, TIFF and other pictures that macOS reads. The picture editor,
+"Open in", copying files to the clipboard, the Trash and small pictures in folders are missing too, and so are conversions that go through any
+of these. Tables, data, logs, code, Markdown, archives, PNG, JPEG, GIF, WebP and SVG pictures, video and sound, comparing, Git, and editing text, cells and bytes are there.
+
+- **Video and sound** play on Linux through GStreamer, in the packages `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
+  `gstreamer1.0-libav` on Debian and Ubuntu. When a codec needs another package, a message names both. On Windows Media Foundation plays
+  them, and sound shows without its waveform. Converting them needs `ffmpeg`.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
 Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
@@ -60,7 +64,7 @@ windows/build.sh          # on a Mac: abp.exe and viewcore.dll, which stay toget
 | The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
 | Text | Markdown (formatted, also in a `.txt` file or a `README`), any text file, and the text of Word, RTF and OpenDocument files |
-| Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that macOS plays. See [below](#video-and-sound) for the codecs |
+| Player | MP4, MOV, MKV, WebM, AVI, MP3, M4A, WAV, AIFF, FLAC, Ogg and others that the system plays. See [below](#video-and-sound) for the codecs |
 | Web page | HTML, saved pages (`.mhtml`, `.webarchive`) and mail (`.eml`) |
 | Hex | Everything else |
 
@@ -396,6 +400,8 @@ it takes for video.
 
 ## Video and sound
 
+This is about macOS. On Linux what plays depends on the plugins of GStreamer, and VP8 plays like the rest.
+
 macOS decodes everything, and AB+ reads the containers that it can't. For MKV, WebM and AVI these codecs play:
 
 - Video: H.264, HEVC, VP9, AV1 (on Macs that have a decoder for it), MPEG-4 without B-frames, MPEG-1, MPEG-2, ProRes, Motion JPEG and DV
@@ -571,6 +577,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
+- `src/media/gst.rs` asks GStreamer about a film, where macOS's frameworks are missing.
 - `samples/` has one small file for each format. The tests read them.
 
 To add a format, recognise it in `open.blood`, return a `Doc` from a reader (`Grid` builds a table), and add a sample.

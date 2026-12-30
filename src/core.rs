@@ -634,6 +634,7 @@ pub struct Movie {
     pub size: u64,
     /// The sound's.
     pub rate: u32,
+    #[cfg_attr(target_os = "linux", expect(dead_code, reason = "GStreamer says it there"))]
     pub channels: u32,
     /// Of the kind `.mov`, not `.mp4`.
     pub quicktime: bool,
@@ -643,6 +644,7 @@ pub struct Movie {
     /// What to say about a file that plays.
     pub note: String,
     /// The number of the track with the sound, or 0.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub heard: u64,
 }
 

@@ -9,21 +9,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{
-    Align, ByteStream, Drag, El, Icon, Key, KeyEvent, MediaInfo, MediaSource, MediaStream, Phase, Player, PlayerState, PointerEvent, Shape,
-    SurfaceFit, ThumbnailPrecision, Thumbnails, Tx, Waker, col, el, icon, row, text,
+    Align, ByteStream, Drag, El, Icon, Key, KeyEvent, MediaInfo, MediaSource, Phase, Player, PlayerState, PointerEvent, Shape, SurfaceFit, Tx, Waker,
+    col, el, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
-use crate::core::{Doc, Movie};
+use crate::core::Movie;
 use crate::load::{file_name, is_document};
 use crate::pane::{Pane, PaneId};
-use crate::system::{IS_MACOS, NAME, c_path};
+use crate::system::{IS_MACOS, c_path};
 use crate::viewer::{Body, Make, Source, extension};
-use crate::web;
 
 pub mod film;
 mod more;
@@ -107,15 +106,14 @@ pub struct Tracks {
 }
 
 #[cfg(target_os = "macos")]
-pub const WORKS: bool = true;
-
-#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn media_decoders() -> bool;
     fn media_tracks(path: *const std::ffi::c_char, out: *mut Tracks);
     fn media_wave(path: *const std::ffi::c_char, peaks: *mut f32, count: usize, stop: *const AtomicBool) -> bool;
 }
 
+#[cfg(target_os = "linux")]
+mod gst;
 #[cfg(target_os = "linux")]
 #[path = "media/linux.rs"]
 pub mod native;
@@ -124,6 +122,14 @@ pub mod native;
 pub mod native;
 #[cfg(not(target_os = "macos"))]
 pub use native::*;
+
+/// What plays a file and takes pictures of it.
+#[cfg(not(target_os = "linux"))]
+#[path = "media/rune.rs"]
+mod player;
+#[cfg(target_os = "linux")]
+use native as player;
+use player::{Previews, examine};
 
 /// Mute carries over to the next file. `more::Kept` has the volume.
 static MUTED_ALL: AtomicBool = AtomicBool::new(false);
@@ -138,7 +144,8 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     };
     let found = match found {
         Ok(Playable::Here(f)) => f,
-        Ok(Playable::InWebKit) => return Ok(web::film(source.path)),
+        #[cfg(not(target_os = "linux"))]
+        Ok(Playable::InWebKit) => return Ok(crate::web::film(source.path)),
         // Shown in the panel rather than as an error, so that another viewer can still be picked.
         Err(why) => return Ok(Box::new(move |_| Box::new(Unplayable { why }))),
     };
@@ -147,7 +154,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     let (whole, doc) = (source.path.clone(), source.doc);
     let stop = Arc::new(AtomicBool::new(false));
     let (send, peaks) = channel();
-    let wants_wave = found.sound_only && matches!(found.source, MediaSource::File(_)) && found.seconds.is_some_and(|s| s < LONGEST_WAVE);
+    let wants_wave = found.sound_only && found.whole && found.seconds.is_some_and(|s| s < LONGEST_WAVE);
     let waking = Arc::new(Mutex::new(None::<Waker>));
     if wants_wave {
         let (path, stop, waking) = (source.path, stop.clone(), waking.clone());
@@ -178,6 +185,8 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             name,
             codecs: found.codecs,
             info: found.info,
+            turned: found.turned,
+            room: [0.0; 2],
             waker,
             stop,
             peaks,
@@ -188,6 +197,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             ticking: None,
             precise: false,
             seen: (0.0, PlayerState::Loading, None),
+            changed: Instant::now(),
             width: Cell::new(800.0),
         };
         out.begin();
@@ -199,15 +209,20 @@ struct Found {
     /// The sound track that the core picked.
     heard: Option<u64>,
     source: MediaSource,
+    /// The source is the file as it is.
+    whole: bool,
     sound_only: bool,
     seconds: Option<f64>,
     codecs: String,
     info: MediaInfo,
+    /// Quarters that Rune's picture has to be turned clockwise.
+    turned: u8,
 }
 
 enum Playable {
     Here(Found),
     /// WebKit has a decoder that the rest of macOS doesn't.
+    #[cfg(not(target_os = "linux"))]
     InWebKit,
 }
 
@@ -217,105 +232,22 @@ const ELSEWHERE: &str = if IS_MACOS {
     "Open it in another player such as VLC, or view its bytes with Hex."
 };
 
-/// Works out whether macOS can play the file. The error is a whole message for the panel.
-fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
-    let vorbis = vorbis();
-    let file = doc.file();
-    let container = match ext {
-        "mkv" | "mka" => Some("Matroska"),
-        "webm" => Some("WebM"),
-        "ogv" => Some("Ogg video"),
-        "avi" => Some("AVI"),
-        "wmv" | "wma" | "asf" => Some("Windows Media"),
-        "flv" => Some("Flash video"),
-        "mxf" => Some("MXF"),
-        _ => None,
-    };
-    let kind = container.map_or(format!(".{ext}"), |c| format!("{c} (.{ext})"));
-    if file.starts_with(b"\x1a\x45\xdf\xa3") || file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ") {
-        let movie = Movie::read(doc.clone(), vorbis, 0).map_err(|why| format!("This {kind} file can't play. {why} {ELSEWHERE}"))?;
-        return match (&*movie.video, &*movie.sound) {
-            ("VP8", _) if ext == "webm" && web::WORKS => Ok(Playable::InWebKit),
-            ("", "Vorbis") if !vorbis => decoded_by_rune(path, &kind, file),
-            _ if !WORKS => later(),
-            _ => repacked(movie, &kind),
-        };
-    }
-    if matches!(ext, "ogg" | "oga" | "opus") {
-        return decoded_by_rune(path, &kind, file);
-    }
-    if !WORKS {
-        return later();
-    }
-    let tracks = tracks(path);
-    let source = MediaSource::from(path);
-    match MediaInfo::probe(source.clone()) {
-        Ok(info) if tracks.playable => {
-            let mut codecs: Vec<String> = [tracks.video, tracks.audio].into_iter().filter(|c| *c != 0).map(codec_name).collect();
-            if tracks.audio != 0 && tracks.video == 0 && tracks.rate > 0.0 {
-                codecs.extend(sound_shape(tracks.rate, tracks.channels));
-            }
-            Ok(Playable::Here(Found {
-                source,
-                sound_only: info.natural_size.is_none(),
-                seconds: info.duration,
-                codecs: codecs.join(", "),
-                info,
-                heard: None,
-            }))
-        }
-        _ if container.is_some() => Err(format!("{NAME} can't play this {kind} file. {ELSEWHERE}")),
-        _ => Err(format!("{NAME} can't play this {kind} file. It may be damaged or cut short, or use a codec that {NAME} doesn't have. {ELSEWHERE}")),
-    }
+fn container(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "mkv" | "mka" => "Matroska",
+        "webm" => "WebM",
+        "ogv" => "Ogg video",
+        "avi" => "AVI",
+        "wmv" | "wma" | "asf" => "Windows Media",
+        "flv" => "Flash video",
+        "mxf" => "MXF",
+        _ => return None,
+    })
 }
 
-fn later() -> Result<Playable, String> {
-    Err(format!("Videos and sound can't play on {NAME} yet. {ELSEWHERE}"))
-}
-
-fn decoded_by_rune(path: &Path, kind: &str, file: &[u8]) -> Result<Playable, String> {
-    // From memory.
-    if file.len() > 200 << 20 {
-        return Err(format!("{NAME} can't play {kind} files, and this one is too large to decode here (the limit is 200 MB). {ELSEWHERE}"));
-    }
-    Ok(Playable::Here(Found { source: path.into(), sound_only: true, seconds: None, codecs: String::new(), info: MediaInfo::default(), heard: None }))
-}
-
-/// A file whose container macOS can't read, as one it can.
-fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
-    let (video, sound) = (movie.video.clone(), movie.sound.clone());
-    let what = if video.is_empty() { format!("{sound} sound") } else { format!("{video} video") };
-    if !movie.plays() {
-        return Err(format!("{NAME} has no decoder for the {what} in this {kind} file. {ELSEWHERE}"));
-    }
-    let mut codecs: Vec<String> = [video.clone(), sound].into_iter().filter(|c| !c.is_empty()).collect();
-    if video.is_empty() {
-        codecs.extend(sound_shape(f64::from(movie.rate), movie.channels));
-    } else if movie.rate == 0 {
-        codecs.truncate(1);
-    }
-    let mut codecs = codecs.join(", ");
-    if !movie.note.is_empty() {
-        codecs = format!("{codecs}  ·  {}", movie.note);
-    }
-    let heard = Some(movie.heard).filter(|h| *h > 0);
-    let source = MediaSource::Stream(MediaStream::new(Arc::new(Repacked(movie))));
-    let info = MediaInfo::probe(source.clone()).map_err(|why| format!("{NAME} can't play this {kind} file: {why}. {ELSEWHERE}"))?;
-    // macOS lists codecs of which it can only decode a part, so this tries a few pictures.
-    let long = info.duration.unwrap_or(0.0);
-    let pictures =
-        Thumbnails::request(source.clone()).times([0.0, long * 0.3, long * 0.7]).max_size(64).precision(ThumbnailPrecision::NearestKeyframe);
-    let decodes = || {
-        let tried = pictures.start();
-        tried.wait();
-        tried.frames().iter().any(|p| p.is_ready())
-    };
-    if !video.is_empty() && !decodes() {
-        return Err(format!(
-            "{NAME} can't decode the {what} in this {kind} file. It may be damaged, or use a part of {video} that {NAME} doesn't have. {ELSEWHERE}"
-        ));
-    }
-    Ok(Playable::Here(Found { source, sound_only: video.is_empty(), seconds: info.duration, codecs, info, heard }))
+/// The type of a file, for messages.
+fn kind_of(ext: &str) -> String {
+    container(ext).map_or(format!(".{ext}"), |c| format!("{c} (.{ext})"))
 }
 
 struct Repacked(Movie);
@@ -378,6 +310,10 @@ fn codec_name(code: u32) -> String {
         b"ulaw" => "µ-law",
         b"alaw" => "A-law",
         b"samr" => "AMR",
+        b"vorb" => "Vorbis",
+        b"vp08" => "VP8",
+        b"theo" => "Theora",
+        b"wma " | b"wmv " => "Windows Media",
         _ => return String::from_utf8_lossy(&code).trim().to_owned(),
     }
     .into()
@@ -429,13 +365,16 @@ pub struct Playing {
     name: String,
     codecs: String,
     info: MediaInfo,
+    turned: u8,
+    /// How large the panel is that the picture is in.
+    room: [f32; 2],
     waker: Waker,
     /// Ends the worker that reads the waveform.
     stop: Arc<AtomicBool>,
     peaks: Receiver<Vec<f32>>,
     wave: Option<Vec<f32>>,
     /// Asked for when the pointer first rests on the scrub bar.
-    previews: Option<Thumbnails>,
+    previews: Option<Previews>,
     /// Where the pointer is on the scrub bar, from 0 to 1.
     hover: Option<f32>,
     /// The time being dragged to.
@@ -446,6 +385,8 @@ pub struct Playing {
     precise: bool,
     /// The time, the state and the time of the picture drawn last.
     seen: (f64, PlayerState, Option<f64>),
+    /// When any of these was new.
+    changed: Instant,
     /// The panel's. `tools` runs before `view`, which isn't told.
     width: Cell<f32>,
 }
@@ -464,6 +405,21 @@ impl Playing {
         self.clip.duration().or(self.info.duration).filter(|d| *d > 0.0).unwrap_or(self.more.seconds())
     }
 
+    /// Goes to a time. GStreamer has no picture at the very end, and would leave the one from before.
+    fn go(&mut self, to: f64) {
+        let last = self.info.frame_duration.filter(|_| cfg!(target_os = "linux")).unwrap_or(0.0);
+        self.clip.seek(to.clamp(0.0, (self.seconds() - last).max(0.0)));
+        self.await_picture();
+    }
+
+    /// On Linux the picture of a paused film comes after its place is known, and only drawing takes it.
+    fn await_picture(&mut self) {
+        if cfg!(target_os = "linux") {
+            self.changed = Instant::now();
+            self.tick(true);
+        }
+    }
+
     fn time(&self) -> f64 {
         self.scrub.unwrap_or_else(|| self.clip.time()).clamp(0.0, self.seconds().max(0.0))
     }
@@ -473,11 +429,12 @@ impl Playing {
     }
 
     fn skip(&mut self, by: f64) {
-        self.clip.seek((self.clip.time() + by).clamp(0.0, self.seconds()));
+        self.go(self.clip.time() + by);
     }
 
     fn step(&mut self, frames: i32) {
         self.clip.step(frames);
+        self.await_picture();
     }
 
     /// To the next slower or faster speed.
@@ -550,7 +507,7 @@ impl Playing {
         match d.phase {
             Phase::Up => {
                 self.scrub = None;
-                self.clip.seek(if d.cancelled() { f64::from(d.data) } else { to });
+                self.go(if d.cancelled() { f64::from(d.data) } else { to });
             }
             _ => {
                 self.scrub = Some(to);
@@ -565,11 +522,9 @@ impl Playing {
         if at.is_none() || self.previews.is_some() || self.clip.is_audio() || long <= 0.0 {
             return;
         }
-        let times = (0..PREVIEWS).map(|i| (i as f64 + 0.5) * long / PREVIEWS as f64);
+        let times = (0..PREVIEWS).map(|i| (i as f64 + 0.5) * long / PREVIEWS as f64).collect();
         // A short video can have a single keyframe, and a long one has too much between them to decode.
-        let precision = if long < 120.0 { ThumbnailPrecision::Exact } else { ThumbnailPrecision::NearestKeyframe };
-        let asked = Thumbnails::request(self.source.clone()).times(times).max_size(PREVIEW.0 as u32 * 2).precision(precision);
-        self.previews = Some(asked.waker(self.waker.clone()).start());
+        self.previews = Some(Previews::start(&self.source, self.more.path(), times, PREVIEW.0 as u32 * 2, long < 120.0, self.waker.clone()));
     }
 }
 
@@ -588,7 +543,7 @@ impl Body for Playing {
         if self.seconds() > 0.0 {
             out.push(clock(self.seconds()));
         }
-        if let Some((w, h)) = self.clip.natural_size().or(self.info.natural_size) {
+        if let Some((w, h)) = self.clip.natural_size().filter(|_| self.turned == 0).or(self.info.natural_size) {
             out.push(format!("{w} × {h}"));
         }
         if let Some(f) = self.clip.frame_duration().or(self.info.frame_duration).filter(|f| *f > 0.0) {
@@ -635,8 +590,8 @@ impl Body for Playing {
             Key::Right => self.skip(5.0),
             Key::Up => self.set_volume((self.level() + 0.1).min(1.0)),
             Key::Down => self.set_volume((self.level() - 0.1).max(0.0)),
-            Key::Home => self.clip.seek(0.0),
-            Key::End => self.clip.seek(self.seconds()),
+            Key::Home => self.go(0.0),
+            Key::End => self.go(self.seconds()),
             _ => return false,
         }
         true
@@ -650,9 +605,13 @@ impl Body for Playing {
         }
         changed |= self.absorb();
         let playing = self.clip.is_playing() && self.clip.state() == PlayerState::Playing;
-        self.tick(playing);
         let now = (self.clip.time(), self.clip.state(), self.clip.presented_time());
-        changed |= now != self.seen || self.hover.is_some();
+        if now != self.seen {
+            self.changed = Instant::now();
+        }
+        let settling = cfg!(target_os = "linux") && self.changed.elapsed() < Duration::from_secs(1);
+        self.tick(playing || settling);
+        changed |= now != self.seen || self.hover.is_some() || settling;
         self.seen = now;
         changed
     }
@@ -748,13 +707,14 @@ impl Playing {
             .min_h(0.0)
             .fill(rune::Color::BLACK)
             .center()
-            .video(&self.clip, SurfaceFit::Fit)
             .on_layout(move |s: &mut State, r| {
                 if let Some(p) = s.body_mut::<Playing>(id) {
                     p.picture_is(r[3]);
+                    p.room = [r[2], r[3]];
                 }
             })
             .on_press(with(id, Playing::toggle));
+        picture = if self.turned == 0 { picture.video(&self.clip, SurfaceFit::Fit) } else { picture.child(self.turned_picture()) };
         // Until it first plays, and at the end, a large button says what a click does.
         let still = !self.clip.is_playing() && self.scrub.is_none();
         if still && (self.clip.time() < 0.001 || self.clip.state() == PlayerState::Ended) {
@@ -781,6 +741,18 @@ impl Playing {
                 .child(self.scrub_bar(id, 22.0, k))
                 .child(self.buttons(id, beside, k)),
         )
+    }
+
+    /// A film that was taken with the camera on its side, in the middle of its panel.
+    fn turned_picture(&self) -> El {
+        let [w, h] = self.room;
+        let [wide, tall] = if self.turned % 2 == 1 { [h, w] } else { [w, h] };
+        el().key("turned")
+            .absolute((w - wide) / 2.0, (h - tall) / 2.0)
+            .size(wide, tall)
+            .rotate(f32::from(self.turned) * std::f32::consts::FRAC_PI_2)
+            .inert()
+            .video(&self.clip, SurfaceFit::Fit)
     }
 
     fn sound(&self, id: PaneId, beside: [bool; 2], k: &Kit) -> El {
@@ -976,7 +948,7 @@ impl Playing {
 
     /// The time under the pointer, with the picture there.
     fn preview(&self, at: f32, long: f64, k: &Kit) -> El {
-        let ready = self.previews.as_ref().and_then(|p| nearest(p, at));
+        let ready = self.previews.as_ref().and_then(|p| p.nearest(at));
         let chapter = self.more.chapter(f64::from(at) * long).map(|c| self.more.chapters()[c].name.clone());
         let more = if chapter.is_some() { 18.0 } else { 0.0 };
         let (w, h) = if !self.clip.is_audio() {
@@ -1003,17 +975,11 @@ impl Playing {
             .a11y_hidden();
         if !self.clip.is_audio() {
             let frame = el().key("frame").size(PREVIEW.0, PREVIEW.1).radius(5.0).fill(rune::Color::BLACK);
-            card = card.child(if let Some(p) = ready { frame.pixels_fit(p.pixels(), SurfaceFit::Fit) } else { frame });
+            card = card.child(if let Some(p) = ready { frame.pixels_fit(&p, SurfaceFit::Fit) } else { frame });
         }
         let chapter = chapter.map(|c| text(c).font(k.ty.text_xsmall).color(k.c.text_muted).max_w(w - 12.0).truncate());
         card.children(chapter).child(text(clock(f64::from(at) * long)).font(k.ty.mono).color(k.c.text_base))
     }
-}
-
-/// The preview nearest to `at` that is drawn.
-fn nearest(all: &Thumbnails, at: f32) -> Option<&rune::Thumbnail> {
-    let want = (at * all.len() as f32) as usize;
-    all.frames().iter().enumerate().filter(|(_, f)| f.is_ready()).min_by_key(|(i, _)| i.abs_diff(want)).map(|(_, f)| f)
 }
 
 /// How far along a bar of `width` the point `x` is, from 0 to 1. A `knob` stays inside the bar.
@@ -1096,7 +1062,9 @@ static MUTED: Icon = Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{Bytes, Mode};
+    use crate::core::{Bytes, Doc, Mode};
+    #[cfg(target_os = "macos")]
+    use rune::{ThumbnailPrecision, Thumbnails};
     use std::path::PathBuf;
 
     fn sample(name: &str) -> PathBuf {
@@ -1112,6 +1080,7 @@ mod tests {
     fn look(name: &str) -> Found {
         match look_at(&sample(name)) {
             Ok(Playable::Here(found)) => found,
+            #[cfg(not(target_os = "linux"))]
             Ok(Playable::InWebKit) => panic!("{name} is for WebKit"),
             Err(why) => panic!("{name}: {why}"),
         }
@@ -1126,7 +1095,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn files_say_what_they_hold() {
         let film = look("clip.mp4");
         assert!(!film.sound_only);
@@ -1139,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
+    #[cfg(target_os = "macos")]
     fn other_containers_play_and_show_the_right_pictures() {
         for (name, codecs) in [("clip.mkv", "H.264, AAC"), ("clip-vp9.webm", "VP9, Opus"), ("clip.avi", "MPEG-4, MP3")] {
             let film = look(name);
@@ -1155,6 +1123,37 @@ mod tests {
             }
         }
         assert!(matches!(look_at(&sample("clip.webm")), Ok(Playable::InWebKit)));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn every_container_plays_and_shows_the_right_pictures() {
+        let files = [
+            ("clip.mp4", "H.264, AAC"),
+            ("clip.mkv", "H.264, AAC"),
+            ("clip.webm", "VP8, Opus"),
+            ("clip-vp9.webm", "VP9, Opus"),
+            ("clip.avi", "MPEG-4, MP3"),
+        ];
+        for (name, codecs) in files {
+            let film = look(name);
+            assert_eq!((film.codecs.as_str(), film.info.natural_size, film.info.has_sound), (codecs, Some((320, 180)), true), "{name}");
+            let (seconds, rate) = if name == "clip.webm" { (0.53, 15.0) } else { (2.0, if name == "clip.mp4" { 15.0 } else { 24.0 }) };
+            assert!((film.seconds.unwrap() - seconds).abs() < 0.06, "{name}: {:?}", film.seconds);
+            let each = film.info.frame_duration.unwrap();
+            assert!((each - 1.0 / rate).abs() < 0.001, "{name}: {each}");
+            let times = [0.76, 0.01, 0.26].map(|part| part * seconds);
+            let mut seen = 0;
+            let look = |i: usize, p: Result<gst::Picture, String>| {
+                let p = p.unwrap();
+                assert_eq!((p.width, p.height), (160, 90), "{name}");
+                assert!(p.at <= times[i] + 0.001 && times[i] < p.at + each + 0.001, "{name} at {}: {}", times[i], p.at);
+                seen += 1;
+                true
+            };
+            gst::pictures(&sample(name), &times, 160, true, look).unwrap();
+            assert_eq!(seen, 3, "{name}");
+        }
     }
 
     #[test]
@@ -1174,7 +1173,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn a_file_that_cannot_play_says_why() {
         let mut avi = std::fs::read(sample("clip.avi")).unwrap();
         for i in 0..avi.len() - 4 {
@@ -1182,10 +1180,13 @@ mod tests {
                 avi[i..i + 4].copy_from_slice(b"WMV3");
             }
         }
-        let why = look_at_bytes("a.avi", &avi).err().unwrap();
-        assert_eq!(
-            why,
-            "macOS has no decoder for the Windows Media video in this AVI (.avi) file. Open it in another player such as IINA or VLC, or view its bytes with Hex."
+        let why = look_at_bytes("a.avi", &avi).err().unwrap_or_default();
+        // GStreamer may have a decoder for it.
+        assert!(
+            !IS_MACOS
+                || why
+                    == "macOS has no decoder for the Windows Media video in this AVI (.avi) file. Open it in another player such as IINA or VLC, or view its bytes with Hex.",
+            "{why}"
         );
         // Cut off, which must not crash or hang.
         let mp4 = std::fs::read(sample("clip.mp4")).unwrap();
@@ -1199,13 +1200,30 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn the_waveform_follows_the_sound() {
         // Silent for the first half.
         let peaks = wave(&sample("tone.m4a"), &AtomicBool::new(false)).unwrap();
         let bars = bars_of(&peaks, 10);
         assert!(bars[1] < 0.05 && bars[8] > 0.8, "{bars:?}");
         assert!(wave(&sample("tone.m4a"), &AtomicBool::new(true)).is_none());
+    }
+
+    /// Such a file could name others, on the disk or elsewhere.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn lists_of_other_files_do_not_play() {
+        let song = sample("song.mp3");
+        for (name, list) in [
+            ("a.mp3", format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfile://{}\n#EXT-X-ENDLIST\n", song.display())),
+            (
+                "b.mp4",
+                format!("<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"><BaseURL>file://{}</BaseURL></MPD>", song.display()),
+            ),
+            ("c.mp3", format!("<smil><body><audio src=\"file://{}\"/></body></smil>", song.display())),
+            ("d.mp3", format!("[playlist]\nFile1=file://{}\nNumberOfEntries=1\n", song.display())),
+        ] {
+            assert!(look_at_bytes(name, list.as_bytes()).is_err(), "{name}");
+        }
     }
 
     #[test]
