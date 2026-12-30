@@ -6,7 +6,6 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::ffi::CString;
-use std::fs;
 use std::path::PathBuf;
 
 use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, col, el, row, text};
@@ -14,7 +13,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Scroll
 
 use crate::State;
 use crate::pane::{Pane, PaneId};
-use crate::settings::side_file;
+use crate::settings;
 use crate::view::{count, message};
 use crate::viewer::{Body, Make, Source};
 use crate::web::{Broken, NOTHING, Now, Web, ZOOM_IN, ZOOM_OUT};
@@ -26,13 +25,11 @@ use epub::{Chapter, Entry, Epub};
 
 const HELPER: &str = concat!(include_str!("web/find.js"), include_str!("book/page.js"));
 const SIDE: f32 = 230.0;
-/// Books whose place is remembered.
-const MOST_PLACES: usize = 300;
 
 /// For `viewer::tests::try_files`.
 #[cfg(test)]
 pub fn check(path: &std::path::Path) -> Result<String, String> {
-    let b = epub::read(&fs::read(path).map_err(|e| e.to_string())?)?;
+    let b = epub::read(&std::fs::read(path).map_err(|e| e.to_string())?)?;
     let html = b.parts.iter().filter(|p| p.mime.starts_with("text/html")).count();
     Ok(format!("{} by {}: {} chapters, {} lines, {html} pages as HTML", b.title, b.author, b.chapters.len(), b.entries.len()))
 }
@@ -40,7 +37,8 @@ pub fn check(path: &std::path::Path) -> Result<String, String> {
 pub fn prepare(source: Source) -> Result<Make, String> {
     let read = source.doc.text().and_then(|b| epub::read(&b)).map_err(|e| format!("This book can't be shown: {e}"));
     let path = source.path;
-    let place = remembered(&path.to_string_lossy());
+    // Its chapter in thousands, and the part of it above.
+    let place = settings::place_in("places.txt", &path);
     Ok(Box::new(move |waker| {
         let Epub { mut parts, chapters, entries, title, author, fixed, backwards } = match read {
             Ok(r) => r,
@@ -83,18 +81,6 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             width: Cell::new(800.0),
         })
     }))
-}
-
-/// Where the reader was in a book: its chapter in thousands, and the part of it above.
-fn remembered(path: &str) -> Option<usize> {
-    let all = fs::read_to_string(side_file("places.txt")?).ok()?;
-    all.lines().find_map(|l| l.split_once('\t').filter(|(_, p)| *p == path).and_then(|(n, _)| n.parse().ok()))
-}
-
-/// The file of places with one more, the newest first.
-fn with_place(all: &str, path: &str, place: usize) -> String {
-    let others = all.lines().filter(|l| l.split_once('\t').is_some_and(|(_, p)| p != path)).take(MOST_PLACES - 1);
-    std::iter::once(format!("{place}\t{path}\n")).chain(others.map(|l| format!("{l}\n"))).collect()
 }
 
 struct Book {
@@ -166,13 +152,8 @@ impl Book {
     }
 
     fn keep(&self) {
-        let Some(file) = side_file("places.txt").filter(|_| self.web.is_some()) else { return };
-        let all = fs::read_to_string(&file).unwrap_or_default();
-        let new = with_place(&all, &self.path.to_string_lossy(), self.place);
-        if new != all {
-            let _ = file.parent().map(fs::create_dir_all);
-            // Losing a place is not worth an error on screen.
-            let _ = fs::write(file, new);
+        if self.web.is_some() {
+            settings::keep_place("places.txt", &self.path, self.place);
         }
     }
 
@@ -498,11 +479,5 @@ mod tests {
             words(bad);
             attribute(bad, "b");
         }
-    }
-
-    #[test]
-    fn places_are_kept_once_for_each_book() {
-        let all = with_place("5\t/a\n7\t/b\nbroken\n", "/b", 2040);
-        assert_eq!(all, "2040\t/b\n5\t/a\n");
     }
 }

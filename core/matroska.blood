@@ -5,13 +5,13 @@ namespace viewcore
 
 /// `end` is the end of what holds it when the length is unknown (`open`) or past that (`cut`).
 @derive(Copy)
-pub struct FilmElement { id: u64, at: u64, end: u64, open: bool, cut: bool }
+pub struct FilmElement { pub id: u64, pub at: u64, pub end: u64, open: bool, pub cut: bool }
 
 /// The number at `at`, how long it is, and whether it stands for "unknown".
 @derive(Copy)
-priv struct Vint { value: u64, len: u64, unknown: bool }
+pub struct Vint { pub value: u64, pub len: u64, unknown: bool }
 
-priv fn vint(f: [u8], at: u64, limit: u64) -> Option<Vint> {
+pub fn vint(f: [u8], at: u64, limit: u64) -> Option<Vint> {
     if at >= limit || f[at] == 0 { return .None }
     let len = 1u64
     while f[at] >> (8 - len).to_u8() == 0 { len += 1 }
@@ -33,7 +33,7 @@ pub fn element(f: [u8], at: u64, limit: u64) -> Option<FilmElement> {
 }
 
 /// Calls `see` for each element from `from` to `to`, up to the first that is damaged.
-priv fn each(f: [u8], from: u64, to: u64, see: (FilmElement) -> ()) {
+pub fn each(f: [u8], from: u64, to: u64, see: (FilmElement) -> ()) {
     let at = from
     while element(f, at, to) is .Some(e) {
         see(e)
@@ -41,53 +41,66 @@ priv fn each(f: [u8], from: u64, to: u64, see: (FilmElement) -> ()) {
     }
 }
 
-priv fn film_whole_number(f: [u8], e: FilmElement) -> u64 {
+pub fn film_whole_number(f: [u8], e: FilmElement) -> u64 {
     let out = 0u64
     for i in e.at..std.num.min(e.end, e.at + 8) { out = out << 8 | f[i].to_u64() }
     out
 }
 
 /// A number that is damaged if it is large.
-priv fn small(f: [u8], e: FilmElement) -> u64 { std.num.min(film_whole_number(f, e), 1_000_000) }
+pub fn small(f: [u8], e: FilmElement) -> u64 { std.num.min(film_whole_number(f, e), 1_000_000) }
 
-priv fn real(f: [u8], e: FilmElement) -> f64 {
+pub fn real(f: [u8], e: FilmElement) -> f64 {
     match e.end - e.at { 4 => std.f32.from_bits(film_whole_number(f, e).to_u32()).to_f64(), 8 => std.f64.from_bits(film_whole_number(f, e)), _ => 0.0 }
 }
 
 /// What the file says about a track.
-priv struct TrackEntry {
-    number: u64
-    kind: u64
-    codec: str
-    setup: Place
-    chosen: bool
+pub struct TrackEntry {
+    pub number: u64
+    pub kind: u64
+    pub codec: str
+    pub setup: Place
+    pub chosen: bool
     /// Nanoseconds.
-    each: u64
-    warm_up: u64
-    size: Size
-    colour: Colour
-    rate: f64
-    channels: u64
-    bits: u64
+    pub each: u64
+    pub warm_up: u64
+    pub size: Size
+    pub colour: Colour
+    pub rate: f64
+    pub channels: u64
+    pub bits: u64
     /// Bytes that every frame starts with, which the file leaves out.
-    shared: Place
+    pub shared: Place
     /// Packed or encrypted.
-    sealed: bool
+    pub sealed: bool
+    /// Packed with zlib, which only text is unpacked from.
+    pub zlib: bool
+    pub language: str
+    pub title: str
+    pub forced: bool
+    /// Told by the file rather than taken for granted.
+    pub preferred: bool
 }
 
-priv fn read_listing(f: [u8], e: FilmElement) -> TrackEntry {
+pub fn read_listing(f: [u8], e: FilmElement) -> TrackEntry {
     let t = TrackEntry {
         number: 0, kind: 0, codec: "", setup: Place { at: 0, len: 0 }, chosen: true, each: 0, warm_up: 0,
         size: Size { width: 0, height: 0, wide: 1, tall: 1 }, colour: NO_COLOUR, rate: 8000.0, channels: 1, bits: 0,
-        shared: Place { at: 0, len: 0 }, sealed: false,
+        shared: Place { at: 0, len: 0 }, sealed: false, zlib: false, language: "eng", title: "", forced: false, preferred: false,
     }
+    // The newer way to name a language counts more.
+    let plain_tongue = false
     each(f, e.at, e.end, { c =>
         match c.id {
             0xd7 => t.number = film_whole_number(f, c)
             0x83 => t.kind = film_whole_number(f, c)
-            0x86 => t.codec = std.text.from_utf8_lossy(f[c.at..std.num.min(c.end, c.at + 64)])
+            0x86 => t.codec = film_words(f, c)
             0x63a2 => t.setup = Place { at: c.at, len: c.end - c.at }
-            0x88 => t.chosen = film_whole_number(f, c) != 0
+            0x88 => { t.chosen = film_whole_number(f, c) != 0; t.preferred = t.chosen }
+            0x55aa => t.forced = film_whole_number(f, c) != 0
+            0x536e => t.title = film_words(f, c)
+            0x22b59c => { if !plain_tongue { t.language = film_words(f, c) } }
+            0x22b59d => { t.language = film_words(f, c); plain_tongue = true }
             0x23e383 => t.each = film_whole_number(f, c)
             0x56aa => t.warm_up = film_whole_number(f, c)
             0xe0 => read_picture(f, c, mut t)
@@ -99,6 +112,13 @@ priv fn read_listing(f: [u8], e: FilmElement) -> TrackEntry {
         }
     })
     t
+}
+
+/// The text in an element, which can end in zeros.
+pub fn film_words(f: [u8], e: FilmElement) -> str {
+    let end = std.num.min(e.end, e.at + 4096)
+    for i in e.at..end { if f[i] == 0 { end = i; break } }
+    std.text.from_utf8_lossy(f[e.at..end])
 }
 
 priv fn read_picture(f: [u8], e: FilmElement, mut t: TrackEntry) {
@@ -136,14 +156,14 @@ priv fn read_encodings(f: [u8], e: FilmElement, mut t: TrackEntry) {
         each(f, one.at, one.end, { c =>
             match c.id {
                 0x5034 => {
-                    let strips = false
+                    let how = 0u64
                     each(f, c.at, c.end, { p =>
-                        if p.id == 0x4254 { strips = film_whole_number(f, p) == 3 }
+                        if p.id == 0x4254 { how = film_whole_number(f, p) }
                         if p.id == 0x4255 { t.shared = Place { at: p.at, len: p.end - p.at } }
                     })
-                    if !strips { t.sealed = true }
+                    if how != 3 { t.zlib = how == 0 && !t.sealed; t.sealed = true }
                 }
-                0x5035 => t.sealed = true
+                0x5035 => { t.sealed = true; t.zlib = false }
                 _ => {}
             }
         })
@@ -155,12 +175,13 @@ priv fn read_encodings(f: [u8], e: FilmElement, mut t: TrackEntry) {
 priv struct Block { at: u64, size: u64, time: i64, key: bool, sound: bool }
 
 /// Everything outside the clusters, and where the clusters are.
-priv struct FilmOutline { scale: u64, tracks: Vec<TrackEntry>, clusters: Vec<Place>, damaged: bool }
+/// `about` has the elements with the title, the chapters, the tags and the files in it.
+pub struct FilmOutline { pub scale: u64, pub tracks: Vec<TrackEntry>, pub clusters: Vec<Place>, pub damaged: bool, pub about: Vec<FilmElement> }
 
 priv const CLUSTER: u64 = 0x1f43b675
 
-priv fn film_outline(f: [u8]) -> FilmOutline {
-    let out = FilmOutline { scale: 1_000_000, tracks: [], clusters: [], damaged: false }
+pub fn film_outline(f: [u8]) -> FilmOutline {
+    let out = FilmOutline { scale: 1_000_000, tracks: [], clusters: [], damaged: false, about: [] }
     let at = 0u64
     while at < f.len {
         let .Some(e) = element(f, at, f.len) else {
@@ -169,6 +190,7 @@ priv fn film_outline(f: [u8]) -> FilmOutline {
             at = std.bytes.find(f, at + 1, f.len, b"\x1f\x43\xb6\x75")
             continue
         }
+        if (e.id == 0x1549a966 || e.id == 0x1043a770 || e.id == 0x1254c367 || e.id == 0x1941a469) && out.about.len() < 100 { out.about.push(e) }
         match e.id {
             // The segment holds all the others.
             0x18538067 => { at = e.at; continue }
@@ -365,12 +387,14 @@ priv fn with_zeros(content: [u8]) -> Vec<u8> {
 }
 
 /// `vorbis` says that macOS has a decoder for it, which came later than the others.
-pub fn read_matroska(f: [u8], vorbis: bool) -> Movie needs { std.tasks.Tasks } {
+/// `sound` is the number of the track to hear, or 0 for the one that the file prefers.
+pub fn read_matroska(f: [u8], vorbis: bool, sound: u64) -> Movie needs { std.tasks.Tasks } {
     let o = film_outline(f)
     if o.tracks.len() == 0 { return no_movie("Its list of tracks is missing or damaged.") }
     let nothing = TrackEntry { number: std.u64.MAX, ..read_listing(f, FilmElement { id: 0, at: 0, end: 0, open: false, cut: false }) }
     let v = if choose(o.tracks, 1) is .Some(i) { o.tracks[i].clone() } else { nothing.clone() }
     let a = if choose(o.tracks, 2) is .Some(i) { o.tracks[i].clone() } else { nothing.clone() }
+    for t in o.tracks { if sound > 0 && t.kind == 2 && t.number == sound { a = t.clone() } }
     let parts = std.tasks.par_map_dynamic(o.clusters, 4, { c => read_cluster(f, c, v.number, a.number) })
     let count = 0u64
     for p in parts { count += p.len() }
@@ -387,6 +411,7 @@ pub fn read_matroska(f: [u8], vorbis: bool) -> Movie needs { std.tasks.Tasks } {
     let tracks: Vec<Track> = []
     let m = Movie.new(f.len)
     let has_film = v.number != nothing.number
+    if a.number != nothing.number { m.heard = a.number }
     if v.sealed { return no_movie("Its video is encrypted or packed in a way this player can't undo.") }
     if has_film && !film_track.known {
         m.video = film_track.name.clone()

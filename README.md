@@ -295,7 +295,36 @@ macOS decodes everything, and AB+ reads the containers that it can't. For MKV, W
 
 WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs, such as DivX 3, Windows Media, Theora and
 most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
-and the footer says so. Of several tracks, the file's default one plays. There are no subtitles.
+and the footer says so. The file's default sound plays first.
+
+The button with three dots has the rest:
+
+- **Subtitles** in MKV, WebM and MP4 (SubRip, ASS, WebVTT and timed text), and from files beside the video with its name, such as `film.srt` or
+  `film.en.ass`. Other files can be added there, or dropped on the picture. They can be shown earlier or later. Bold, italic and underlined text
+  stays, and other styles are left out. Subtitles that are pictures (PGS, VobSub) can't be shown.
+- **Sound track**, if there are several.
+- **Chapters**, which are also marks on the timeline.
+- **Speed**, from 0.25 to 3 times, at the same pitch.
+- **Repeat** everything, or a part from one place to another.
+- **Save** the picture on screen as PNG beside the video, or copy it.
+
+| Key | |
+| --- | --- |
+| Space or K | Play or pause |
+| Left, Right | 5 seconds back or forward, or 10 with Shift |
+| `,` and `.` | One picture back or forward |
+| `<` and `>` | Slower or faster |
+| Page Up, Page Down | The previous or next chapter |
+| Up, Down, M | Louder, quieter, mute |
+| C | Subtitles on or off |
+| Z, X | Subtitles 0.1 seconds earlier or later |
+| A | The next sound track |
+| B | The start of a part to repeat, then its end, then no part |
+| L | Repeat everything |
+| S | Save the picture |
+
+The volume, whether subtitles show and their language are saved. A video of 10 minutes or more goes on where it was left.
+WebKit's player for VP8 has none of this.
 
 The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. If one is playing, the next one starts automatically.
 

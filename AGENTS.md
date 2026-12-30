@@ -70,6 +70,9 @@ A worker reads a file through the core and picks a viewer (`load.rs`). The resul
 message. Tables and lines stay in the core, and the window asks for the rows it shows.
 
 - Blood is a static library behind a C ABI because its Rune bindings were Linux only.
+- `src/media/`: `film.rs` lists the tracks, chapters and subtitles of a film, `subtitles.rs` reads subtitle files, and `more.rs` is the player's menu.
+  Rune plays only the first sound of a file, so another one is played from a source that hides the rest: `OneSound` for MP4, and `Movie::read` with a
+  track for the others.
 - MKV, WebM and AVI are never converted to play: `core/movie.blood` writes an MP4 header for the frames where they are, and
   `Movie::copy` serves the two as one file to AVFoundation. What it accepts is not documented, so compare with ffmpeg after a change.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.

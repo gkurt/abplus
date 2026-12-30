@@ -1,0 +1,189 @@
+/// What a film says about itself, and the text of its subtitles, packed for the window. The window reads the
+/// text by its format. See `matroska.blood` for the elements.
+namespace viewcore
+
+priv const MAX_LISTED: u64 = 10_000
+/// No subtitles are larger, so more is damage.
+priv const MAX_WORDS: u64 = 64_000_000
+
+priv fn put_text(mut b: std.bytes.Bytes, text: str) { put_part(mut b, std.bytes.of_str(text)) }
+
+priv fn put_part(mut b: std.bytes.Bytes, bytes: [u8]) {
+    b.push_u32_le(bytes.len.to_u32())
+    b.push_bytes(bytes)
+}
+
+/// Counts what `see` adds, and puts the count before it.
+priv fn put_list(mut b: std.bytes.Bytes, count: u32, list: std.bytes.Bytes) {
+    b.push_u32_le(count)
+    b.push_bytes(list)
+}
+
+/// The title, the program, the date in nanoseconds since 2001, the length in milliseconds, the tracks, the chapters,
+/// the tags of the whole file, and where the files in it are.
+pub fn film_about(f: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let matroska = has_prefix(f, 0, b"\x1a\x45\xdf\xa3")
+    let o = if matroska { film_outline(f) } else { FilmOutline { scale: 1, tracks: avi_tracks(f), clusters: [], damaged: false, about: [] } }
+    let title = ""
+    let program = ""
+    let date = 0u64
+    let lasts = 0.0
+    let chapters = std.bytes.Bytes.new()
+    let chapter_count = 0u32
+    let tags = std.bytes.Bytes.new()
+    let tag_count = 0u32
+    let files = std.bytes.Bytes.new()
+    let file_count = 0u32
+    for part in o.about {
+        match part.id {
+            0x1549a966 => each(f, part.at, part.end, { i =>
+                match i.id {
+                    0x7ba9 => title = film_words(f, i)
+                    0x5741 => program = film_words(f, i)
+                    0x4461 => date = film_whole_number(f, i)
+                    0x4489 => lasts = real(f, i)
+                    _ => {}
+                }
+            })
+            0x1043a770 => each(f, part.at, part.end, { edition =>
+                // Only the first of several ways to cut the film.
+                if edition.id == 0x45b9 && chapter_count == 0 {
+                    each(f, edition.at, edition.end, { atom => if atom.id == 0xb6 && chapter_count.to_u64() < MAX_LISTED {
+                        let start = 0u64
+                        let name = ""
+                        let hidden = false
+                        each(f, atom.at, atom.end, { c =>
+                            match c.id {
+                                0x91 => start = film_whole_number(f, c)
+                                0x98 => hidden = film_whole_number(f, c) != 0
+                                0x80 => { if name == "" { each(f, c.at, c.end, { d => if d.id == 0x85 { name = film_words(f, d) } }) } }
+                                _ => {}
+                            }
+                        })
+                        if !hidden {
+                            chapters.push_u64_le(start / 1_000_000)
+                            put_text(mut chapters, name)
+                            chapter_count += 1
+                        }
+                    } })
+                }
+            })
+            0x1254c367 => each(f, part.at, part.end, { tag => if tag.id == 0x7373 {
+                // Those of a track or a chapter name it.
+                let whole = true
+                each(f, tag.at, tag.end, { c => if c.id == 0x63c0 {
+                    each(f, c.at, c.end, { t => if (t.id == 0x63c5 || t.id == 0x63c4 || t.id == 0x63c6) && film_whole_number(f, t) != 0 { whole = false } })
+                } })
+                if whole { each(f, tag.at, tag.end, { c => if c.id == 0x67c8 && tag_count.to_u64() < MAX_LISTED {
+                    let name = ""
+                    let value = ""
+                    each(f, c.at, c.end, { s => if s.id == 0x45a3 { name = film_words(f, s) } else if s.id == 0x4487 { value = film_words(f, s) } })
+                    put_text(mut tags, name)
+                    put_text(mut tags, value)
+                    tag_count += 1
+                } }) }
+            } })
+            0x1941a469 => each(f, part.at, part.end, { a => if a.id == 0x61a7 && file_count.to_u64() < MAX_LISTED {
+                let name = ""
+                let kind = ""
+                let data = Place { at: 0, len: 0 }
+                each(f, a.at, a.end, { c =>
+                    match c.id { 0x466e => name = film_words(f, c), 0x4660 => kind = film_words(f, c), 0x465c => data = Place { at: c.at, len: c.end - c.at }, _ => {} }
+                })
+                put_text(mut files, name)
+                put_text(mut files, kind)
+                files.push_u64_le(data.at)
+                files.push_u64_le(data.len)
+                file_count += 1
+            } })
+            _ => {}
+        }
+    }
+    put_text(mut b, title)
+    put_text(mut b, program)
+    b.push_u64_le(date)
+    b.push_u64_le(std.num.clamp(lasts * o.scale.to_f64() / 1e6, 0.0, MAX_SECONDS * 1000.0).to_u64())
+    b.push_u32_le(o.tracks.len().to_u32())
+    for t in o.tracks {
+        b.push_u64_le(t.number)
+        b.push_byte(std.num.min(t.kind, 255).to_u8())
+        put_text(mut b, t.codec)
+        put_text(mut b, t.language)
+        put_text(mut b, t.title)
+        b.push_byte((if t.preferred { 1u8 } else { 0u8 }) | (if t.forced { 2u8 } else { 0u8 }) | (if t.sealed && !t.zlib { 4u8 } else { 0u8 }))
+        b.push_u32_le(t.size.width.to_u32())
+        b.push_u32_le(t.size.height.to_u32())
+        b.push_u64_le(t.each)
+        b.push_u32_le(std.num.clamp(t.rate, 0.0, 10_000_000.0).to_u32())
+        b.push_u32_le(std.num.min(t.channels, 1000).to_u32())
+        b.push_u32_le(std.num.min(t.bits, 1000).to_u32())
+        for c in [t.colour.primaries, t.colour.transfer, t.colour.matrix] { b.push_byte(c) }
+        // The styles of subtitles.
+        put_part(mut b, if t.kind == 0x11 { f[t.setup.at..t.setup.at + std.num.min(t.setup.len, 1 << 20)] } else { f[..0] })
+    }
+    put_list(mut b, chapter_count, chapters)
+    put_list(mut b, tag_count, tags)
+    put_list(mut b, file_count, files)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Something said: when in the file's unit, for how long, and where the words are. `lasts` is `std.u64.MAX` when the file doesn't say.
+@derive(Copy)
+priv struct Said { time: i64, lasts: u64, at: u64, len: u64 }
+
+/// For each text the start and length in milliseconds, with `std.u64.MAX` for one that isn't known, and the words.
+pub fn film_text(f: [u8], track: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let b = std.bytes.Bytes.new()
+    let o = film_outline(f)
+    for t in o.tracks {
+        if t.number != track || t.kind != 0x11 || t.sealed && !t.zlib { continue }
+        let options = std.compress.deflate.Options { max_out: 1 << 20, size_hint: 4096 }
+        let shared = f[t.shared.at..t.shared.at + t.shared.len]
+        for part in std.tasks.par_map_dynamic(o.clusters, 4, { c => said_in(f, c, track) }) { for s in part {
+            if b.len() > MAX_WORDS { break }
+            let words = f[s.at..s.at + s.len]
+            let start = s.time.to_f64() * o.scale.to_f64() / 1e6
+            if start < 0.0 || start > MAX_SECONDS * 1000.0 { continue }
+            b.push_u64_le(start.to_u64())
+            let lasts = if s.lasts == std.u64.MAX { t.each.to_f64() / 1e6 } else { s.lasts.to_f64() * o.scale.to_f64() / 1e6 }
+            b.push_u64_le(if s.lasts == std.u64.MAX && t.each == 0 { std.u64.MAX } else { std.num.min(lasts, MAX_SECONDS * 1000.0).to_u64() })
+            if t.zlib {
+                put_part(mut b, try { std.compress.deflate.inflate_zlib(words, options)? } catch { _e => { let none: Vec<u8> = []; none } })
+            } else {
+                b.push_u32_le((shared.len + words.len).to_u32())
+                b.push_bytes(shared)
+                b.push_bytes(words)
+            }
+        } }
+        break
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn said_in(f: [u8], c: Place, track: u64) -> Vec<Said> {
+    let out: Vec<Said> = []
+    let time = 0u64
+    each(f, c.at, c.at + c.len, { e =>
+        match e.id {
+            0xe7 => time = std.num.min(film_whole_number(f, e), 1 << 53)
+            0xa3 => said(f, e, time, std.u64.MAX, track, mut out)
+            0xa0 => {
+                let lasts = std.u64.MAX
+                each(f, e.at, e.end, { p => if p.id == 0x9b { lasts = std.num.min(film_whole_number(f, p), 1 << 53) } })
+                each(f, e.at, e.end, { p => if p.id == 0xa1 { said(f, p, time, lasts, track, mut out) } })
+            }
+            _ => {}
+        }
+    })
+    out
+}
+
+priv fn said(f: [u8], e: FilmElement, cluster: u64, lasts: u64, track: u64, mut out: Vec<Said>) {
+    let .Some(number) = vint(f, e.at, e.end) else { return }
+    let at = e.at + number.len
+    // Nobody laces subtitles.
+    if e.cut || number.value != track || at + 3 > e.end || f[at + 2] & 6 != 0 || e.end - at > 1 << 20 { return }
+    let since = f[at].to_i64() << 8 | f[at + 1].to_i64()
+    out.push(Said { time: cluster.to_i64() + since - (if since >= 32768 { 65536i64 } else { 0i64 }), lasts, at: at + 3, len: e.end - at - 3 })
+}

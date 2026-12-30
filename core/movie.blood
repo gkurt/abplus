@@ -23,6 +23,8 @@ pub struct Movie {
     pub note: str
     /// Why it can't play.
     pub error: str
+    /// The number of the track with the sound, or 0.
+    pub heard: u64
     priv source: u64
 }
 
@@ -81,7 +83,7 @@ priv const FRONT: u64 = 40
 
 pub fn Movie.new(source: u64) -> Movie {
     let m = Movie {
-        pieces: [], extra: std.bytes.Bytes.new(), size: 0, video: "", sound: "", rate: 0, channels: 0, quicktime: false, note: "", error: "", source,
+        pieces: [], extra: std.bytes.Bytes.new(), size: 0, video: "", sound: "", rate: 0, channels: 0, quicktime: false, note: "", error: "", heard: 0, source,
     }
     let b = std.bytes.Bytes.new()
     b.push_u32_be(24)

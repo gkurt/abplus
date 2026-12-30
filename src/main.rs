@@ -61,7 +61,7 @@ use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, Pixels, TextEdit, Tx, Waker};
 use rune_kit::diff::DiffState;
-use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
+use rune_kit::{DockDropTarget, DockEdge, ImageZoom, MenuState, SortDir};
 
 use crate::core::{Kind, Sort};
 use crate::edit::Then;
@@ -192,6 +192,8 @@ pub struct State {
     pub no_zoom: ImageZoom,
     /// For handlers of a repository that is gone.
     pub no_diff: DiffState,
+    /// For handlers of a player that is gone.
+    pub no_menu: MenuState,
     /// For handlers of a field that is gone.
     pub no_text: TextEdit,
     pub repos: git::Repos,
@@ -260,6 +262,7 @@ impl State {
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
             no_diff: DiffState::default(),
+            no_menu: MenuState::new(),
             no_text: TextEdit::new(""),
             repos: git::Repos::default(),
             checkouts: checkouts::Checkouts::default(),
@@ -453,6 +456,12 @@ impl State {
     /// Opens a file where it was dropped: beside a panel, or in it.
     pub fn drop_file(&mut self, w: WinId, path: &Path, target: DockDropTarget<PaneId>) {
         self.win_mut(w).hover = None;
+        if let DockDropTarget::Leaf { pane, edge: DockEdge::Center } = target
+            && media::subtitles::is_subtitles(&load::file_name(path))
+            && let Some(p) = self.body_mut::<media::Playing>(pane)
+        {
+            return p.add_text(path.to_owned());
+        }
         match target {
             DockDropTarget::Empty => {}
             DockDropTarget::Leaf { pane, edge: DockEdge::Center } => {

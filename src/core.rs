@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::{env, fs, process};
 
+use crate::media::film::{self, Chapter, Film, Track};
+use crate::media::subtitles::Line;
+
 unsafe extern "C" {
     fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64, mode: u32) -> u64;
     fn ev_own(doc: u64, out: *mut u8, out_len: usize) -> u64;
@@ -31,7 +34,8 @@ unsafe extern "C" {
     fn ev_unpacked_info(one: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_unpacked_part(one: u64, from: u64, out: *mut u8, out_len: usize);
     fn ev_unpacked_close(one: u64);
-    fn ev_movie(file: *const u8, file_len: usize, vorbis: u32) -> u64;
+    fn ev_movie(file: *const u8, file_len: usize, vorbis: u32, sound: u64) -> u64;
+    fn ev_film(file: *const u8, file_len: usize, track: u64) -> u64;
     fn ev_movie_close(movie: u64);
     fn ev_movie_info(movie: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_movie_take(movie: u64, pieces: *mut Piece, piece_count: usize, extra: *mut u8, extra_len: usize);
@@ -618,13 +622,15 @@ pub struct Movie {
     pub sound: String,
     /// What to say about a file that plays.
     pub note: String,
+    /// The number of the track with the sound, or 0.
+    pub heard: u64,
 }
 
 impl Movie {
-    /// `vorbis` is whether macOS can decode that kind of sound.
-    pub fn read(doc: Arc<Doc>, vorbis: bool) -> Result<Movie, String> {
+    /// `vorbis` is whether macOS can decode that kind of sound. `sound` is the track to hear, or 0 for the one that the file prefers.
+    pub fn read(doc: Arc<Doc>, vorbis: bool, sound: u64) -> Result<Movie, String> {
         let file = doc.file();
-        let handle = unsafe { ev_movie(file.as_ptr(), file.len(), vorbis as u32) };
+        let handle = unsafe { ev_movie(file.as_ptr(), file.len(), vorbis as u32, sound) };
         trapped()?;
         let packed = match fill(|out, len| unsafe { ev_movie_info(handle, out, len) }) {
             Ok(p) => p,
@@ -638,10 +644,10 @@ impl Movie {
         let mut extra = vec![0; r.u64() as usize];
         let size = r.u64();
         let (rate, channels, quicktime) = (r.u32(), r.u32(), r.byte() != 0);
-        let (video, sound, note, error) = (r.text(), r.text(), r.text(), r.text());
+        let (video, sound, note, error, heard) = (r.text(), r.text(), r.text(), r.text(), r.u64());
         unsafe { ev_movie_take(handle, pieces.as_mut_ptr(), pieces.len(), extra.as_mut_ptr(), extra.len()) };
         trapped()?;
-        if error.is_empty() { Ok(Movie { doc, pieces, extra, size, rate, channels, quicktime, video, sound, note }) } else { Err(error) }
+        if error.is_empty() { Ok(Movie { doc, pieces, extra, size, rate, channels, quicktime, video, sound, note, heard }) } else { Err(error) }
     }
 
     /// Whether there are frames to play, and not just names of codecs.
@@ -667,6 +673,66 @@ impl Movie {
         }
         done
     }
+}
+
+/// What a Matroska, WebM or AVI file says about itself.
+pub fn film(file: &[u8]) -> Result<Film, String> {
+    let packed = film_part(file, 0)?;
+    let mut r = Reader(&packed);
+    let (_title, _program, _date) = (r.text(), r.text(), r.u64());
+    let seconds = r.u64() as f64 / 1000.0;
+    let avi = !crate::media::film::is_matroska(file);
+    let track = |r: &mut Reader| {
+        let id = r.u64();
+        let mut t = Track::new(
+            id,
+            match r.byte() {
+                1 => film::Kind::Video,
+                2 => film::Kind::Sound,
+                0x11 => film::Kind::Text,
+                _ => film::Kind::Other,
+            },
+        );
+        let codec = r.text();
+        (t.codec, t.words) = if avi { (codec, film::Words::Unknown) } else { film::matroska_codec(&codec) };
+        (t.language, t.name) = (r.text(), r.text());
+        let flags = r.byte();
+        (t.preferred, t.forced, t.sealed) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+        t.size = (r.u32(), r.u32());
+        let each = r.u64();
+        if each > 0 && t.kind == film::Kind::Video {
+            t.fps = 1e9 / each as f64;
+        }
+        (t.rate, t.channels, t.bits) = (r.u32(), r.u32(), r.u32());
+        t.colour = [r.byte(), r.byte(), r.byte()];
+        let styles = r.u32() as usize;
+        t.setup = r.take(styles).to_vec();
+        t
+    };
+    let tracks = (0..r.u32()).map(|_| track(&mut r)).collect();
+    let chapters = (0..r.u32()).map(|_| Chapter { at: r.u64() as f64 / 1000.0, name: r.text() }).collect();
+    Ok(Film { seconds, tracks, chapters })
+}
+
+/// The text of a track of a Matroska file.
+pub fn film_text(file: &[u8], track: u64) -> Result<Vec<Line>, String> {
+    let packed = film_part(file, track)?;
+    let mut r = Reader(&packed);
+    let mut out = Vec::new();
+    while !r.0.is_empty() {
+        let (from, lasts, size) = (r.u64(), r.u64(), r.u32() as usize);
+        out.push(Line { from, lasts: (lasts != u64::MAX).then_some(lasts), said: r.take(size).to_vec() });
+    }
+    Ok(out)
+}
+
+fn film_part(file: &[u8], track: u64) -> Result<Vec<u8>, String> {
+    let handle = unsafe { ev_film(file.as_ptr(), file.len(), track) };
+    trapped()?;
+    let mut out = vec![0; unsafe { ev_office_size(handle) } as usize];
+    unsafe { ev_office_take(handle, out.as_mut_ptr(), out.len()) };
+    trapped()?;
+    Ok(out)
 }
 
 #[cfg(test)]

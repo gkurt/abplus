@@ -359,6 +359,35 @@ priv fn put_h264(f: [u8], frames: Vec<FilmFrame>, mut t: Track, size: Size, time
     for k in 0..by_order.len() { t.samples[by_order[k]].time = shown[k] }
 }
 
+/// The tracks of an AVI file, for `film_about`.
+pub fn avi_tracks(f: [u8]) -> Vec<TrackEntry> {
+    let l = layout(f)
+    let out: Vec<TrackEntry> = []
+    for i in 0..l.streams.len() {
+        let s = l.streams[i]
+        if s.setup.len == 0 { continue }
+        let setup = f[s.setup.at..s.setup.at + s.setup.len]
+        let e = read_listing(f, FilmElement { id: 0, at: 0, end: 0, open: false, cut: false })
+        let t = Track.new("", s.sound)
+        e.number = i + 1
+        e.kind = if s.sound { 2 } else { 1 }
+        e.language = ""
+        if s.sound {
+            let _ = old_audio(mut t, setup, [])
+            e.channels = little(setup, 2, 2)
+            e.rate = little(setup, 4, 4).to_f64()
+        } else {
+            let high = little(setup, 8, 4)
+            e.size = Size { width: little(setup, 4, 4), height: if high >= 1 << 31 { (1 << 32) - high } else { high }, wide: 1, tall: 1 }
+            old_video(mut t, setup, [], e.size)
+            e.each = (s.scale.to_f64() / s.rate.to_f64() * 1e9).to_u64()
+        }
+        e.codec = t.name.clone()
+        out.push(move e)
+    }
+    out
+}
+
 /// Whether a frame of MPEG-4 needs no other.
 priv fn is_key(f: [u8], c: FilmFrame, mpeg4: bool) -> bool {
     if c.key is .Some(k) { return k }
@@ -368,7 +397,8 @@ priv fn is_key(f: [u8], c: FilmFrame, mpeg4: bool) -> bool {
     at + 4 < end && f[at + 4] >> 6 == 0
 }
 
-pub fn read_avi(f: [u8]) -> Movie needs { std.tasks.Tasks } {
+/// `heard` is the number of the stream to hear, counted from 1, or 0 for the first.
+pub fn read_avi(f: [u8], heard: u64) -> Movie needs { std.tasks.Tasks } {
     let l = layout(f)
     let none = 1000u64
     let video = none
@@ -377,12 +407,13 @@ pub fn read_avi(f: [u8]) -> Movie needs { std.tasks.Tasks } {
     for i in 0..l.streams.len() {
         let s = l.streams[i]
         if s.setup.len == 0 { continue }
-        if s.sound { if sound == none { sound = i } } else if video == none { video = i }
+        if s.sound { if sound == none || i + 1 == heard { sound = i } } else if video == none { video = i }
     }
     if video == none && sound == none { return no_movie("Its list of tracks is missing or damaged.") }
     let frames = frames_of(f, l, video, sound)
     if frames.len() > MAX_SAMPLES { return no_movie("It has more frames than this player can list.") }
     let m = Movie.new(f.len)
+    if sound != none { m.heard = sound + 1 }
     if video != none {
         let s = l.streams[video]
         let setup = f[s.setup.at..s.setup.at + s.setup.len]

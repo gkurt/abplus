@@ -26,6 +26,13 @@ use crate::pane::{Pane, PaneId};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web;
 
+pub mod film;
+mod more;
+pub mod subtitles;
+
+use film::Film;
+use more::More;
+
 const VIDEO: [&str; 21] = [
     "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "mkv", "webm", "ogv", "mpg", "mpeg", "m2v", "m2ts", "mts", "ts", "vob", "wmv", "asf", "flv",
     "mxf",
@@ -79,7 +86,7 @@ const PREVIEWS: usize = 100;
 const PREVIEW: (f32, f32) = (160.0, 90.0);
 /// Reading the sound of anything longer takes too long for a decoration.
 const LONGEST_WAVE: f64 = 4.0 * 3600.0;
-const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+const SPEEDS: [f32; 10] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 const KNOB: f32 = 12.0;
 
 #[repr(C)]
@@ -98,8 +105,8 @@ unsafe extern "C" {
     fn media_wave(path: *const std::ffi::c_char, peaks: *mut f32, count: usize, stop: *const AtomicBool) -> bool;
 }
 
-/// Volume and mute carry over to the next file.
-static SOUND_LEVEL: Mutex<(f32, bool)> = Mutex::new((1.0, false));
+/// Mute carries over to the next file. `more::Kept` has the volume.
+static MUTED_ALL: AtomicBool = AtomicBool::new(false);
 
 pub fn prepare(source: Source) -> Result<Make, String> {
     let ext = crate::viewer::extension(&source.name);
@@ -115,6 +122,9 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         // Shown in the panel rather than as an error, so that another viewer can still be picked.
         Err(why) => return Ok(Box::new(move |_| Box::new(Unplayable { why }))),
     };
+    let film = Film::read(source.doc.file());
+    let beside = if found.sound_only { Vec::new() } else { subtitles::beside(&source.path) };
+    let (whole, doc) = (source.path.clone(), source.doc);
     let stop = Arc::new(AtomicBool::new(false));
     let (send, peaks) = channel();
     let wants_wave = found.sound_only && matches!(found.source, MediaSource::File(_)) && found.seconds.is_some_and(|s| s < LONGEST_WAVE);
@@ -137,12 +147,12 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             *w = Some(waker.clone());
         }
         let clip = if found.sound_only { Player::audio(found.source.clone()) } else { Player::new(found.source.clone()) };
-        let (volume, muted) = SOUND_LEVEL.lock().map_or((1.0, false), |s| *s);
-        clip.set_volume(volume);
-        clip.set_muted(muted);
+        clip.set_volume(more::kept().volume);
+        clip.set_muted(MUTED_ALL.load(Ordering::Relaxed));
         clip.set_waker(waker.clone());
         clip.preload();
-        Box::new(Playing {
+        let mut out = Playing {
+            more: More::new(whole, doc, film, beside, found.heard, waker.clone()),
             clip,
             source: found.source,
             name,
@@ -156,13 +166,18 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             hover: None,
             scrub: None,
             ticking: None,
-            seen: (0.0, PlayerState::Loading),
+            precise: false,
+            seen: (0.0, PlayerState::Loading, None),
             width: Cell::new(800.0),
-        })
+        };
+        out.begin();
+        Box::new(out)
     }))
 }
 
 struct Found {
+    /// The sound track that the core picked.
+    heard: Option<u64>,
     source: MediaSource,
     sound_only: bool,
     seconds: Option<f64>,
@@ -194,7 +209,7 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
     };
     let kind = container.map_or(format!(".{ext}"), |c| format!("{c} (.{ext})"));
     if file.starts_with(b"\x1a\x45\xdf\xa3") || file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ") {
-        let movie = Movie::read(doc.clone(), vorbis).map_err(|why| format!("This {kind} file can't play. {why} {ELSEWHERE}"))?;
+        let movie = Movie::read(doc.clone(), vorbis, 0).map_err(|why| format!("This {kind} file can't play. {why} {ELSEWHERE}"))?;
         return match (&*movie.video, &*movie.sound) {
             ("VP8", _) if ext == "webm" => Ok(Playable::InWebKit),
             ("", "Vorbis") if !vorbis => decoded_by_rune(path, &kind, file),
@@ -212,7 +227,14 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
             if tracks.audio != 0 && tracks.video == 0 && tracks.rate > 0.0 {
                 codecs.extend(sound_shape(tracks.rate, tracks.channels));
             }
-            Ok(Playable::Here(Found { source, sound_only: info.natural_size.is_none(), seconds: info.duration, codecs: codecs.join(", "), info }))
+            Ok(Playable::Here(Found {
+                source,
+                sound_only: info.natural_size.is_none(),
+                seconds: info.duration,
+                codecs: codecs.join(", "),
+                info,
+                heard: None,
+            }))
         }
         _ if container.is_some() => Err(format!("macOS can't play this {kind} file. {ELSEWHERE}")),
         _ => Err(format!("macOS can't play this {kind} file. It may be damaged or cut short, or use a codec that macOS doesn't have. {ELSEWHERE}")),
@@ -224,7 +246,7 @@ fn decoded_by_rune(path: &Path, kind: &str, file: &[u8]) -> Result<Playable, Str
     if file.len() > 200 << 20 {
         return Err(format!("macOS can't play {kind} files, and this one is too large to decode here (the limit is 200 MB). {ELSEWHERE}"));
     }
-    Ok(Playable::Here(Found { source: path.into(), sound_only: true, seconds: None, codecs: String::new(), info: MediaInfo::default() }))
+    Ok(Playable::Here(Found { source: path.into(), sound_only: true, seconds: None, codecs: String::new(), info: MediaInfo::default(), heard: None }))
 }
 
 /// A file whose container macOS can't read, as one it can.
@@ -244,6 +266,7 @@ fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
     if !movie.note.is_empty() {
         codecs = format!("{codecs}  ·  {}", movie.note);
     }
+    let heard = Some(movie.heard).filter(|h| *h > 0);
     let source = MediaSource::Stream(MediaStream::new(Arc::new(Repacked(movie))));
     let info = MediaInfo::probe(source.clone()).map_err(|why| format!("macOS can't play this {kind} file: {why}. {ELSEWHERE}"))?;
     // macOS lists codecs of which it can only decode a part, so this tries a few pictures.
@@ -260,7 +283,7 @@ fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
             "macOS can't decode the {what} in this {kind} file. It may be damaged, or use a part of {video} that macOS doesn't have. {ELSEWHERE}"
         ));
     }
-    Ok(Playable::Here(Found { source, sound_only: video.is_empty(), seconds: info.duration, codecs, info }))
+    Ok(Playable::Here(Found { source, sound_only: video.is_empty(), seconds: info.duration, codecs, info, heard }))
 }
 
 struct Repacked(Movie);
@@ -284,12 +307,17 @@ impl ByteStream for Repacked {
 }
 
 fn sound_shape(rate: f64, channels: u32) -> [String; 2] {
-    let speakers = match channels {
+    [format!("{} kHz", rate / 1000.0), speakers(channels)]
+}
+
+fn speakers(channels: u32) -> String {
+    match channels {
         1 => "mono".into(),
         2 => "stereo".into(),
+        6 => "5.1".into(),
+        8 => "7.1".into(),
         n => format!("{n} channels"),
-    };
-    [format!("{} kHz", rate / 1000.0), speakers]
+    }
 }
 
 fn codec_name(code: u32) -> String {
@@ -362,8 +390,9 @@ fn trouble(why: &str, k: &Kit) -> El {
         .child(text(why).font(k.ty.body).color(k.c.text_muted).wrap().max_w(440.0).align(Align::Center).role("status"))
 }
 
-struct Playing {
+pub struct Playing {
     clip: Player,
+    more: More,
     source: MediaSource,
     name: String,
     codecs: String,
@@ -381,8 +410,10 @@ struct Playing {
     scrub: Option<f64>,
     /// Wakes the window while the file plays, until this becomes false.
     ticking: Option<Arc<AtomicBool>>,
-    /// The time and state drawn last.
-    seen: (f64, PlayerState),
+    /// It wakes the window often enough for subtitles.
+    precise: bool,
+    /// The time, the state and the time of the picture drawn last.
+    seen: (f64, PlayerState, Option<f64>),
     /// The panel's. `tools` runs before `view`, which isn't told.
     width: Cell<f32>,
 }
@@ -391,13 +422,14 @@ impl Drop for Playing {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.tick(false);
+        self.keep_place(true);
         self.clip.pause();
     }
 }
 
 impl Playing {
     fn seconds(&self) -> f64 {
-        self.clip.duration().or(self.info.duration).filter(|d| *d > 0.0).unwrap_or(0.0)
+        self.clip.duration().or(self.info.duration).filter(|d| *d > 0.0).unwrap_or(self.more.seconds())
     }
 
     fn time(&self) -> f64 {
@@ -438,23 +470,31 @@ impl Playing {
     }
 
     fn keep_level(&self) {
-        if let Ok(mut s) = SOUND_LEVEL.lock() {
-            *s = (self.clip.volume(), self.clip.muted());
+        MUTED_ALL.store(self.clip.muted(), Ordering::Relaxed);
+        let volume = self.clip.volume();
+        if volume > 0.0 {
+            more::keep(|k| k.volume = volume);
         }
     }
 
     /// Starts or ends the thread that moves the scrub bar along. A longer file needs fewer steps.
     fn tick(&mut self, on: bool) {
-        if on == self.ticking.is_some() {
+        let precise = self.more.needs_time();
+        if on == self.ticking.is_some() && (!on || precise == self.precise) {
             return;
         }
+        self.precise = precise;
         if let Some(t) = self.ticking.take() {
             t.store(false, Ordering::Relaxed);
+        }
+        if !on {
             return;
         }
         let (alive, waker) = (Arc::new(AtomicBool::new(true)), self.waker.clone());
         self.ticking = Some(alive.clone());
-        let pause = Duration::from_secs_f64((self.seconds() / 1500.0).clamp(1.0 / 30.0, 0.2));
+        // Subtitles have to be on time.
+        let longest = if self.more.needs_time() { 0.04 } else { 0.2 };
+        let pause = Duration::from_secs_f64((self.seconds() / 1500.0).clamp(1.0 / 30.0, longest));
         thread::spawn(move || {
             while alive.load(Ordering::Relaxed) {
                 thread::sleep(pause);
@@ -533,9 +573,20 @@ impl Body for Playing {
         Vec::new()
     }
 
+    fn over(&self, pane: &Pane, k: &Kit, layer: &mut Vec<El>) {
+        self.menu(pane.id).build_overlay(k, layer);
+    }
+
+    fn frame(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.tick_more(now, tx)
+    }
+
     fn on_key(&mut self, ev: &KeyEvent, _: &mut Tx) -> bool {
         if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
             return false;
+        }
+        if self.more_keys(ev) {
+            return true;
         }
         match &ev.key {
             Key::Text(t) => match t.as_str() {
@@ -565,9 +616,10 @@ impl Body for Playing {
             self.wave = Some(p);
             changed = true;
         }
+        changed |= self.absorb();
         let playing = self.clip.is_playing() && self.clip.state() == PlayerState::Playing;
         self.tick(playing);
-        let now = (self.clip.time(), self.clip.state());
+        let now = (self.clip.time(), self.clip.state(), self.clip.presented_time());
         changed |= now != self.seen || self.hover.is_some();
         self.seen = now;
         changed
@@ -579,6 +631,7 @@ impl Body for Playing {
 
     fn shown(&mut self, on: bool) {
         if !on {
+            self.keep_place(true);
             self.clip.pause();
             self.tick(false);
             self.hover = None;
@@ -664,6 +717,11 @@ impl Playing {
             .fill(rune::Color::BLACK)
             .center()
             .video(&self.clip, SurfaceFit::Fit)
+            .on_layout(move |s: &mut State, r| {
+                if let Some(p) = s.body_mut::<Playing>(id) {
+                    p.picture_is(r[3]);
+                }
+            })
             .on_press(with(id, Playing::toggle));
         // Until it first plays, and at the end, a large button says what a click does.
         let still = !self.clip.is_playing() && self.scrub.is_none();
@@ -678,6 +736,7 @@ impl Playing {
                     .child(icon(&PLAY, 28.0).color(rune::Color::WHITE)),
             );
         }
+        picture = picture.children(self.over_picture(id, k));
         col().key("video").w_full().grow(1.0).min_h(0.0).child(picture).child(
             col()
                 .key("controls")
@@ -713,7 +772,8 @@ impl Playing {
                         ),
                 )
                 .child(self.scrub_bar(id, tall, k))
-                .child(self.buttons(id, beside, k)),
+                .child(self.buttons(id, beside, k))
+                .children(self.told(k)),
         )
     }
 
@@ -739,28 +799,36 @@ impl Playing {
         let exact = !self.clip.is_audio() && !playing && self.time() > 0.0;
         let at = self.scrub.or(self.clip.presented_time()).unwrap_or_else(|| self.time());
         let now = if exact { format!("{}.{:02}", clock(at.floor()), (at.fract() * 100.0) as u32) } else { clock(self.time().floor()) };
-        out = out
-            .child(text(format!("{now} / {}", clock(self.seconds()))).key("time").font(k.ty.mono).color(k.c.text_muted).pl(6.0))
-            .child(el().grow(1.0));
+        out = out.child(text(format!("{now} / {}", clock(self.seconds()))).key("time").font(k.ty.mono).color(k.c.text_muted).pl(6.0).shrink_by(0.0));
+        let chapter = self.more.chapter(self.time()).filter(|_| width > 620.0).map(|c| self.more.chapters()[c].name.clone());
+        let chapter = chapter.map(|c| text(c).key("chapter").font(k.ty.text_small).color(k.c.text_muted).pl(8.0).min_w(0.0).truncate());
+        out = out.child(row().key("said").grow(1.0).min_w(0.0).children(chapter));
+        if !self.clip.is_audio() && self.more.has_text() && width > 340.0 {
+            let on = self.text_is_on();
+            out = out.child(
+                button(&more::SUBTITLES, if on { "Hide the subtitles" } else { "Show the subtitles" })
+                    .shortcut("C")
+                    .pressed(on)
+                    .on_press(with(id, Playing::toggle_text))
+                    .build(k)
+                    .key("subtitles-button"),
+            );
+        }
         let rate = self.clip.rate();
-        if width > 340.0 {
+        if (rate - 1.0).abs() > 0.01 {
             out = out.child(
                 Button::new(format!("{rate}×"))
                     .variant(ButtonVariant::Ghost)
-                    .help("Speed. Shift-comma is slower, Shift-period is faster.")
-                    .on_press(with(id, |p| if p.clip.rate() >= 2.0 { p.clip.set_rate(SPEEDS[0]) } else { p.change_speed(1) }))
+                    .help("Back to the usual speed")
+                    .on_press(with(id, |p| p.clip.set_rate(1.0)))
                     .build(k)
                     .key("speed"),
             );
         }
-        out = out.child(
-            button(&LOOP, "Repeat")
-                .shortcut("L")
-                .pressed(self.clip.looping())
-                .on_press(with(id, |p| p.clip.set_looping(!p.clip.looping())))
-                .build(k)
-                .key("loop"),
-        );
+        if self.clip.looping() {
+            let stop = with(id, |p: &mut Playing| p.clip.set_looping(false));
+            out = out.child(button(&LOOP, "Stop repeating").shortcut("L").pressed(true).on_press(stop).build(k).key("loop"));
+        }
         if self.clip.has_sound() != Some(false) {
             let silent = self.level() <= 0.0;
             out = out.child(
@@ -774,7 +842,7 @@ impl Playing {
                 out = out.child(self.volume_bar(id, k));
             }
         }
-        out
+        out.child(self.menu_button(id, k))
     }
 
     fn volume_bar(&self, id: PaneId, k: &Kit) -> El {
@@ -806,6 +874,10 @@ impl Playing {
         let hover = self.hover.filter(|_| long > 0.0);
         let knob = self.knob();
         let wave = self.wave.clone();
+        let place = move |t: f64| if long > 0.0 { (t / long) as f32 } else { 0.0 };
+        let marks: Vec<f32> = self.more.chapters().iter().filter(|c| c.at > 0.0 && c.at < long).map(|c| place(c.at)).collect();
+        let repeats = self.more.part.map(|p| p.map(place));
+        let (gap, accent) = (if wave.is_some() { k.c.text_faint } else { k.c.page }, k.c.text_accent);
         let bar =
             el().key("scrub")
                 .role("slider")
@@ -850,6 +922,13 @@ impl Playing {
                     } else {
                         out = slider(out, w, h, part, rest, done);
                     }
+                    let (top, tall) = if wave.is_some() { (0.0, h) } else { (h / 2.0 - 2.0, 4.0) };
+                    for at in marks.iter().filter(|m| wave.is_some() || (x(**m) - x(part)).abs() > KNOB / 2.0) {
+                        out = out.rect([x(*at) - 1.0, top, if wave.is_some() { 1.0 } else { 2.0 }, tall], gap);
+                    }
+                    if let [Some(a), b] = repeats {
+                        out = out.rect([x(a), 0.0, (x(b.unwrap_or(a)) - x(a)).max(2.0), 3.0], accent);
+                    }
                     match hover {
                         Some(at) => out
                             .rect([x(at) - 0.5, if wave.is_some() { 0.0 } else { h / 2.0 - 5.0 }, 1.0, if wave.is_some() { h } else { 10.0 }], faint),
@@ -866,7 +945,15 @@ impl Playing {
     /// The time under the pointer, with the picture there.
     fn preview(&self, at: f32, long: f64, k: &Kit) -> El {
         let ready = self.previews.as_ref().and_then(|p| nearest(p, at));
-        let (w, h) = if self.clip.is_audio() { (56.0, 24.0) } else { (PREVIEW.0 + 8.0, PREVIEW.1 + 30.0) };
+        let chapter = self.more.chapter(f64::from(at) * long).map(|c| self.more.chapters()[c].name.clone());
+        let more = if chapter.is_some() { 18.0 } else { 0.0 };
+        let (w, h) = if !self.clip.is_audio() {
+            (PREVIEW.0 + 8.0, PREVIEW.1 + 30.0 + more)
+        } else if chapter.is_some() {
+            (180.0, 24.0 + more)
+        } else {
+            (56.0, 24.0)
+        };
         let room = self.width.get() - if self.clip.is_audio() { 48.0 } else { 24.0 };
         let room = if self.clip.is_audio() { room.min(720.0) } else { room };
         let left = (KNOB / 2.0 + at * (room - KNOB) - w / 2.0).clamp(0.0, (room - w).max(0.0));
@@ -886,7 +973,8 @@ impl Playing {
             let frame = el().key("frame").size(PREVIEW.0, PREVIEW.1).radius(5.0).fill(rune::Color::BLACK);
             card = card.child(if let Some(p) = ready { frame.pixels_fit(p.pixels(), SurfaceFit::Fit) } else { frame });
         }
-        card.child(text(clock(f64::from(at) * long)).font(k.ty.mono).color(k.c.text_base))
+        let chapter = chapter.map(|c| text(c).font(k.ty.text_xsmall).color(k.c.text_muted).max_w(w - 12.0).truncate());
+        card.children(chapter).child(text(clock(f64::from(at) * long)).font(k.ty.mono).color(k.c.text_base))
     }
 }
 
@@ -1038,7 +1126,7 @@ mod tests {
     #[test]
     fn a_repacked_file_reads_the_same_in_pieces() {
         let doc = Doc::open(Bytes::read(&sample("clip.mkv")).unwrap(), "clip.mkv", 0, Mode::Auto).unwrap();
-        let movie = Movie::read(doc, false).unwrap();
+        let movie = Movie::read(doc, false, 0).unwrap();
         let mut all = vec![0; movie.size as usize + 10];
         assert_eq!(movie.copy(0, &mut all), movie.size as usize);
         assert_eq!(&all[4..12], b"ftypisom");
