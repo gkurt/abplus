@@ -846,14 +846,14 @@ impl State {
 
     pub fn choose(&mut self, w: WinId, tx: &mut Tx) {
         tx.open_file(FileDialogOptions { title: "Open".into(), ..Default::default() }, move |s: &mut State, result, _| {
-            s.chosen(w, result.map_err(|e| e.to_string()));
+            s.chosen(w, result.map_err(|e| system::why_no_dialog(&e)));
         });
     }
 
     pub fn choose_folder(&mut self, w: WinId, tx: &mut Tx) {
         let root = self.win(w).files.root.clone();
         let options = FileDialogOptions { title: "Open Folder".into(), directory: Some(root), ..Default::default() };
-        tx.open_folder(options, move |s: &mut State, result, _| s.chosen(w, result.map_err(|e| e.to_string())));
+        tx.open_folder(options, move |s: &mut State, result, _| s.chosen(w, result.map_err(|e| system::why_no_dialog(&e))));
     }
 
     fn chosen(&mut self, w: WinId, result: Result<Option<PathBuf>, String>) {
@@ -1341,6 +1341,9 @@ fn main() {
             s.waker = waker;
             let w = s.windows[0].id;
             if let Some(last) = SESSION.lock().unwrap().take() {
+                if let Some([x, y, ..]) = session::first_place(&last) {
+                    s.place_again(w, (x, y));
+                }
                 s.restore(last);
             }
             let asked = std::mem::take(&mut *FIRST.lock().unwrap());

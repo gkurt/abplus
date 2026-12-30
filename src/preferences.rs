@@ -64,7 +64,7 @@ fn tips(k: &Kit) -> El {
             .gap(12.0)
             .items_start()
             .child(text(in_words(what)).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
-            .child(text(*does).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
+            .child(text(in_words(does)).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
     };
     col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))
 }

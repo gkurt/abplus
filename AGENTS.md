@@ -199,7 +199,8 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - Callers don't ask which system they are on. An area declares its functions as `extern "C"` for macOS, and elsewhere takes the ones of the
   same names from `linux.rs` or `windows.rs` in its folder. Its `WORKS` is false until they do something. `viewer::missing` then takes the
   viewer out of the list with a note, and `Source::can_become` the conversions. Set it to true when the area is done.
-- `fileops`, `openin` and `settings` have a file for macOS too, with the same functions in Rust. `fileops/other.rs` is for both others.
+- `fileops`, `openin` and `settings` have a file for macOS too, with the same functions in Rust. `fileops/other.rs` and
+  `drag/other.rs` are for both others.
   Reading the clipboard takes a moment there, so `with_clip` hands over what is on it when it has arrived.
 - A test that needs such an area has `ignore = "later: …"` outside macOS. Remove that with the stubs.
 - Shortcuts are written with `mod`, which is Cmd on macOS and Ctrl elsewhere. `cmd` is the key with the logo. Outside macOS there is no menu

@@ -59,7 +59,7 @@ fn spelled(text: &str) -> String {
         for at in held.drain(..) {
             out += SIGNS[at].1;
             // A key that is held for a click, or alone.
-            if !matches!(c, '-' | ' ') {
+            if !matches!(c, '-' | ' ' | '.') {
                 out.push('+');
             }
         }
@@ -79,6 +79,7 @@ mod tests {
             ("⌥← and ⌥→", "Alt+← and Alt+→"),
             ("⌥-click a tab", "Alt-click a tab"),
             ("⌥ in the menu", "Alt in the menu"),
+            ("10 with ⇧. Then", "10 with Shift. Then"),
             ("Drop a file", "Drop a file"),
         ];
         for (signs, words) in all {

@@ -9,7 +9,7 @@ use rune_kit::{ButtonSkin, ButtonVariant, IconButton, IconButtonVariant, Kit, Me
 
 use crate::load::file_name;
 use crate::pane::{Open, PaneId};
-use crate::system::REVEAL;
+use crate::system::{REVEAL, why_no_dialog};
 use crate::viewer::{Viewer, plain_name};
 use crate::window::WinId;
 use crate::{Done, State};
@@ -350,7 +350,7 @@ fn choose(s: &mut State, pane: PaneId, tx: &mut Tx) {
         }
         Ok(Some(other)) => say(s, pane, Some(format!("{} is not an app.", file_name(&other)))),
         Ok(None) => {}
-        Err(e) => say(s, pane, Some(e.to_string())),
+        Err(e) => say(s, pane, Some(why_no_dialog(&e))),
     });
 }
 

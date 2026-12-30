@@ -90,6 +90,8 @@ pub struct Win {
     pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
+    /// Where it still has to go, in points.
+    pub wanted: Option<(f64, f64)>,
     /// The menu of the app, where the system has no bar for it.
     pub main_menu: MenuState,
     /// Its last tab is gone, so it closes.
@@ -122,6 +124,7 @@ impl Win {
             deleting: None,
             acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
+            wanted: None,
             main_menu: MenuState::new(),
             closing: false,
             handle: None,
@@ -363,15 +366,25 @@ impl State {
             spec = spec.on_mods(crate::fileops::native::on_modifiers);
         }
         match at {
-            Place::Beside => spec = spec.logical_position((x + 28.0, y + 28.0)),
-            Place::Points((x, y)) => spec = spec.logical_position((x - 80.0, y - 20.0)),
-            Place::Frame([x, y, ..]) => spec = spec.logical_position((x, y)),
+            Place::Beside => spec = self.placed(w, spec, (x + 28.0, y + 28.0)),
+            Place::Points((x, y)) => spec = self.placed(w, spec, (x - 80.0, y - 20.0)),
+            Place::Frame([x, y, ..]) => spec = self.placed(w, spec, (x, y)),
             Place::Pixels(_) => {}
         }
         self.win_mut(w).handle = Some(tx.open_shared_window(spec));
         self.refresh(w);
         self.follow(w);
         w
+    }
+
+    fn placed(&mut self, w: WinId, spec: SharedWindowSpec<State>, at: (f64, f64)) -> SharedWindowSpec<State> {
+        self.place_again(w, at);
+        spec.logical_position(at)
+    }
+
+    /// X11 leaves the first place of a window to the window manager, so it is asked again once the window is there.
+    pub fn place_again(&mut self, w: WinId, at: (f64, f64)) {
+        self.win_mut(w).wanted = cfg!(target_os = "linux").then_some(at);
     }
 
     fn add_window(&mut self, tab: Option<TabId>) -> WinId {
@@ -466,6 +479,11 @@ impl State {
 
 pub fn on_placement(s: &mut State, at: WindowPlacement, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
+    if let Some(at) = s.win_mut(w).wanted.take()
+        && let Some(h) = s.handle(w)
+    {
+        h.set_logical_position(at);
+    }
     // Full screen is not a size to come back to.
     if !at.full_screen && !at.minimized {
         let ((x, y), (width, height)) = (at.logical_position(), at.content_size);
