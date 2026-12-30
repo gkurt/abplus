@@ -32,9 +32,12 @@ tar xf abplus-0.1.0-linux-x86_64.tar.gz && abplus-0.1.0-linux-x86_64/install.sh 
 On other distributions AB+ needs Vulkan with a driver (Mesa has one that works without a graphics card), `libxkbcommon`, for X11 also
 `libxkbcommon-x11`, and `xdg-utils` and `shared-mime-info`. The window for picking files comes from `xdg-desktop-portal`, which desktops have.
 
-Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: 3D models and fonts. Conversions that go through them are missing too. The rest is there, with these differences:
+Nearly everything is there on Linux and Windows too, with these differences:
 
+- **3D models** open on Linux as glTF, STL, OBJ, PLY and 3MF, drawn by AB+ itself. USD, Collada, Alembic and SceneKit files need macOS, and
+  open as text, as the files in them or as bytes, with a note that says so. A model is read only where the process that reads it can be shut in,
+  which takes Linux 5.13 or newer with Landlock turned on. Elsewhere a message says that. They don't open on Windows.
+- **Fonts** are read and drawn by AB+ itself.
 - **PDFs** are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some
   of a page can't be drawn, such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much
   memory, has a message in its place. PDFs with a password don't open, and the text in scanned pages can't be recognized.
@@ -100,7 +103,7 @@ windows/package.sh        # the same as a ZIP file, in dist/
 | Notebook | Jupyter (`.ipynb`) |
 | Book | EPUB, unless it is protected |
 | 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
-| Font | TrueType, OpenType, collections of them, and WOFF |
+| Font | TrueType, OpenType, collections of them, WOFF and WOFF2 |
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`, and `.ppt` from PowerPoint 97 on) and OpenDocument presentations (`.odp`) |
 | The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
@@ -711,4 +714,5 @@ The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), und
 licence, and those of the libraries and the font that come with it.
 
 On Linux and Windows, [hayro](https://github.com/LaurenzV/hayro) draws PDFs, under the MIT License or the Apache License 2.0. The fonts in it, for PDFs
-without their own, are those of PDFium, under the BSD License.
+without their own, are those of PDFium, under the BSD License. The names of characters come from Unicode through
+[unicode_names2](https://github.com/progval/unicode_names2), under the MIT License or the Apache License 2.0, and the Unicode License.

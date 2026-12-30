@@ -39,13 +39,20 @@ rune-codecs = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708b
 rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 # Draws the pages of PDFs.
 hayro = "0.10"
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-unicode = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-jpeg = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-webp = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+# Unpacks WOFF2, which CoreText does on macOS.
+rune-text-fonts = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", features = ["woff2"] }
 tiff = { version = "0.11", default-features = false, features = ["deflate", "fax", "jpeg", "lzw"] }
+# The names of characters, which ICU has on macOS.
+unicode_names2 = "4"
 weezl = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The numbers of the calls that shut in the process that reads models.
+libc = "0.2"
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -58,10 +65,13 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", default-features = false, features = ["manifest-sign"] }
 
-# macOS shows PDFs with PDFKit, and only the tests compare the two there.
+# macOS shows PDFs, models and fonts with its own frameworks, and only the tests draw them there.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 hayro = "0.10"
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
 rune-unicode = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468" }
+rune-text-fonts = { git = "https://github.com/anomalyco/rune", rev = "e6e2dfd54a708be718558d468791a107df267468", features = ["woff2"] }
+unicode_names2 = "4"
 
 [profile.release]
 debug = false

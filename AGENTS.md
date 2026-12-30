@@ -66,6 +66,11 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/pdf.rs`: showing PDFs. `src/pdf/apple.rs` has them in PDFKit's view, and `src/pdf/drawn.rs` draws them elsewhere with the crate `hayro`: `doc.rs` opens
   a file, `guard.rs` finds what would take too much memory, `words.rs` reads text and links, `draw.rs` makes pixels, `work.rs` has the threads and
   `view.rs` what the panel shows. Both have `make.rs` for conversions and searching.
+- `src/model.rs`: showing 3D models. `src/model/apple.rs` has them in SceneKit (`model.m`), and `src/model/drawn.rs` draws them elsewhere:
+  `read.rs` and `read/` have a reader for each type, `scene.rs` is what they make and how one process hands it to the other, `draw.rs` and
+  `draw.wgsl` make pictures of it, `view.rs` is what the panel shows, and `write.rs` writes other types.
+- `src/font.rs`: showing fonts. `src/font/apple.rs` uses CoreText (`font.m`), and `src/font/drawn.rs` is for elsewhere: `file.rs` reads what is
+  in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawzee.
 - `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
@@ -79,7 +84,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
   `src/folder_icons.rs` has the icons of folders, `src/crumbs.rs` draws every path, and `src/checkouts.rs` lists the Git repositories.
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files: from macOS, or from the cache that
-  Linux desktops share, and `thumbs/ours.rs` makes those of pictures.
+  Linux desktops share, and `thumbs/ours.rs` makes those of pictures, fonts and models.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
@@ -252,7 +257,16 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - `office/plain.rs` reads RTF, DOC and ODT to a `Paper`, and `write.rs` writes that. `samples/old.doc` and `old.odt` were made by LibreOffice.
   To check what is written, open it in LibreOffice and compare the text with `textutil -convert txt`.
 - After a file is changed on the Mac, the container can see it cut short or not at all for a while. `docker restart` helps.
-- A model has to be read in a sandbox. `sandboxed` in `model/linux.rs` and `model/windows.rs` doesn't make one yet, and has to before `WORKS` is true.
+- `model/linux.rs` shuts in the process that reads a model. Landlock keeps it from files, except those beside a glTF or OBJ file for reading, and seccomp
+  has a list of the few calls that it may make. Both must hold, or nothing is read. What the process does before `shut_in` must not depend on what is in the
+  model, and a new call that reading needs goes in the list. `a_reader_reaches_nothing_else` tries what must fail. Windows has no such thing yet, so
+  `WORKS` is false there.
+- What the process hands back is untrusted too. `Scene::read` checks every number and place in it before anything is drawn.
+- A model is drawn on a thread with a device of the graphics card of its own, and read back as pixels, so a large one never holds up the window. While it
+  turns, a large shape has fewer triangles and the picture is made smaller until it is quick enough, and a full one follows. This works without a window, so small pictures and tests use it too.
+- The drawn models and fonts also run in the tests on macOS. `ABP_TRY=list ABP_OUT=folder cargo test --release -- --ignored --nocapture model::drawn::tests::try_files`
+  draws a list of models into a folder and says how long that takes.
+- The letters in the font viewer are drawn by Rune from the file itself (`El::glyph_run`), after `layout.rs` has placed them.
 - `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
   Without `LIB`, a check for Windows leaves the core out with a warning.
 - SQLite files are written by the system's library on macOS, by one that Cargo compiles on Linux, and by `winsqlite3.dll` on Windows.

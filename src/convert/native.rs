@@ -29,10 +29,7 @@ unsafe extern "C" {
 }
 
 #[cfg(not(target_os = "macos"))]
-use crate::{
-    font::native::font_plain,
-    picture::native::{picture_about, picture_pixels, picture_write},
-};
+use crate::picture::native::{picture_about, picture_pixels, picture_write};
 
 /// Outside macOS `film.rs` leaves sound and film to ffmpeg, and never comes here.
 #[cfg(not(target_os = "macos"))]
@@ -116,7 +113,11 @@ pub fn as_png(bytes: &[u8], svg: bool) -> Option<Vec<u8>> {
     std::fs::read(out).ok()
 }
 
+#[cfg(not(target_os = "macos"))]
+pub use crate::font::drawn::plain as plain_font;
+
 /// A face of a font as TrueType or OpenType.
+#[cfg(target_os = "macos")]
 pub fn plain_font(bytes: &[u8], face: usize) -> Option<Vec<u8>> {
     let mut size = 0;
     let raw = unsafe { font_plain(bytes.as_ptr(), bytes.len(), face as c_int, &mut size) };
