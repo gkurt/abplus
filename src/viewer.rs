@@ -205,8 +205,6 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
 /// What can't be shown on this system yet, when it is this viewer that shows it.
 pub fn missing(viewer: Viewer, info: &Info, ext: &str) -> Option<&'static str> {
     let (works, what) = match viewer {
-        Viewer::Pages => (pdf::WORKS, "PDFs"),
-        Viewer::Paper => (pdf::WORKS, "The PDF editor"),
         Viewer::Web => (web::WORKS, "Web pages"),
         Viewer::Book => (web::WORKS, "Books"),
         Viewer::Notebook => (web::WORKS, "Notebooks"),

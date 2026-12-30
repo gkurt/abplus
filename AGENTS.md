@@ -57,7 +57,10 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
 - `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
   `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what
-  shows, `work.rs` draws pages on a thread, and `shown.rs` is all that it needs from PDFKit.
+  shows, `work.rs` draws pages on a thread, and `make.rs` makes PDFs from others and from pictures outside macOS.
+- `src/pdf.rs`: showing PDFs. `src/pdf/apple.rs` has them in PDFKit's view, and `src/pdf/drawn.rs` draws them elsewhere with the crate `hayro`: `doc.rs` opens
+  a file, `guard.rs` finds what would take too much memory, `words.rs` reads text and links, `draw.rs` makes pixels, `work.rs` has the threads and
+  `view.rs` what the panel shows. Both have `make.rs` for conversions and searching.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
 - `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
@@ -128,13 +131,20 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
-- The PDF editor writes with Rust of our own, and a view of pages only shows the result. A view for another system needs the functions in
-  `shown.rs`: places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
-- A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and PDFKit read
+- The PDF editor writes with Rust of our own, and a view of pages only shows the result. The editor asks the
+  `View` of either system only for places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
+- A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and `Read` read
   the new bytes before they replace the file. A file that `file.rs` can't read exactly is refused, never repaired.
 - Every mark and field gets an appearance, or other programs show nothing. PDFKit draws notes at 24 points whatever their size, and draws
   fields in its own way, so check a change to `forms.rs` in Chrome too.
 - A `PDFView` has no size when it is made, so `pdf_return` waits for one before it goes to a place.
+- `drawn.rs` also runs in the tests on macOS, which compare it with PDFKit. `ABP_TRY=list cargo test --release -- --ignored --nocapture pdf::drawn::tests::try_files`
+  does that for a list of PDFs: how far the pages are apart (above about 7 of 255 something is missing), and what part of the words is the same.
+- Drawing a page can't be stopped from outside. `words::read` goes through it first, can be stopped, and refuses what is too much. `Shared::watch` leaves a
+  thread behind that takes longer than 20 seconds, and gives up on the file after three.
+- `hayro` takes every transparency group for an isolated one, so a blend inside it doesn't reach what is under it. `groups_of_marks` in `doc.rs` takes the
+  groups off the looks of marks, or a highlight would hide its text. A page that needs this elsewhere gets a note.
+- Everything that `View` in `drawn/view.rs` is asked is answered from what is known. Text that has not been read yet is asked for, and there later.
 - `ABP_TRY=list cargo test --release -- --ignored edit::pdf::tests::try_files` moves a page in each PDF of a list and compares how the pages look.
 - `facts` in `view.rs` fills the footer of a panel: `Body::summary` on the left, and the type, size and line endings on the right. While
   something is searched, `summary` starts with the count, because the find field shows that part.

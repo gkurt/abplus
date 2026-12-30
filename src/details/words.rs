@@ -74,8 +74,8 @@ mod here {
         on_picture(file)
     }
 
-    pub fn pdf(_: &[u8]) -> Vec<(String, String)> {
-        Vec::new()
+    pub fn pdf(file: &[u8]) -> Vec<(String, String)> {
+        crate::pdf::drawn::make::facts(file)
     }
 }
 

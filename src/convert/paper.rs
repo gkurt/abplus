@@ -10,7 +10,7 @@ use std::{env, fs, thread};
 
 use super::page::{self, Block, Document, Picture, Run};
 use super::table::Table;
-use super::{Class, Folder, Options, Place, Source, Work, native, put, stem};
+use super::{Class, Folder, Options, Place, Source, Work, put, stem};
 use crate::html::{code, colours, escape, markdown};
 use crate::viewer::{self, extension};
 use crate::web::{self, Part, archive};
@@ -376,7 +376,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
             paper.print(&pdf, work)?;
             let folder = to.many()?;
             let kind = super::picture_type(id);
-            let count = native::pdf_pages(
+            let (count, _) = crate::pdf::make::pictures(
                 &fs::read(&pdf).map_err(|e| e.to_string())?,
                 kind,
                 &folder.join(format!("{} %d.{id}", to.base.replace("%d", "d"))),

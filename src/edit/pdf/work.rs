@@ -7,8 +7,8 @@ use std::thread;
 use rune::{Pixels, Waker};
 
 use super::draft::Draft;
-use super::shown::draw;
-use crate::pdf::Read;
+use crate::pdf::{Read, draw};
+use crate::system::NAME;
 
 /// Pictures that are kept. Those of a page take about 150 KB.
 const MOST: usize = 300;
@@ -72,7 +72,7 @@ fn work(shared: &Shared, waker: &Waker) {
             drop(now);
             let looks = draft.pages.iter().map(|p| p.look).collect();
             let read = draft.write().and_then(|bytes| {
-                let two = || Read::new(&bytes).map(|r| r.0).ok_or_else(|| "macOS can't show this change".to_owned());
+                let two = || Read::new(&bytes).map(|r| r.0).ok_or_else(|| format!("{NAME} can't show this change"));
                 Ok((two()?, two()?))
             });
             let shown = read.map(|(a, b)| {

@@ -9,10 +9,10 @@ use super::draft::Draft;
 use super::font::FACE;
 use super::forms::{Control, Field};
 use super::marks::{Area, Colour, Kind, Mark, Point, Sight, around, head};
-use super::shown::Place;
 use super::{BAR, Editor, SIZES, Tool, on, with};
 use crate::State;
 use crate::pane::PaneId;
+use crate::pdf::Place;
 use crate::view::Tone;
 
 /// The side of the handle that gives a picture another size.
@@ -428,7 +428,7 @@ impl Editor {
         let shown =
             el().key("pdf-view").label(format!("Page {} of {}", self.now.page.max(1), self.draft.pages.len())).absolute(0.0, 0.0).w_full().h_full();
         let shown = shown.fill(k.c.bg_deep).inert();
-        let shown = if self.view.is_some() { shown.native_view_under(&self.slot) } else { shown };
+        let shown = self.view.iter().fold(shown, |el, v| v.under(el, &self.slot, id, k));
         let mut out = el().key("pdf-canvas").w_full().h_full().on_layout(move |s: &mut State, r| on(s, id, |e| e.area = r)).child(shown);
         if self.view.is_none() {
             out = out.children(self.frames().map(|(page, p, _)| {
@@ -458,7 +458,7 @@ impl Editor {
                 on(s, id, |e| e.drag(d));
             })
             .on_wheel(move |s: &mut State, ev: WheelEvent, _| {
-                on(s, id, |e| e.scroll(f64::from(ev.dx), f64::from(ev.dy)));
+                on(s, id, |e| e.scroll(f64::from(ev.dx), f64::from(ev.dy), !ev.precise));
                 true
             })
             .on_magnify(move |s: &mut State, ev, _| {
@@ -470,13 +470,14 @@ impl Editor {
                 });
                 true
             });
-        out.child(glass).children(self.picked_bar(id, k)).children(self.writing_field(id, k))
+        let bars = self.view.iter().flat_map(|v| v.over(id, false, k)).collect::<Vec<_>>();
+        out.child(glass).children(bars).children(self.picked_bar(id, k)).children(self.writing_field(id, k))
     }
 
-    fn scroll(&mut self, dx: f64, dy: f64) {
+    fn scroll(&mut self, dx: f64, dy: f64, smooth: bool) {
         match &self.view {
             Some(v) => {
-                v.scroll(dx, dy);
+                v.scroll(dx, dy, smooth);
                 self.places = v.places();
             }
             None => self.top -= dy,

@@ -645,9 +645,7 @@ mod tests {
 
     #[test]
     fn documents_say_who_made_them() {
-        if cfg!(target_os = "macos") {
-            has("scan.pdf", &["Title=A scanned page", "Author=AB+", "Made with=AB+ samples", "Pages=1"]);
-        }
+        has("scan.pdf", &["Title=A scanned page", "Author=AB+", "Made with=AB+ samples", "Pages=1"]);
         let book = facts("garden.epub").0;
         assert!(book.iter().any(|f| f.starts_with("Words=")), "{book:?}");
         has("shapes.ttf", &["Family=AB Shapes", "Designer=AB+", "Glyphs=6"]);
