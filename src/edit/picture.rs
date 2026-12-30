@@ -326,7 +326,7 @@ impl Body for Picture {
             let b = IconButton::new(icon).variant(IconButtonVariant::Ghost).help(help).shortcut(keys).disabled(!able);
             b.on_press(call(id, script)).build(k).key(format!("{help}-{id}"))
         };
-        let mut out = vec![tool(&UNDO, "Undo", "cmd+z", self.now.undo, "ab.undo()"), tool(&REDO, "Redo", "cmd+shift+z", self.now.redo, "ab.redo()")];
+        let mut out = vec![tool(&UNDO, "Undo", "mod+z", self.now.undo, "ab.undo()"), tool(&REDO, "Redo", "mod+shift+z", self.now.redo, "ab.redo()")];
         if width > 560.0 {
             out.push(tool(&crate::web::ZOOM_OUT, "Smaller", keys::ZOOM_OUT, true, "ab.zoom('out')"));
         }

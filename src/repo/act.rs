@@ -488,7 +488,7 @@ impl Repo {
                 .variant(ButtonVariant::Submit)
                 .disabled(!ready)
                 .help(if all { "Nothing is staged, so this takes all changes and new files" } else { "Commit what is staged" })
-                .shortcut("cmd+return")
+                .shortcut("mod+return")
                 .on_press(move |s: &mut State| on(s, id, |r| r.commit(false)))
                 .build(k)
                 .key("commit"),

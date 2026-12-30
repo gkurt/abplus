@@ -12,6 +12,11 @@ This file provides guidance to AI agents when working with code in this reposito
 gh workflow run build.yml   # Builds and signs it on GitHub, from main
 (cd core && blood test)
 cargo test --release
+linux/run.sh cargo test --release -j 6                          # On Linux, in the container `abp-linux`
+linux/run.sh cargo clippy --release --all-targets -j 6 -- -D warnings
+linux/run.sh linux/window.sh target/linux/out.png samples/people.csv -- ctrl+comma   # A real window, after a build there
+cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings            # Windows, without a core
+windows/build.sh                                                # abp.exe and viewcore.dll
 ```
 
 Before finishing, run `./checks.sh fix`. The formatter and linters own all mechanical style rules. Fix the code; don't
@@ -58,6 +63,10 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files from macOS.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
+- `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
+  [Other systems](#other-systems).
+- `linux/`: the container for Linux. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
 - `quicklook/`: the Quick Look extension that `bundle.sh` puts in the app. `page.m` makes the page for a file, `colours.m` its
   colours, `check.sh` tests both without Finder.
 - `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
@@ -149,6 +158,25 @@ The Quick Look extension is sandboxed, may use about 100 MB and should answer wi
 - `.github/workflows/build.yml` signs with the secrets `SIGNING_CERTIFICATE` (a PKCS#12 file in base64) and
   `SIGNING_CERTIFICATE_PASSWORD`. Keep signing in a job of its own, so that no dependency or downloaded tool runs beside the key.
 - An ad hoc signature is enough on the Mac that built it.
+
+## Other systems
+
+Linux is tested. Windows is only compiled and nobody has run it, so say so wherever it is mentioned.
+
+- Callers don't ask which system they are on. An area declares its functions as `extern "C"` for macOS, and elsewhere takes the ones of the
+  same names from `linux.rs` or `windows.rs` in its folder. Its `WORKS` is false until they do something. `viewer::missing` then takes the
+  viewer out of the list with a note, and `Source::can_become` the conversions. Set it to true when the area is done.
+- A test that needs such an area has `ignore = "later: …"` outside macOS. Remove that with the stubs.
+- Shortcuts are written with `mod`, which is Cmd on macOS and Ctrl elsewhere. `cmd` is the key with the logo. Outside macOS there is no menu
+  bar to run them, so `commands::on_key` does. Two shortcuts that differ only in Ctrl collide there.
+- `system::move_new` never writes over anything, and is what `settle` uses. Linux renames with `RENAME_NOREPLACE`, or gives a file a second
+  name first, and Windows uses `MoveFileExW` without its flag for replacing. A disk that can do none of these gets a check and then a rename, and what
+  another program puts there between the two is lost. For folders on Linux the second name is no way out.
+- A model has to be read in a sandbox. `sandboxed` in `model/linux.rs` and `model/windows.rs` doesn't make one yet, and has to before `WORKS` is true.
+- `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
+  Without `LIB`, a check for Windows leaves the core out with a warning.
+- SQLite files are written by the system's library on macOS, by one that Cargo compiles on Linux, and by `winsqlite3.dll` on Windows.
+- Rune has no `native_view_under` on X11, and its `NativeView` has no handle there until its place is in a window.
 
 ## Testing on someone's Mac
 

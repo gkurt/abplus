@@ -505,7 +505,7 @@ impl Body for Page {
             out.push(button(&GLOBE, help).pressed(self.remote).on_press(with(id, |p| p.allow(p.scripts, !p.remote))).build(k).key("remote"));
         }
         if self.in_place && width > 480.0 {
-            out.push(button(&RELOAD, "Reload").shortcut("cmd+r").on_press(with(id, |p| p.command('r'))).build(k).key("reload"));
+            out.push(button(&RELOAD, "Reload").shortcut("mod+r").on_press(with(id, |p| p.command('r'))).build(k).key("reload"));
         }
         out
     }

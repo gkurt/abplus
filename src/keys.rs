@@ -5,39 +5,39 @@ use std::borrow::Cow;
 use crate::system::IS_MACOS;
 
 /// F1 does the same.
-pub const COMMANDS: &str = "cmd+shift+p";
-pub const SETTINGS: &str = "cmd+,";
-pub const NEW_TAB: &str = "cmd+t";
-pub const CLOSE_TAB: &str = "cmd+w";
-pub const REOPEN_TAB: &str = "cmd+shift+t";
-pub const CLOSE_PANEL: &str = "cmd+shift+w";
-pub const OPEN: &str = "cmd+o";
-pub const CONVERT: &str = "cmd+shift+s";
-pub const SAVE: &str = "cmd+s";
-pub const EDIT: &str = "cmd+e";
-pub const FIND: &str = "cmd+f";
-pub const COMPARE: &str = "cmd+shift+d";
-pub const OPEN_LAST: &str = "cmd+shift+e";
-// Cmd is Ctrl outside macOS, so these need another key there.
-pub const TERMINAL: &str = if IS_MACOS { "cmd+ctrl+t" } else { "cmd+shift+c" };
-pub const TAB_TO_WINDOW: &str = if IS_MACOS { "cmd+ctrl+n" } else { "cmd+alt+n" };
-pub const MERGE: &str = if IS_MACOS { "cmd+ctrl+m" } else { "cmd+alt+m" };
-pub const SIDE: &str = "cmd+b";
-pub const REPO: &str = "cmd+shift+g";
-pub const THEME: &str = "cmd+shift+l";
-pub const MAXIMIZE: &str = "cmd+shift+m";
-pub const FULL_SCREEN: &str = "cmd+shift+f";
+pub const COMMANDS: &str = "mod+shift+p";
+pub const SETTINGS: &str = "mod+,";
+pub const NEW_TAB: &str = "mod+t";
+pub const CLOSE_TAB: &str = "mod+w";
+pub const REOPEN_TAB: &str = "mod+shift+t";
+pub const CLOSE_PANEL: &str = "mod+shift+w";
+pub const OPEN: &str = "mod+o";
+pub const CONVERT: &str = "mod+shift+s";
+pub const SAVE: &str = "mod+s";
+pub const EDIT: &str = "mod+e";
+pub const FIND: &str = "mod+f";
+pub const COMPARE: &str = "mod+shift+d";
+pub const OPEN_LAST: &str = "mod+shift+e";
+// `mod` is Ctrl outside macOS, so these need another key there. `cmd` would be the key with the logo.
+pub const TERMINAL: &str = if IS_MACOS { "mod+ctrl+t" } else { "mod+shift+c" };
+pub const TAB_TO_WINDOW: &str = if IS_MACOS { "mod+ctrl+n" } else { "mod+alt+n" };
+pub const MERGE: &str = if IS_MACOS { "mod+ctrl+m" } else { "mod+alt+m" };
+pub const SIDE: &str = "mod+b";
+pub const REPO: &str = "mod+shift+g";
+pub const THEME: &str = "mod+shift+l";
+pub const MAXIMIZE: &str = "mod+shift+m";
+pub const FULL_SCREEN: &str = "mod+shift+f";
 /// The same two while nothing is being typed.
 pub const MAXIMIZE_LETTER: &str = "M";
 pub const FULL_SCREEN_LETTER: &str = "F";
 /// These are left out of the menus, where they would take the arrows from text fields.
 pub const BACK: &str = "alt+left";
 pub const FORWARD: &str = "alt+right";
-pub const ACTUAL_SIZE: &str = "cmd+0";
+pub const ACTUAL_SIZE: &str = "mod+0";
 /// Alone, as Cmd-1 is left for tabs.
 pub const WHOLE_SIZE: &str = "1";
-pub const ZOOM_IN: &str = "cmd+=";
-pub const ZOOM_OUT: &str = "cmd+-";
+pub const ZOOM_IN: &str = "mod+=";
+pub const ZOOM_OUT: &str = "mod+-";
 
 /// A text with macOS's signs for keys, in the words of the system it runs on: `⇧⌘P` is Ctrl+Shift+P elsewhere.
 pub fn in_words(text: &str) -> Cow<'_, str> {

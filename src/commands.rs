@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use rune::{El, Key, KeyEvent, Keybind, MenuItem, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Chord, El, Key, KeyEvent, Keybind, MenuItem, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::finder::{card, score};
+use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
 use crate::window::{Place, WinId};
 use crate::{State, keys, openin, side};
@@ -28,11 +29,11 @@ const fn c(menu: &'static str, name: &'static str, keys: &'static str, opens: bo
 
 pub static ALL: [Command; 33] = [
     c("", "Settings…", keys::SETTINGS, true, |s, w, _| s.open_settings(w)),
-    c("File", "New Window", "cmd+n", false, |s, _, tx| _ = s.open_window(None, Place::Beside, tx)),
+    c("File", "New Window", "mod+n", false, |s, _, tx| _ = s.open_window(None, Place::Beside, tx)),
     c("File", "New Tab", keys::NEW_TAB, true, |s, w, _| s.new_tab(w)),
     c("File", "Open…", keys::OPEN, true, |s, w, tx| s.choose(w, tx)),
-    c("File", "Go to File…", "cmd+p", true, |s, w, _| s.open_finder(w)),
-    c("File", "Open Folder…", "cmd+shift+o", true, |s, w, tx| s.choose_folder(w, tx)),
+    c("File", "Go to File…", "mod+p", true, |s, w, _| s.open_finder(w)),
+    c("File", "Open Folder…", "mod+shift+o", true, |s, w, tx| s.choose_folder(w, tx)),
     c("File", "Edit", keys::EDIT, false, |s, w, _| s.toggle_edit(s.focused(w))),
     c("File", "Save", keys::SAVE, false, |s, w, _| s.save(s.focused(w))),
     c("File", "Find…", keys::FIND, false, |s, w, tx| s.find(w, tx)),
@@ -41,8 +42,8 @@ pub static ALL: [Command; 33] = [
     c("File", "Compare Folders…", "", true, |s, w, tx| s.choose_folders(w, None, tx)),
     c("File", "Open in Last App", keys::OPEN_LAST, false, |s, w, _| openin::open_last(s, s.focused(w))),
     c("File", "Open Folder in Terminal", keys::TERMINAL, false, |s, w, _| openin::open_terminal(s, s.focused(w))),
-    c("File", "Next File in Folder", "cmd+]", false, |s, w, _| s.step(w, 1)),
-    c("File", "Previous File in Folder", "cmd+[", false, |s, w, _| s.step(w, -1)),
+    c("File", "Next File in Folder", "mod+]", false, |s, w, _| s.step(w, 1)),
+    c("File", "Previous File in Folder", "mod+[", false, |s, w, _| s.step(w, -1)),
     c("File", "Close Tab", keys::CLOSE_TAB, false, |s, w, _| s.close_tab(w, s.win(w).active)),
     c("File", "Reopen Closed Tab", keys::REOPEN_TAB, true, |s, w, _| s.reopen_tab(w)),
     c("File", "Close Panel", keys::CLOSE_PANEL, false, |s, w, _| s.close_pane(s.focused(w))),
@@ -58,8 +59,8 @@ pub static ALL: [Command; 33] = [
     c("View", "Light or Dark Theme", keys::THEME, false, |s, _, _| s.toggle_theme()),
     c("View", "Maximize or Restore", keys::MAXIMIZE, false, |s, w, _| s.toggle_solo(w, s.focused(w))),
     c("View", "File in Full Screen", keys::FULL_SCREEN, false, |s, w, tx| s.toggle_full(w, s.focused(w), s.win(w).full, tx)),
-    c("View", "Next Tab", "cmd+shift+]", false, |s, w, _| s.step_tab(w, 1)),
-    c("View", "Previous Tab", "cmd+shift+[", false, |s, w, _| s.step_tab(w, -1)),
+    c("View", "Next Tab", "mod+shift+]", false, |s, w, _| s.step_tab(w, 1)),
+    c("View", "Previous Tab", "mod+shift+[", false, |s, w, _| s.step_tab(w, -1)),
     c("View", "Move Tab to New Window", keys::TAB_TO_WINDOW, false, |s, w, tx| _ = s.open_window(Some(s.win(w).active), Place::Beside, tx)),
     c("View", "Merge All Windows", keys::MERGE, false, |s, w, _| s.merge_windows(w)),
     c("View", "Refresh Side Panel", "", false, |s, w, _| s.refresh(w)),
@@ -85,6 +86,17 @@ pub fn menu_items() -> impl Iterator<Item = MenuItem<State>> {
         }
         if c.menu.is_empty() { item } else { item.menu(c.menu) }
     })
+}
+
+/// Runs the command of a shortcut. On macOS the menu bar does that.
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if IS_MACOS {
+        return false;
+    }
+    let is_it = |c: &&Command| !c.keys.is_empty() && Chord::parse(c.keys).is_ok_and(|keys| keys.matches_tx(ev, tx));
+    let Some(command) = ALL.iter().find(is_it) else { return false };
+    command.go(s, tx);
+    true
 }
 
 impl Command {
@@ -267,6 +279,9 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), all);
+        if !IS_MACOS {
+            assert!(keys.iter().all(|k| Keybind::new(k).label().contains("Ctrl+")), "{keys:?}");
+        }
     }
 
     #[test]

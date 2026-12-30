@@ -616,8 +616,8 @@ impl Body for Grid {
             b.on_press(move |s: &mut State| on(s, id, f)).build(k).key(format!("{help}-{id}"))
         };
         let mut out = vec![
-            icon(&UNDO, "Undo", "cmd+z", self.sheet.can(false) || self.typing.is_some(), |g| g.back(false)),
-            icon(&REDO, "Redo", "cmd+shift+z", self.sheet.can(true), |g| g.back(true)),
+            icon(&UNDO, "Undo", "mod+z", self.sheet.can(false) || self.typing.is_some(), |g| g.back(false)),
+            icon(&REDO, "Redo", "mod+shift+z", self.sheet.can(true), |g| g.back(true)),
         ];
         if width > 460.0 {
             out.push(icon(&ADD_ROW, "Add row", "", true, |g| g.insert_rows(true)));

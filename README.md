@@ -10,7 +10,29 @@ ln -s "$PWD/abp" ~/.local/bin/abp   # once, for the command
 abp data.csv
 ```
 
-You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command line tools. macOS only for now.
+You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command line tools. This is for macOS. For the others see [Linux and Windows](#linux-and-windows).
+
+## Linux and Windows
+
+AB+ builds and starts on Linux. The Windows version compiles, but nobody has run it.
+
+Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
+bytes, with a note that says so: PDFs, web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
+pictures that macOS reads. Videos and most sound don't play. The picture editor, "Open in", copying files to the clipboard,
+the Trash and small pictures in folders are missing too, and so are conversions that go through any of these. Tables, data, logs, code, Markdown,
+archives, PNG, JPEG, GIF, WebP and SVG pictures, comparing, Git, and editing text, cells and bytes are there.
+
+Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
+Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
+
+7-Zip and RAR files need `bsdtar`, which is in the package `libarchive-tools` on Debian and Ubuntu, and on Windows as `tar`. Settings are in
+`~/.config/abplus` on Linux and in `%APPDATA%\abplus` on Windows.
+
+```sh
+cargo build --release     # on Linux, with Blood installed or a ready core in ABP_CORE
+linux/run.sh cargo test --release -j 6   # on a Mac, in a container
+windows/build.sh          # on a Mac: abp.exe and viewcore.dll, which stay together
+```
 
 ## Formats
 
@@ -418,6 +440,8 @@ Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
   viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs`, `files.rs` and `checkouts.rs` are the side
   panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+- `src/system.rs` and `src/system/` hold what differs between systems, and `linux.rs` and `windows.rs` in the folder of a viewer are its side of them.
+- `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
 - `samples/` has one small file for each format. The tests read them.

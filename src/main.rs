@@ -1184,7 +1184,7 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_palette(w);
         return true;
     }
-    if s.history_key(w, ev) {
+    if commands::on_key(s, ev, tx) || s.history_key(w, ev) {
         return true;
     }
     // The menu takes this first, except in headless runs.

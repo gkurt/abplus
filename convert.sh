@@ -3,7 +3,7 @@
 # `./convert.sh FOLDER` keeps the new files in FOLDER.
 set -eu
 cd "$(dirname "$0")"
-abp="$PWD/target/release/abp"
+abp="${CARGO_TARGET_DIR:-$PWD/target}/release/abp"
 out="${1:-}"
 if [ -z "$out" ]; then
   out=$(mktemp -d "${TMPDIR:-/tmp}/abplus-convert.XXXXXX")

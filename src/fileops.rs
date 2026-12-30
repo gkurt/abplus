@@ -440,7 +440,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.separator();
     if there {
         menu =
-            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "cmd+c") });
+            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "mod+c") });
         menu = menu.item(paste(w, m)).separator();
     }
     let starred = s.settings.favorites.contains(&m.path);
@@ -474,9 +474,9 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
         menu = menu.separator().item(if m.alt {
-            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "cmd+alt+backspace").danger(true)
+            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "mod+alt+backspace").danger(true)
         } else {
-            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "cmd+backspace")
+            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "mod+backspace")
         });
     }
     menu.build(k, layer)
@@ -528,7 +528,7 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
     let moving = m.alt;
     let mut out = MenuItem::new(format!("{verb}{what}{}", if moving && m.clip.count > 0 { " Here" } else { "" })).aria_disabled(m.clip.count == 0);
     if !matches!(m.from, From::Tab(..)) {
-        out = out.shortcut(Keybind::new(if moving { "cmd+alt+v" } else { "cmd+v" }).label());
+        out = out.shortcut(Keybind::new(if moving { "mod+alt+v" } else { "mod+v" }).label());
     }
     if let Some(names) = m.clip.names.as_ref().filter(|n| n.len() > 1) {
         let some: Vec<String> = names.iter().take(3).map(|p| file_name(p)).collect();

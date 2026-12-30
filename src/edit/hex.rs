@@ -553,8 +553,8 @@ impl Body for Hex {
         };
         let insert = Button::new("Insert").help("Add and remove bytes, which changes the size of the file").pressed(self.insert);
         vec![
-            tool(&UNDO, "Undo", "cmd+z", !self.done.is_empty(), Hex::undo),
-            tool(&REDO, "Redo", "cmd+shift+z", !self.undone.is_empty(), Hex::redo),
+            tool(&UNDO, "Undo", "mod+z", !self.done.is_empty(), Hex::undo),
+            tool(&REDO, "Redo", "mod+shift+z", !self.undone.is_empty(), Hex::redo),
             insert
                 .on_press(move |s: &mut State| {
                     on(s, id, |h| {
