@@ -77,6 +77,7 @@ fn link_macos(out: &Path) {
     build_objc(out, "web", &["AppKit", "Network", "PDFKit", "WebKit"]);
     build_objc(out, "model", &["AppKit", "ModelIO", "QuartzCore", "SceneKit"]);
     build_objc(out, "convert", &["AppKit", "AVFoundation", "AudioToolbox", "CoreText", "ImageIO", "PDFKit", "UniformTypeIdentifiers"]);
+    build_objc(out, "details/words", &["AppKit", "ImageIO", "PDFKit", "Vision"]);
     build_objc(out, "edit/picture", &["AppKit", "ImageIO", "UniformTypeIdentifiers", "WebKit"]);
     for library in ["compression", "sqlite3", "z", "icucore"] {
         println!("cargo:rustc-link-lib={library}");

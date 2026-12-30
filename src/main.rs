@@ -11,6 +11,7 @@ mod convert;
 mod core;
 mod crumbs;
 mod data;
+mod details;
 mod drag;
 mod edit;
 mod fileops;
@@ -63,7 +64,7 @@ use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, AppSpec, FileDialogOptions, ImageCache, Key, KeyEvent, Pixels, TextEdit, Tx, Waker};
 use rune_kit::diff::DiffState;
-use rune_kit::{DockDropTarget, DockEdge, ImageZoom, SortDir};
+use rune_kit::{DockDropTarget, DockEdge, ImageZoom, MenuState, SortDir};
 
 use crate::core::{Kind, Sort};
 use crate::edit::Then;
@@ -105,6 +106,12 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
+    /// What the panel with the details of a file asked for.
+    Details {
+        pane: PaneId,
+        ticket: u64,
+        news: details::News,
+    },
     /// Something outside AB+ was asked for.
     Told {
         win: WinId,
@@ -197,6 +204,8 @@ pub struct State {
     pub no_zoom: ImageZoom,
     /// For handlers of a repository that is gone.
     pub no_diff: DiffState,
+    /// For handlers of a player that is gone.
+    pub no_menu: MenuState,
     /// For handlers of a field that is gone.
     pub no_text: TextEdit,
     pub repos: git::Repos,
@@ -223,6 +232,7 @@ pub struct State {
     pub waiting: Option<edit::Waiting>,
     /// To do as soon as a window can.
     pub next: Option<edit::Then>,
+    pub details: details::Details,
     /// Searches for files under way.
     finding: usize,
     #[cfg(test)]
@@ -268,6 +278,7 @@ impl State {
             still: Cell::new(false),
             no_zoom: ImageZoom::new(),
             no_diff: DiffState::default(),
+            no_menu: MenuState::new(),
             no_text: TextEdit::new(""),
             repos: git::Repos::default(),
             checkouts: checkouts::Checkouts::default(),
@@ -284,6 +295,7 @@ impl State {
             asking: None,
             waiting: None,
             next: None,
+            details: details::Details::default(),
             finding: 0,
             #[cfg(test)]
             workers: Arc::default(),
@@ -467,6 +479,12 @@ impl State {
     /// Opens a file where it was dropped: beside a panel, or in it.
     pub fn drop_file(&mut self, w: WinId, path: &Path, target: DockDropTarget<PaneId>) {
         self.win_mut(w).hover = None;
+        if let DockDropTarget::Leaf { pane, edge: DockEdge::Center } = target
+            && media::subtitles::is_subtitles(&load::file_name(path))
+            && let Some(p) = self.body_mut::<media::Playing>(pane)
+        {
+            return p.add_text(path.to_owned());
+        }
         match target {
             DockDropTarget::Empty => {}
             DockDropTarget::Leaf { pane, edge: DockEdge::Center } => {
@@ -681,6 +699,7 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Details { pane, ticket, news } => self.details_arrived(pane, ticket, news),
             Done::Told { win, result } => {
                 if let Err(why) = result {
                     self.tell(win, why);
@@ -1024,6 +1043,7 @@ impl State {
                 || self.changing
                 || settings
                 || self.apps.waiting()
+                || self.details.busy()
                 || self.panes.iter().any(Pane::busy))
         {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
@@ -1049,6 +1069,7 @@ impl State {
             self.arrange(id);
             changed = true;
         }
+        changed |= self.keep_details();
         self.update_shown();
         self.close_emptied();
         changed

@@ -34,6 +34,8 @@ pub unsafe fn pdf_step(_pdf: *mut c_void, _back: bool) {}
 
 pub unsafe fn pdf_go(_pdf: *mut c_void, _page: i32, _zoom: f64) {}
 
+pub unsafe fn pdf_mark(_pdf: *mut c_void, _page: i32, _places: *const f64, _count: usize) {}
+
 pub unsafe fn pdf_state(_pdf: *mut c_void, _out: *mut Now) {}
 
 pub unsafe fn pdf_close(_pdf: *mut c_void) {}

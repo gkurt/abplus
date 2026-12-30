@@ -454,7 +454,8 @@ fn percent(text: &str) -> Vec<u8> {
     out
 }
 
-fn latin(bytes: &[u8]) -> String {
+/// The characters of Windows-1252.
+pub fn latin(bytes: &[u8]) -> String {
     // What Windows has where Latin-1 has control codes.
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',

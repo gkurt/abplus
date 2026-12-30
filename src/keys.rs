@@ -25,6 +25,7 @@ pub const TERMINAL: &str = if IS_MACOS { "mod+ctrl+t" } else { "mod+shift+c" };
 pub const TAB_TO_WINDOW: &str = if IS_MACOS { "mod+ctrl+n" } else { "mod+alt+n" };
 pub const MERGE: &str = if IS_MACOS { "mod+ctrl+m" } else { "mod+alt+m" };
 pub const SIDE: &str = "mod+b";
+pub const DETAILS: &str = "mod+i";
 pub const REPO: &str = "mod+shift+g";
 pub const THEME: &str = "mod+shift+l";
 pub const MAXIMIZE: &str = "mod+shift+m";

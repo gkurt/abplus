@@ -126,6 +126,21 @@ Draco can't be read.
 A font shows a sample that you can type over, or all its characters, which you can search by the character, its number
 (`U+41`) or its name. The panel on the right has the sliders of a variable font, its OpenType features and what it says about itself.
 
+### Details of a file
+
+Cmd-I shows what is known about the open file in a panel on the right: its size, dates, permissions and, on macOS, the app and the
+address it was downloaded with. Every fact can be copied.
+
+- **Pictures**: size, colour space, depth and resolution, and what the camera noted, such as the lens, exposure and date (EXIF, IPTC and XMP).
+  If a photo or a video has the place where it was taken, the panel says so at the top. "Show on a Map" opens the place on
+  openstreetmap.org in the browser. Nothing is sent before that button is pressed.
+- **Video and sound**: length, bit rate, tags and the cover, and the codec, size, frame rate, colours (with HDR), channels and language of each track.
+- **PDF, Office files, OpenDocument and EPUB**: title, author, dates, program, and the number of pages or words where the file has it.
+- **Programs and libraries** for macOS, Linux and Windows: kind, processors, and whether they are signed. The signature is not checked.
+- **Text in the picture**: "Find Text" recognizes the text in a picture, or on a page of a PDF, also a scanned one. The text can be selected and
+  copied, and its place is marked. macOS does this on the computer itself, without a network.
+- **Checksums**: MD5, SHA-1 and SHA-256, computed when asked for.
+
 Web pages open with scripts and content from other sites off. The strip above a page turns them on.
 
 ## Converting
@@ -357,7 +372,36 @@ macOS decodes everything, and AB+ reads the containers that it can't. For MKV, W
 
 WebM files with VP8 open in WebKit's player, with its own buttons. Other codecs, such as DivX 3, Windows Media, Theora and
 most Xvid files (they have B-frames), get a message with the codec's name. If only the sound can't play, the picture does
-and the footer says so. Of several tracks, the file's default one plays. There are no subtitles.
+and the footer says so. The file's default sound plays first.
+
+The button with three dots has the rest:
+
+- **Subtitles** in MKV, WebM and MP4 (SubRip, ASS, WebVTT and timed text), and from files beside the video with its name, such as `film.srt` or
+  `film.en.ass`. Other files can be added there, or dropped on the picture. They can be shown earlier or later, and in four sizes. Bold, italic and underlined text
+  stays, and other styles are left out. Subtitles that are pictures (PGS, VobSub) can't be shown.
+- **Sound track**, if there are several.
+- **Chapters**, which are also marks on the timeline.
+- **Speed**, from 0.25 to 3 times, at the same pitch.
+- **Repeat** everything, or a part from one place to another.
+- **Save** the picture on screen as PNG beside the video, or copy it.
+
+| Key | |
+| --- | --- |
+| Space or K | Play or pause |
+| Left, Right | 5 seconds back or forward, or 10 with Shift |
+| `,` and `.` | One picture back or forward |
+| `<` and `>` | Slower or faster |
+| Page Up, Page Down | The previous or next chapter |
+| Up, Down, M | Louder, quieter, mute |
+| C | Subtitles on or off |
+| Z, X | Subtitles 0.1 seconds earlier or later |
+| A | The next sound track |
+| B | The start of a part to repeat, then its end, then no part |
+| L | Repeat everything |
+| S | Save the picture |
+
+The volume, whether subtitles show, their size and their language are saved. A video of 10 minutes or more goes on where it was left.
+WebKit's player for VP8 has none of this.
 
 The buttons beside Play, or P and N, go to the previous and next video or sound in the folder. If one is playing, the next one starts automatically.
 

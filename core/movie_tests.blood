@@ -39,7 +39,7 @@ priv fn matroska(clusters: Vec<Vec<u8>>) -> Vec<u8> {
 
 priv fn cluster(at: u8, blocks: Vec<Vec<u8>>) -> Vec<u8> { open_el(b"\x1f\x43\xb6\x75", joined([el(b"\xe7", [at]), joined(blocks)])) }
 
-priv fn read(file: [u8]) -> Movie needs { std.tasks.Tasks } { read_matroska(file, true) }
+priv fn read(file: [u8]) -> Movie needs { std.tasks.Tasks } { read_matroska(file, true, 0) }
 
 /// All bytes of the new file.
 priv fn served(m: Movie, file: [u8]) -> Vec<u8> {
@@ -156,7 +156,7 @@ test "AVI without an index, and sound that is cut anywhere" {
             riff(b"00dc", b"one"), riff(b"01wb", sound.view_of()[..100]), riff(b"00dc", b""), riff(b"JUNK", b"zz"), riff(b"01wb", sound.view_of()[100..]), riff(b"00dc", b"three"),
         ])
         let file = avi(movie, [])
-        let m = read_avi(file)
+        let m = read_avi(file, 0)
         assert m.error == ""
         assert m.video == "Motion JPEG" && m.sound == "MP3" && m.rate == 32000 && m.channels == 1
         let out = served(m, file)
@@ -166,7 +166,7 @@ test "AVI without an index, and sound that is cut anywhere" {
         assert table(out, b"stsz", 1) == [2, 144, 144]
         let at = table(out, b"co64", 1)[1]
         assert out[at..at + 288] == sound.view_of()
-        for cut in 0..file.len() { let _ = read_avi(file[..cut]) }
+        for cut in 0..file.len() { let _ = read_avi(file[..cut], 0) }
     }
 }
 
@@ -176,10 +176,10 @@ test "an AVI index is used when it fits the file" {
     provide { std.tasks.PoolTasks } {
         let movie = joined([riff(b"00dc", b"four"), riff(b"00dc", b"more")])
         let good = avi(movie, riff(b"idx1", joined([entry(16, 4), entry(0, 16)])))
-        let m = read_avi(good)
+        let m = read_avi(good, 0)
         assert table(served(m, good), b"stss", 0) == [1]
         let bad = avi(movie, riff(b"idx1", joined([entry(16, 5), entry(0, 999)])))
-        let w = served(read_avi(bad), bad)
+        let w = served(read_avi(bad, 0), bad)
         assert table(w, b"stsz", 0) == [2, 4, 4]
         assert table(w, b"stss", 0) == []
     }
@@ -190,7 +190,7 @@ test "a codec without a decoder is named" {
         let file = avi(riff(b"00dc", b"one"), [])
         let at = std.bytes.find(file, 0, file.len(), b"MJPG")
         for i in 0..4u64 { file[at + i] = b"wmv3"[i] }
-        let m = read_avi(file)
+        let m = read_avi(file, 0)
         assert m.video == "Windows Media" && m.pieces.len() == 1
     }
 }

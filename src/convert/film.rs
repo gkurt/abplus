@@ -22,7 +22,7 @@ fn repacked(s: &Source, folder: &Path, work: &Work) -> Result<Option<PathBuf>, S
     if !file.starts_with(b"\x1a\x45\xdf\xa3") && !(file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ")) {
         return Ok(None);
     }
-    let movie = Movie::read(s.doc.clone(), media::vorbis())?;
+    let movie = Movie::read(s.doc.clone(), media::vorbis(), 0)?;
     if !movie.plays() {
         return Err(format!("{NAME} has no decoder for the {} in this file", if movie.video.is_empty() { &movie.sound } else { &movie.video }));
     }

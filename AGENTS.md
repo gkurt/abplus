@@ -57,6 +57,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
+- `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
+  colour profiles, `film.rs` tracks and tags, `document.rs` documents and fonts, `program.rs` Mach-O, ELF and PE, `sums.rs` checksums, and
+  `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
@@ -82,6 +85,9 @@ A worker reads a file through the core and picks a viewer (`load.rs`). The resul
 message. Tables and lines stay in the core, and the window asks for the rows it shows.
 
 - Blood is a static library behind a C ABI because its Rune bindings were Linux only.
+- `src/media/`: `film.rs` lists the tracks, chapters and subtitles of a film, `subtitles.rs` reads subtitle files, and `more.rs` is the player's menu.
+  Rune plays only the first sound of a file, so another one is played from a source that hides the rest: `OneSound` for MP4, and `Movie::read` with a
+  track for the others.
 - MKV, WebM and AVI are never converted to play: `core/movie.blood` writes an MP4 header for the frames where they are, and
   `Movie::copy` serves the two as one file to AVFoundation. What it accepts is not documented, so compare with ffmpeg after a change.
 - Every file is untrusted. Damaged and huge files must end in a message, never a crash or a frozen window.

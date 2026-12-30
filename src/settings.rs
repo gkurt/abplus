@@ -73,6 +73,32 @@ pub fn side_file(name: &str) -> Option<PathBuf> {
     file().map(|f| f.with_file_name(name))
 }
 
+/// Files whose place is kept.
+const MOST_PLACES: usize = 300;
+
+/// Where the person was in a file when it was closed, as `keep_place` wrote it in `list`.
+pub fn place_in(list: &str, path: &Path) -> Option<usize> {
+    let (all, path) = (fs::read_to_string(side_file(list)?).ok()?, path.to_string_lossy());
+    all.lines().find_map(|l| l.split_once('\t').filter(|(_, p)| *p == path).and_then(|(n, _)| n.parse().ok()))
+}
+
+pub fn keep_place(list: &str, path: &Path, place: usize) {
+    let Some(file) = side_file(list) else { return };
+    let all = fs::read_to_string(&file).unwrap_or_default();
+    let new = with_place(&all, &path.to_string_lossy(), place);
+    if new != all {
+        let _ = file.parent().map(fs::create_dir_all);
+        // Losing a place is not worth an error on screen.
+        let _ = fs::write(file, new);
+    }
+}
+
+/// The list of places with one more, the newest first.
+fn with_place(all: &str, path: &str, place: usize) -> String {
+    let others = all.lines().filter(|l| l.split_once('\t').is_some_and(|(_, p)| p != path)).take(MOST_PLACES - 1);
+    std::iter::once(format!("{place}\t{path}\n")).chain(others.map(|l| format!("{l}\n"))).collect()
+}
+
 impl Settings {
     pub fn load() -> Settings {
         file().and_then(|f| fs::read_to_string(f).ok()).map_or_else(Settings::default, |t| Settings::parse(&t))
@@ -289,6 +315,12 @@ pub fn show_finder_settings() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_are_kept_once_for_each_file() {
+        let all = with_place("5\t/a\n7\t/b\nbroken\n", "/b", 2040);
+        assert_eq!(all, "2040\t/b\n5\t/a\n");
+    }
 
     #[test]
     fn taking_types_over_can_be_undone() {

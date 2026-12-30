@@ -294,11 +294,11 @@ priv fn packed_office(file: [u8], name: str) -> Vec<u8> {
 // Films ------------------------------------------------------------------------------------------
 
 /// Lists the frames of a Matroska, WebM or AVI file as an MP4. `ev_movie_take` or `ev_movie_close` frees it.
-/// `vorbis` is whether macOS can decode that.
+/// `vorbis` is whether macOS can decode that. `sound` is the track to hear, or 0 for the one that the file prefers.
 @export("ev_movie")
-pub fn ev_movie(file: [u8], vorbis: u32) -> u64 {
+pub fn ev_movie(file: [u8], vorbis: u32, sound: u64) -> u64 {
     let movie = provide { std.tasks.PoolTasks } {
-        if has_prefix(file, 0, b"\x1a\x45\xdf\xa3") { read_matroska(file, vorbis != 0) } else if has_prefix(file, 0, b"RIFF") { read_avi(file) } else {
+        if has_prefix(file, 0, b"\x1a\x45\xdf\xa3") { read_matroska(file, vorbis != 0, sound) } else if has_prefix(file, 0, b"RIFF") { read_avi(file, sound) } else {
             no_movie("It doesn't start like one.")
         }
     }
@@ -309,7 +309,7 @@ pub fn ev_movie(file: [u8], vorbis: u32) -> u64 {
 pub fn ev_movie_close(movie: u64) { let _ = std.hot.try_box_drop<Movie>(movie) }
 
 /// How many pieces there are, how long the extra bytes and the whole MP4 are, the rate and channels
-/// of the sound, whether it is a `.mov` file, the codecs, a note and an error.
+/// of the sound, whether it is a `.mov` file, the codecs, a note, an error, and the track of the sound.
 @export("ev_movie_info")
 pub fn ev_movie_info(movie: u64, mut out: [u8]) -> u64 {
     let packed = std.hot.with_box<Movie, Vec<u8>>(movie, { m =>
@@ -321,6 +321,7 @@ pub fn ev_movie_info(movie: u64, mut out: [u8]) -> u64 {
         b.push_u32_le(m.channels)
         b.push_byte(if m.quicktime { 1 } else { 0 })
         for text in [m.video.clone(), m.sound.clone(), m.note.clone(), m.error.clone()] { put(mut b, std.bytes.of_str(text)) }
+        b.push_u64_le(m.heard)
         std.bytes.Bytes.into_vec(move b)
     })
     give(packed, mut out)
@@ -332,4 +333,11 @@ pub fn ev_movie_take(movie: u64, mut pieces: [Piece], mut extra: [u8]) {
     let m = std.hot.box_into_inner<Movie>(movie)
     let _ = std.slice.copy_from(mut pieces, m.pieces.view_of())
     let _ = std.slice.copy_bytes(mut extra, m.extra.view_of())
+}
+
+/// What a Matroska, WebM or AVI file says about itself, or with `track` the text of that track.
+/// `ev_office_size`, `ev_office_take` and `ev_office_close` work on it too.
+@export("ev_film")
+pub fn ev_film(file: [u8], track: u64) -> u64 {
+    std.hot.box_new_shared<Vec<u8>>(if track == 0 { film_about(file) } else { provide { std.tasks.PoolTasks } { film_text(file, track) } })
 }

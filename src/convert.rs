@@ -574,6 +574,17 @@ pub fn convert(path: &Path, to: &'static Format, o: &Options, folder: &Path, wor
     Ok(Made { path: first, note })
 }
 
+/// Writes a new file in `folder`. It gets a number when its name is taken.
+pub fn put_new(folder: &Path, stem: &str, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let hidden = Folder::new(folder)?;
+    let name = Name::new(folder, stem, ending);
+    let from = hidden.path().join("new");
+    put(&from, bytes)?;
+    let to = folder.join(format!("{}.{ending}", name.base));
+    settle(&from, &to)?;
+    Ok(to)
+}
+
 /// Makes one PDF from many files.
 pub fn join(paths: &[PathBuf], o: &Options, folder: &Path, work: &Work) -> Result<Made, String> {
     let pdf = format("pdf").ok_or("PDF is missing")?;
@@ -1007,34 +1018,19 @@ fn repack(s: &Source, to: &Place) -> Result<String, String> {
 
 /// SubRip and WebVTT differ in little: a header, numbers and the sign before the thousandths.
 fn subtitles(text: &str, id: &str) -> Result<String, String> {
-    let clock = |t: &str| -> Option<String> {
-        let t = t.split_whitespace().next()?.replace(',', ".");
-        let (clock, rest) = t.split_once('.')?;
-        let parts: Vec<u32> = clock.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
-        let (h, m, s) = match parts[..] {
-            [h, m, s] => (h, m, s),
-            [m, s] => (0, m, s),
-            _ => return None,
-        };
-        let sign = if id == "srt" { ',' } else { '.' };
-        Some(format!("{h:02}:{m:02}:{s:02}{sign}{rest:0<3}"))
-    };
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let sign = if id == "srt" { ',' } else { '.' };
+    let clock = |t: u64| format!("{:02}:{:02}:{:02}{sign}{:03}", t / 3_600_000, t / 60_000 % 60, t / 1000 % 60, t % 1000);
     let mut out = if id == "vtt" { "WEBVTT\n\n".to_owned() } else { String::new() };
-    let mut count = 0;
-    for block in text.split("\n\n") {
-        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
-        let Some((from, to)) = lines.next().and_then(|l| l.split_once("-->")) else { continue };
-        let (Some(from), Some(to)) = (clock(from), clock(to)) else { continue };
-        let said = lines.collect::<Vec<_>>().join("\n");
-        count += 1;
+    let all = media::subtitles::blocks(text);
+    for (i, b) in all.iter().enumerate() {
+        let times = format!("{} --> {}", clock(b.from), clock(b.to));
         match id {
-            "srt" => out += &format!("{count}\n{from} --> {to}\n{said}\n\n"),
-            "vtt" => out += &format!("{from} --> {to}\n{said}\n\n"),
-            _ => out += &format!("{}\n", page::read(&said, &mut |_| None).text().trim()),
+            "srt" => out += &format!("{}\n{times}\n{}\n\n", i + 1, b.said),
+            "vtt" => out += &format!("{times}\n{}\n\n", b.said),
+            _ => out += &format!("{}\n", page::read(&b.said, &mut |_| None).text().trim()),
         }
     }
-    if count == 0 { Err("There are no subtitles in this file".into()) } else { Ok(out) }
+    if all.is_empty() { Err("There are no subtitles in this file".into()) } else { Ok(out) }
 }
 
 /// The first word of the command that converts files.
