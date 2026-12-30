@@ -5,23 +5,22 @@
 
 use std::any::Any;
 use std::cell::Cell;
-use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_void};
+use std::ffi::{CStr, CString, OsString, c_char, c_void};
 use std::io::Read as _;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, el};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
 use crate::core::{Bytes, Listing, MemberKind, unpack};
 use crate::pane::{Pane, PaneId};
+use crate::system::{NAME, c_path, holder};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web::Broken;
@@ -52,7 +51,7 @@ pub fn format(ext: &str) -> &'static str {
 }
 
 #[repr(C)]
-struct File {
+pub struct File {
     name: *const c_char,
     bytes: *const u8,
     length: usize,
@@ -60,7 +59,7 @@ struct File {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
-struct Facts {
+pub struct Facts {
     size: [f32; 3],
     triangles: i32,
     polygons: i32,
@@ -69,6 +68,10 @@ struct Facts {
     clips: i32,
 }
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn model_convert(path: *const c_char, extension: *const c_char, files: *const File, count: usize, out: *const c_char) -> *mut c_char;
     fn model_write(from: *const c_char, kind: *const c_char, out: *const c_char) -> *mut c_char;
@@ -81,6 +84,18 @@ unsafe extern "C" {
     fn model_command(model: *mut c_void, key: c_char);
     fn model_play(model: *mut c_void, clip: i32, play: bool);
     fn model_close(model: *mut c_void);
+}
+
+#[cfg(target_os = "linux")]
+#[path = "model/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "model/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
+unsafe extern "C" {
     fn free(what: *mut c_void);
 }
 
@@ -116,8 +131,7 @@ fn convert(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
         }
     }
     let files: Vec<File> = parts.iter().map(|(name, b)| File { name: name.as_ptr(), bytes: b.as_ptr(), length: b.len() }).collect();
-    let c = |s: &OsStr| CString::new(s.as_bytes()).map_err(|e| e.to_string());
-    let (path, ext, out) = (c(path.as_os_str())?, c(ext.as_ref())?, c(out.as_os_str())?);
+    let (path, ext, out) = (c_path(path)?, c_path(ext.as_ref())?, c_path(out)?);
     // SAFETY: all of these outlive the call.
     taken(unsafe { model_convert(path.as_ptr(), ext.as_ptr(), files.as_ptr(), files.len(), out.as_ptr()) }).map_or(Ok(()), Err)
 }
@@ -126,8 +140,7 @@ fn convert(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
 fn rewrite(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     let scene = out.with_extension("scene");
     convert(path, ext, &scene)?;
-    let c = |s: &OsStr| CString::new(s.as_bytes()).map_err(|e| e.to_string());
-    let (from, kind, to) = (c(scene.as_os_str())?, c(out.extension().unwrap_or_default())?, c(out.as_os_str())?);
+    let (from, kind, to) = (c_path(&scene)?, c_path(out.extension().unwrap_or_default().as_ref())?, c_path(out)?);
     // SAFETY: all of these outlive the call.
     let done = taken(unsafe { model_write(from.as_ptr(), kind.as_ptr(), to.as_ptr()) }).map_or(Ok(()), Err);
     let _ = fs::remove_file(scene);
@@ -186,9 +199,9 @@ fn converted(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     run(path, ext, out, false)
 }
 
-/// The process may write only the file `out`, or with `folder` what is in its folder.
-fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
-    let me = env::current_exe().map_err(|e| e.to_string())?;
+/// This program in a sandbox, where it may write only the file `out`, or with `folder` what is in its folder, and reach no network.
+#[cfg(target_os = "macos")]
+fn sandboxed(me: &Path, out: &Path, folder: bool) -> std::process::Command {
     let rules = "(version 1)(allow default)(deny network*)(deny file-write* (subpath \"/\"))(allow file-write* (literal (param \"OUT\")))\
                  (allow file-write* (subpath (param \"FOLDER\")))(allow file-write* (subpath \"/dev\"))";
     // Where macOS puts a USDZ together, whatever `TMPDIR` says.
@@ -197,19 +210,21 @@ fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
     } else {
         ""
     };
+    let mut param = OsString::from("OUT=");
+    param.push(out);
+    let mut around = OsString::from("FOLDER=");
+    around.push(if folder { out.parent().unwrap_or(out) } else { out });
+    let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
+    command.arg("-D").arg(param).arg("-D").arg(around).args(["-p", &format!("{rules}{more}")]).arg(me);
+    command
+}
+
+/// The process may write only the file `out`, or with `folder` what is in its folder.
+fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
+    let me = env::current_exe().map_err(|e| e.to_string())?;
     // macOS knows the folder for temporary files under a longer name.
     let real = out.parent().and_then(|p| p.canonicalize().ok()).zip(out.file_name()).map_or(out.to_owned(), |(p, n)| p.join(n));
-    let mut param = OsString::from("OUT=");
-    param.push(&real);
-    let mut around = OsString::from("FOLDER=");
-    around.push(if folder { real.parent().unwrap_or(&real) } else { &real });
-    let mut child = Command::new("/usr/bin/sandbox-exec")
-        .arg("-D")
-        .arg(param)
-        .arg("-D")
-        .arg(around)
-        .args(["-p", &format!("{rules}{more}")])
-        .arg(me)
+    let mut child = sandboxed(&me, &real, folder)
         .args([HELPER, ext])
         .args([path, &real])
         .args(folder.then_some("write"))
@@ -235,7 +250,7 @@ fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
     }
     let mut why = String::new();
     let _ = child.stdout.take().map(|o| o.take(2000).read_to_string(&mut why));
-    Err(if why.is_empty() { "macOS stopped while reading it, so it may be damaged".into() } else { why })
+    Err(if why.is_empty() { format!("{NAME} stopped while reading it, so it may be damaged") } else { why })
 }
 
 /// A scene on its way from the worker that read it to the window.
@@ -268,7 +283,7 @@ fn read(path: &Path, ext: &str) -> Result<(Scene, About), String> {
     let out: PathBuf = env::temp_dir().join(format!("abplus-model-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let done = converted(path, ext, &out);
     let scene = done.and_then(|()| {
-        let name = CString::new(out.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let name = c_path(&out)?;
         // SAFETY: the name outlives the call.
         let scene = Scene(unsafe { model_read(name.as_ptr()) });
         if scene.0.is_null() { Err("it is damaged".into()) } else { Ok(scene) }
@@ -292,10 +307,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
         };
         let slot = NativeView::new();
         // SAFETY: the holder is a live view, and model.m takes the scene over.
-        let raw = match slot.window_handle().ok().map(|h| h.as_raw()) {
-            Some(RawWindowHandle::AppKit(h)) => unsafe { model_new(h.ns_view.as_ptr(), std::mem::replace(&mut scene.0, null_mut())) },
-            _ => null_mut(),
-        };
+        let raw = holder(&slot).map_or(null_mut(), |h| unsafe { model_new(h, std::mem::replace(&mut scene.0, null_mut())) });
         let playing = about.facts.clips > 0;
         let model = Model {
             raw,
@@ -611,6 +623,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: 3D models")]
     fn models_have_their_shapes() {
         for (name, triangles, size, unit, upright) in [
             ("cube.stl", 12, [20.0, 20.0, 20.0], "", false),
@@ -631,6 +644,7 @@ mod tests {
 
     /// Only our own readers. Apple's may crash, which is why they run elsewhere.
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: 3D models")]
     fn damaged_models_end_in_a_message() {
         let dir = env::temp_dir().join(format!("abplus-models-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();

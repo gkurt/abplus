@@ -4,18 +4,18 @@ use std::any::Any;
 use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, el};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::pane::{Pane, PaneId};
+use crate::system::{NAME, holder};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Now {
+pub struct Now {
     /// 0 when the page fits the panel's width.
     zoom: f64,
     page: i32,
@@ -24,6 +24,10 @@ struct Now {
     searching: bool,
 }
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn pdf_read(bytes: *const u8, length: usize, pages: *mut i32) -> *mut c_void;
     fn pdf_drop(document: *mut c_void);
@@ -36,6 +40,15 @@ unsafe extern "C" {
     fn pdf_state(pdf: *mut c_void, out: *mut Now);
     fn pdf_close(pdf: *mut c_void);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "pdf/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "pdf/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
 
 /// A document on its way from the worker that read it to the window.
 struct Read(*mut c_void);
@@ -57,7 +70,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
     // SAFETY: pdf.m copies the bytes.
     let read = Read(unsafe { pdf_read(bytes.as_ptr(), bytes.len(), &mut pages) });
     if read.0.is_null() {
-        return Err("macOS can't read this PDF. It may be damaged".into());
+        return Err(format!("{NAME} can't read this PDF. It may be damaged"));
     }
     Ok(Box::new(move |waker| {
         let slot = NativeView::new();
@@ -85,11 +98,11 @@ impl View {
             // SAFETY: `context` is the waker below, which outlives the view.
             unsafe { (*context.cast::<Waker>())() }
         }
-        let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
+        let holder = holder(slot)?;
         let waker = Box::into_raw(Box::new(waker));
         let document = std::mem::replace(&mut read.0, std::ptr::null_mut());
         // SAFETY: the holder is a live view, and pdf.m takes the document over.
-        Some(View { raw: unsafe { pdf_new(holder.ns_view.as_ptr(), document, wake, waker.cast()) }, waker })
+        Some(View { raw: unsafe { pdf_new(holder, document, wake, waker.cast()) }, waker })
     }
 
     // SAFETY, for all below: the view is alive until `drop`.

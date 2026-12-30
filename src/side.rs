@@ -13,8 +13,9 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, ScrollBar, Se
 
 use crate::crumbs::{self, Go, place_name};
 use crate::fileops::{From, grips};
-use crate::files::{self, Entry, Kind, home, id};
+use crate::files::{self, Entry, Kind, id};
 use crate::pane::{Pane, next_version};
+use crate::system::home;
 use crate::view::{Tone, banner, panel_button, theme_button};
 use crate::window::WinId;
 use crate::{APP, Done, Dragged, State};

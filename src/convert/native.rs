@@ -1,23 +1,24 @@
 //! What `convert.m` does with macOS's own frameworks.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use super::{Options, Work};
+use crate::system::c_path as c;
 
+/// `side` is 0 for a picture as large as it is, `stop` becomes true when the person has had enough, and `done` counts to 1000.
 #[repr(C)]
-struct Job {
-    quality: f64,
-    side: c_int,
-    bare: bool,
-    stop: *const AtomicBool,
-    done: *const AtomicU32,
+pub struct Job {
+    pub quality: f64,
+    pub side: c_int,
+    pub bare: bool,
+    pub stop: *const AtomicBool,
+    pub done: *const AtomicU32,
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn free(what: *mut c_void);
     fn picture_write(bytes: *const u8, length: usize, svg: bool, kind: *const c_char, out: *const c_char, job: *const Job) -> *mut c_char;
     fn picture_pixels(bytes: *const u8, length: usize, svg: bool, side: c_int, width: *mut u32, height: *mut u32) -> *mut u8;
     fn picture_about(bytes: *const u8, length: usize, width: *mut u32, height: *mut u32) -> bool;
@@ -29,6 +30,18 @@ unsafe extern "C" {
     fn sound_write(path: *const c_char, kind: c_char, out: *const c_char, job: *const Job) -> *mut c_char;
     fn film_write(path: *const c_char, mov: bool, hevc: bool, out: *const c_char, copied: *mut bool, job: *const Job) -> *mut c_char;
     fn film_gif(path: *const c_char, out: *const c_char, cut: *mut bool, job: *const Job) -> *mut c_char;
+}
+
+#[cfg(not(target_os = "macos"))]
+use crate::{
+    font::native::font_plain,
+    media::native::{film_gif, film_write, sound_write},
+    pdf::native::{pdf_from_picture, pdf_join, pdf_pictures, pdf_words},
+    picture::native::{picture_about, picture_pixels, picture_write},
+};
+
+unsafe extern "C" {
+    fn free(what: *mut c_void);
 }
 
 fn job(o: &Options, work: &Work) -> Job {
@@ -46,10 +59,6 @@ fn told(raw: *mut c_char) -> Result<(), String> {
         free(raw.cast());
         Err(text)
     }
-}
-
-fn c(path: &Path) -> Result<CString, String> {
-    CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Bytes that C has made, as our own.

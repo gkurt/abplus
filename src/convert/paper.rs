@@ -142,12 +142,6 @@ pub fn tables(all: &[Table], to: &Place, work: &Work) -> Result<(), String> {
     Paper { wide, ..Paper::html(page) }.print(&to.file(), work)
 }
 
-/// Runs macOS's own converter of documents.
-pub fn textutil(from: &Path, kind: &str, to: &Path) -> Result<(), String> {
-    let done = Command::new("/usr/bin/textutil").args(["-convert", kind, "-output"]).arg(to).arg(from).output().map_err(|e| e.to_string())?;
-    if done.status.success() && to.exists() { Ok(()) } else { Err("macOS can't convert this document. It may be damaged".into()) }
-}
-
 fn source(s: &Source) -> viewer::Source {
     viewer::Source { path: s.path.clone(), name: s.name.clone(), doc: s.doc.clone() }
 }
@@ -415,7 +409,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
             return Ok(String::new());
         }
         "odt" | "rtf" | "docx" if matches!(&*s.ending, "doc" | "odt" | "rtf") || (s.ending == "docx" && id != "docx") => {
-            textutil(&s.path, id, &to.file())?;
+            office::native::rewrite(&s.path, id, &to.file())?;
             return Ok("Pictures and page headers are left out.".into());
         }
         "txt" if s.class == Class::Text => return put(&to.file(), s.text()?).map(|()| String::new()),
@@ -446,7 +440,7 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
         _ => {
             let word = to.with("docx");
             put(&word, d.word()?)?;
-            textutil(&word, id, &to.file())?;
+            office::native::rewrite(&word, id, &to.file())?;
             fs::remove_file(word).map_err(|e| e.to_string())?;
             if !d.pictures.is_empty() {
                 note = "Without pictures.".into();

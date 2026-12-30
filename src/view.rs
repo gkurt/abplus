@@ -20,6 +20,7 @@ use crate::fileops::From;
 use crate::load::file_name;
 use crate::pane::{Open, Pane, PaneId};
 use crate::settings::Theme;
+use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
@@ -182,7 +183,10 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
     let body = match &p.open {
         None if p.settings => preferences::view(s, w, k),
         None if p.loading.is_some() => message("Opening…", k),
-        None => message("Open a file from the side panel, or drop one here. Cmd-P finds a file by name.", k),
+        None => message(
+            &format!("Open a file from the side panel, or drop one here. {} finds a file by name.", if IS_MACOS { "Cmd-P" } else { "Ctrl+P" }),
+            k,
+        ),
         Some(o) => match (&o.body, o.viewer) {
             (Some(b), _) => {
                 b.over(p, k, layer);

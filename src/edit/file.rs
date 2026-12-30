@@ -1,11 +1,8 @@
 //! Reads a file so that it can be written back with nothing changed but the edits, and writes it.
 
-use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +12,7 @@ use rune_kit::diff::{DiffOptions, FileDiff, LineKind};
 
 use crate::live::{Stamp, stamp};
 use crate::load::file_name;
+use crate::system;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Encoding {
@@ -128,11 +126,6 @@ impl Kept {
     }
 }
 
-unsafe extern "C" {
-    fn copyfile(from: *const c_char, to: *const c_char, state: *mut c_void, flags: u32) -> c_int;
-    fn access(path: *const c_char, mode: c_int) -> c_int;
-}
-
 /// A file that goes when this does, unless it has been moved.
 struct Scratch(PathBuf);
 
@@ -145,22 +138,17 @@ impl Drop for Scratch {
 /// The new file is written whole beside the old one and then takes its place, so that nothing is lost when the power goes or
 /// the disk is full. Tags, permissions and the like are copied.
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    const W_OK: c_int = 2;
-    const COPYFILE_METADATA: u32 = 0b111;
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let there = fs::metadata(path).ok();
-    if there.is_some() && unsafe { access(c(path)?.as_ptr(), W_OK) } != 0 {
-        return Err(io::Error::last_os_error());
+    if there.is_some() {
+        system::may_write(path)?;
     }
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = format!(".abplus-save-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     let new = Scratch(folder.join(name));
-    let mine = there.as_ref().map_or(0o644, |m| m.mode() & 0o777);
-    let made = OpenOptions::new().write(true).create_new(true).mode(mine & 0o600 | 0o600).open(&new.0);
     // A file with a second name in another folder has to stay the same file. A folder can also refuse new files.
-    let file = match made {
-        Ok(f) if there.as_ref().is_none_or(|m| m.nlink() == 1) => f,
+    let file = match system::new_beside(&new.0) {
+        Ok(f) if there.as_ref().is_none_or(|m| system::names(path, m) == 1) => f,
         Ok(_) => return write_into(path, bytes),
         Err(e) if there.is_some() && matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
             return write_into(path, bytes);
@@ -169,15 +157,15 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     fill(file, bytes)?;
     if there.is_some() {
-        if unsafe { copyfile(c(path)?.as_ptr(), c(&new.0)?.as_ptr(), std::ptr::null_mut(), COPYFILE_METADATA) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+        system::copy_metadata(path, &new.0)?;
         // That copied the old file's date too.
-        File::open(&new.0)?.set_modified(SystemTime::now())?;
+        if cfg!(unix) {
+            File::open(&new.0)?.set_modified(SystemTime::now())?;
+        }
     } else {
-        fs::set_permissions(&new.0, std::os::unix::fs::PermissionsExt::from_mode(mine))?;
+        system::as_new(&new.0)?;
     }
-    fs::rename(&new.0, path)
+    system::replace(&new.0, path)
 }
 
 fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
@@ -282,8 +270,6 @@ impl Endings {
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::process::Command;
 
     use super::*;
     use crate::convert::Folder;
@@ -334,14 +320,24 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"back");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_saved_file_keeps_all_else() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        use std::process::Command;
+
+        let tag = |set: bool| match (cfg!(target_os = "macos"), set) {
+            (true, true) => ("/usr/bin/xattr", &["-w", "com.example.tag", "red"][..]),
+            (true, false) => ("/usr/bin/xattr", &["-p", "com.example.tag"][..]),
+            (false, true) => ("setfattr", &["-n", "user.tag", "-v", "red"][..]),
+            (false, false) => ("getfattr", &["-n", "user.tag", "--only-values", "--absolute-names"][..]),
+        };
         let f = Folder::new(&env::temp_dir()).unwrap();
         let path = f.path().join("run.sh");
-        let run = |program: &str, args: &[&str]| Command::new(program).args(args).arg(&path).output().unwrap();
+        let run = |(program, args): (&str, &[&str])| Command::new(program).args(args).arg(&path).output().unwrap();
         fs::write(&path, "one").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
-        assert!(run("/usr/bin/xattr", &["-w", "com.example.tag", "red"]).status.success());
+        assert!(run(tag(true)).status.success());
         let old = SystemTime::now() - std::time::Duration::from_hours(9);
         File::open(&path).unwrap().set_modified(old).unwrap();
         let link = f.path().join("link");
@@ -351,7 +347,7 @@ mod tests {
         let now = fs::metadata(&path).unwrap();
         assert_eq!((fs::read(&path).unwrap(), now.mode() & 0o777), (b"two".to_vec(), 0o751));
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert_eq!(run("/usr/bin/xattr", &["-p", "com.example.tag"]).stdout, b"red\n");
+        assert_eq!(run(tag(false)).stdout.trim_ascii(), b"red");
         assert!(now.modified().unwrap() > old + std::time::Duration::from_hours(8));
         // A second name goes on being the same file.
         let twin = f.path().join("twin");
@@ -361,8 +357,11 @@ mod tests {
         assert_eq!(fs::read_dir(f.path()).unwrap().count(), 3, "nothing is left over");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_may_not_change_does_not() {
+        use std::os::unix::fs::PermissionsExt;
+
         let f = Folder::new(&env::temp_dir()).unwrap();
         let path = f.path().join("a.txt");
         fs::write(&path, "one").unwrap();

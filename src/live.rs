@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
 use std::thread;
@@ -14,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::pane::PaneId;
 use crate::viewer::Viewer;
 use crate::window::WinId;
-use crate::{APP, State, git};
+use crate::{APP, State, git, system};
 
 const EVERY: Duration = Duration::from_millis(500);
 
@@ -22,7 +21,7 @@ const EVERY: Duration = Duration::from_millis(500);
 pub type Stamp = Option<(u64, u64, i64, i64)>;
 
 pub fn stamp(path: &Path) -> Stamp {
-    fs::metadata(path).ok().map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+    fs::metadata(path).ok().map(|m| system::stamp(&m))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

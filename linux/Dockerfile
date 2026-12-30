@@ -1,0 +1,14 @@
+# What it takes to build, test and look at AB+ on Linux. `linux/run.sh` uses it.
+FROM rust:latest
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers \
+    fonts-dejavu-core fonts-liberation libarchive-tools git attr xdg-utils \
+    xvfb x11-utils x11-apps xdotool imagemagick openbox \
+    && rm -rf /var/lib/apt/lists/*
+RUN rustup component add clippy rustfmt
+# Several tests are about files that may not be read or changed, which root always may.
+RUN useradd --create-home abp && mkdir /target && chown -R abp /target /usr/local/rustup
+USER abp
+# /target is a volume, so that a new container starts with what is there.
+ENV CARGO_TARGET_DIR=/target CARGO_HOME=/target/cargo ABP_CORE=/abplus/target/linux/libviewcore.a
+WORKDIR /abplus

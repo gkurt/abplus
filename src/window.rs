@@ -10,7 +10,7 @@ use crate::State;
 use crate::commands::Palette;
 use crate::edit::Then;
 use crate::fileops::{Doing, FileMenu};
-use crate::files::{self, Files};
+use crate::files::Files;
 use crate::finder::Finder;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
@@ -102,7 +102,7 @@ pub struct Win {
 
 impl Win {
     pub fn new(key: &str, settings: &Settings) -> Win {
-        let root = settings.root.clone().filter(|r| r.is_dir()).unwrap_or_else(files::home);
+        let root = settings.root.clone().filter(|r| r.is_dir()).unwrap_or_else(crate::system::home);
         let mut w = Win {
             id: next_version(),
             key: key.into(),

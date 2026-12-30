@@ -54,6 +54,7 @@ pub fn mhtml(file: &[u8]) -> Result<Vec<Part>, String> {
     Ok(link(found))
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn web_archive(
         bytes: *const u8,
@@ -62,6 +63,9 @@ unsafe extern "C" {
         to: *mut c_void,
     );
 }
+
+#[cfg(not(target_os = "macos"))]
+use super::native::web_archive;
 
 type Resource = (String, String, Vec<u8>);
 
@@ -570,6 +574,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: web archives")]
     fn saved_pages_find_their_parts() {
         let parts = mhtml(&sample("page.mhtml")).unwrap();
         assert_eq!(parts[0].url, "abplus-part://example.com/a/page.html");

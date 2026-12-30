@@ -22,6 +22,7 @@ use crate::live::{Stamp, stamp};
 use crate::load::file_name;
 use crate::pane::{PaneId, next_version};
 use crate::repo::Repo;
+use crate::system::{IS_MACOS, open_address, tool};
 use crate::viewer::Viewer;
 use crate::window::WinId;
 use crate::{APP, Done, State};
@@ -180,6 +181,9 @@ fn program() -> Option<&'static Path> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     FOUND
         .get_or_init(|| {
+            if !IS_MACOS {
+                return tool("git");
+            }
             let own = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/opt/local/bin/git"].map(PathBuf::from);
             own.into_iter().find(|p| p.exists()).or_else(|| {
                 // Apple's stand-in offers to install its tools when they aren't there.
@@ -946,8 +950,8 @@ impl State {
                 if cfg!(any(test, feature = "tooling")) {
                     return Err(format!("Test build: would open {url}"));
                 }
-                let done = Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
-                if done.success() { Ok(()) } else { Err("The browser did not open".into()) }
+                let done = open_address(url).map_err(|e| e.to_string())?;
+                if done { Ok(()) } else { Err("The browser did not open".into()) }
             };
             Done::Told { win: w, result: web_address(&root, &path).and_then(open).map_err(|e| format!("{e}.")) }
         });

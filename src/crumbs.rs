@@ -6,9 +6,10 @@ use std::rc::Rc;
 use rune::text::measure;
 use rune::{El, TextStyle, Tx, icon, row, text};
 
-use crate::files::{Part, home};
+use crate::files::Part;
 use crate::load::file_name;
 use crate::side::Look;
+use crate::system::home;
 use crate::{State, icons};
 
 pub const PAD: f32 = 3.0;

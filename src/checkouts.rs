@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -13,12 +12,13 @@ use rune::{El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::fileops::{From, grips};
-use crate::files::{Kind, home, id};
+use crate::files::{Kind, id};
 use crate::finder::{SKIP, is_bundle};
 use crate::git::{ago, is_root, origin};
 use crate::load::file_name;
 use crate::settings::side_file;
 use crate::side::{GAP, Look, PAD, chevron};
+use crate::system::{changed, disk, home, own_tool, step_back};
 use crate::view::{count, notice, thousands};
 use crate::viewer::Viewer;
 use crate::window::WinId;
@@ -76,7 +76,7 @@ fn read(dir: &Path) -> Option<Checkout> {
     let head = fs::read_to_string(git.join("HEAD")).ok()?;
     let head = head.trim();
     let branch = head.strip_prefix("ref: refs/heads/").map_or_else(|| head.chars().take(8).collect(), str::to_owned);
-    let used = ["index", "HEAD", "logs/HEAD"].iter().filter_map(|f| fs::metadata(git.join(f)).ok()).map(|m| m.mtime()).max()?;
+    let used = ["index", "HEAD", "logs/HEAD"].iter().filter_map(|f| fs::metadata(git.join(f)).ok()).map(|m| changed(&m)).max()?;
     let owner = origin(dir).and_then(|page| Some(page.strip_prefix("https://")?.rsplit_once('/')?.0.to_lowercase())).filter(|o| o.contains('/'));
     Some(Checkout { path: dir.to_owned(), branch, owner, of: all.map(Path::to_owned), used })
 }
@@ -92,7 +92,7 @@ fn search(root: &Path, private: bool, mut tell: impl FnMut(&[PathBuf])) -> Vec<P
     let start = Instant::now();
     let (mut told, mut next) = (0, EVERY);
     let own = home();
-    let disk = fs::metadata(root).map(|m| m.dev()).ok();
+    let here = disk(&root.canonicalize().unwrap_or_else(|_| root.to_owned()));
     let (mut out, mut todo) = (Vec::new(), vec![root.to_owned()]);
     while let Some(dir) = todo.pop() {
         if start.elapsed() > MOST_TIME {
@@ -103,7 +103,7 @@ fn search(root: &Path, private: bool, mut tell: impl FnMut(&[PathBuf])) -> Vec<P
             (told, next) = (out.len(), start.elapsed() + EVERY);
         }
         // Another disk can be slow or far away.
-        if fs::symlink_metadata(&dir).map(|m| m.dev()).ok() != disk {
+        if disk(&dir) != here {
             continue;
         }
         if is_root(&dir) {
@@ -166,16 +166,6 @@ fn store(list: &[Checkout]) {
     let _ = fs::write(f, lines.join("\n") + "\n");
 }
 
-/// Lets everything else on the Mac go first.
-fn step_back() {
-    unsafe extern "C" {
-        fn pthread_set_qos_class_self_np(class: u32, priority: i32) -> i32;
-    }
-    const UTILITY: u32 = 0x11;
-    // SAFETY: it only changes this thread.
-    unsafe { pthread_set_qos_class_self_np(UTILITY, 0) };
-}
-
 /// Repositories of one owner. The ones whose owner has no other repository here are together, last.
 struct Group<'a> {
     /// `None` for those.
@@ -226,7 +216,7 @@ fn avatar(owner: &str) -> Option<Vec<u8>> {
     let _ = fs::create_dir_all(file.parent()?);
     let new = file.with_extension("new");
     let args = ["-sfL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "3", "--max-time", "10", "--max-filesize", MOST, "-o"];
-    let got = Command::new("/usr/bin/curl").args(args).arg(&new).arg(format!("https://github.com/{owner}.png?size=64")).status();
+    let got = Command::new(own_tool("curl")).args(args).arg(&new).arg(format!("https://github.com/{owner}.png?size=64")).status();
     if got.is_ok_and(|s| s.success()) {
         let _ = fs::rename(&new, &file);
     }

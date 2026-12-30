@@ -1,15 +1,17 @@
 //! The Blood core: works out what a file is and serves its rows. See `core/abi.blood`.
 
 use std::borrow::Cow;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, c_char};
+use std::fs;
 use std::io::{self, Write};
 use std::ops::Deref;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::{env, fs, process};
 
+use crate::system;
+
+// Blood makes no static library for Windows, so there it is a DLL beside the program.
+#[cfg_attr(windows, link(name = "viewcore", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn ev_open(file: *const u8, file_len: usize, name: *const u8, name_len: usize, sheet: u64, mode: u32) -> u64;
     fn ev_own(doc: u64, out: *mut u8, out_len: usize) -> u64;
@@ -36,6 +38,8 @@ unsafe extern "C" {
     fn ev_movie_info(movie: u64, out: *mut u8, out_len: usize) -> u64;
     fn ev_movie_take(movie: u64, pieces: *mut Piece, piece_count: usize, extra: *mut u8, extra_len: usize);
     fn ev_office(file: *const u8, file_len: usize, name: *const u8, name_len: usize) -> u64;
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn ev_brotli(bytes: *const u8, length: usize) -> u64;
     fn ev_office_size(doc: u64) -> u64;
     fn ev_office_take(doc: u64, out: *mut u8, out_len: usize);
     fn blood_last_trap_code() -> i32;
@@ -71,33 +75,16 @@ impl Bytes {
     pub fn as_is(path: &Path) -> io::Result<Bytes> {
         const MAP_FROM: u64 = 64 << 20;
         let file = fs::File::open(path)?;
-        if file.metadata()?.len() >= MAP_FROM {
-            // Reading past the new end of a mapped file that was cut short ends the app, so a copy is mapped instead.
-            // The copy shares the file's blocks, which takes no time or space. Volumes that can't do it are rare, and
-            // there the file itself is mapped.
-            let file = snapshot(path).unwrap_or(file);
+        let size = file.metadata()?.len();
+        // Reading past the new end of a mapped file that was cut short ends the app, so a copy is mapped instead.
+        let copy = if size >= MAP_FROM { system::snapshot(path) } else { None };
+        if copy.is_some() || size >= system::MAPPED {
+            let file = copy.unwrap_or(file);
             // SAFETY: the map is read-only, and nothing else can reach the copy.
             return Ok(Bytes::Mapped(unsafe { memmap2::Mmap::map(&file)? }));
         }
         Ok(Bytes::Owned(fs::read(path)?))
     }
-}
-
-/// A copy of a file that nothing else can change. It has no name, so it goes when it is closed.
-fn snapshot(path: &Path) -> Option<fs::File> {
-    unsafe extern "C" {
-        fn clonefile(from: *const c_char, to: *const c_char, flags: u32) -> i32;
-    }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let to = env::temp_dir().join(format!("abplus-map-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let (from, name) = (CString::new(path.as_os_str().as_bytes()).ok()?, CString::new(to.as_os_str().as_bytes()).ok()?);
-    // SAFETY: both are paths that end in a zero byte.
-    if unsafe { clonefile(from.as_ptr(), name.as_ptr(), 0) } != 0 {
-        return None;
-    }
-    let file = fs::File::open(&to);
-    let _ = fs::remove_file(&to);
-    file.ok()
 }
 
 /// UTF-16 files, which Excel exports as "Unicode text", become UTF-8. The rest stay as they are.
@@ -519,13 +506,26 @@ pub struct Office {
     pub pictures: Vec<(String, Vec<u8>)>,
 }
 
+/// What `ev_office` or `ev_brotli` made.
+fn take_bytes(handle: u64) -> Result<Vec<u8>, String> {
+    let mut packed = vec![0; unsafe { ev_office_size(handle) } as usize];
+    unsafe { ev_office_take(handle, packed.as_mut_ptr(), packed.len()) };
+    trapped()?;
+    Ok(packed)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn brotli(bytes: &[u8]) -> Option<Vec<u8>> {
+    let handle = unsafe { ev_brotli(bytes.as_ptr(), bytes.len()) };
+    trapped().ok()?;
+    take_bytes(handle).ok()
+}
+
 impl Office {
     pub fn read(file: &[u8], name: &str) -> Result<Office, String> {
         let handle = unsafe { ev_office(file.as_ptr(), file.len(), name.as_ptr(), name.len()) };
         trapped()?;
-        let mut packed = vec![0; unsafe { ev_office_size(handle) } as usize];
-        unsafe { ev_office_take(handle, packed.as_mut_ptr(), packed.len()) };
-        trapped()?;
+        let packed = take_bytes(handle)?;
         let mut r = Reader(&packed);
         let error = r.text();
         if !error.is_empty() {

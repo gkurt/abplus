@@ -42,6 +42,7 @@ mod repo;
 mod session;
 mod settings;
 mod side;
+mod system;
 mod tabs;
 mod view;
 mod viewer;
@@ -228,6 +229,9 @@ pub struct State {
 
 /// The file named on the command line, for `setup`, which can't capture anything.
 static FIRST: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+
+/// The files to compare that the command line names, also for `setup`.
+static PAIR: Mutex<Option<[PathBuf; 2]>> = Mutex::new(None);
 
 /// The last session, for `setup`.
 static SESSION: Mutex<Option<session::Session>> = Mutex::new(None);
@@ -1258,8 +1262,16 @@ fn main() {
     if env::args_os().nth(1).is_some_and(|a| a == convert::PRINTER) {
         std::process::exit(convert::print(&rest()));
     }
-    if env::args_os().nth(1).is_some_and(|a| a == compare::COMMAND) {
-        std::process::exit(compare::command(&rest()));
+    let comparing = env::args_os().nth(1).is_some_and(|a| a == compare::COMMAND);
+    if comparing {
+        match compare::named(&rest()) {
+            Ok(both) if system::IS_MACOS => std::process::exit(compare::hand_over(&both)),
+            Ok(both) => *PAIR.lock().unwrap() = Some(both),
+            Err(why) => {
+                eprintln!("abp: {why}");
+                std::process::exit(2);
+            }
+        }
     }
     if env::args_os().nth(1).is_some_and(|a| a == convert::COMMAND) {
         std::process::exit(convert::command(&rest()));
@@ -1296,6 +1308,9 @@ fn main() {
                     s.go_to(w, &std::path::absolute(&p).unwrap_or(p));
                 }
                 None => s.refresh(w),
+            }
+            if let Some([a, b]) = PAIR.lock().unwrap().take() {
+                s.compare(w, &a, &b);
             }
         }),
         poll: Some(poll),

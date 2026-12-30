@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
 
 use crate::load::file_name;
+use crate::system::IS_MACOS;
 use crate::{APP, State};
 
 const RECENT: usize = 8;
@@ -83,7 +84,7 @@ fn run(s: &mut State, id: &str, tx: &mut Tx) {
 impl State {
     /// Shows or hides the icon and keeps its menu up to date.
     pub fn keep_menu_bar(&mut self) {
-        if cfg!(any(test, feature = "tooling")) {
+        if cfg!(any(test, feature = "tooling")) || !IS_MACOS {
             return;
         }
         if !self.settings.menu_bar {

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 
 use crate::convert::webp;
+use crate::system::NAME;
 
 /// A side of the largest picture that WebKit can hold, and how many pixels the editor takes.
 pub const MOST_SIDE: u32 = 16_384;
@@ -22,14 +23,14 @@ pub struct About {
     pub height: u32,
     /// How the picture has to be turned to be upright, as EXIF counts it.
     pub way: i32,
-    many: bool,
-    odd: bool,
+    pub many: bool,
+    pub odd: bool,
     pub clear: bool,
-    more: bool,
+    pub more: bool,
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn free(what: *mut c_void);
     fn picture_look(bytes: *const u8, length: usize, out: *mut About) -> bool;
     fn picture_read(bytes: *const u8, length: usize, width: *mut u32, height: *mut u32, deep: *mut bool, space: *mut *mut c_void) -> *mut c_void;
     fn space_free(space: *mut c_void);
@@ -48,6 +49,13 @@ unsafe extern "C" {
         size: *mut usize,
     ) -> *mut u8;
     fn picture_turned(bytes: *const u8, length: usize, way: i32, size: *mut usize) -> *mut u8;
+}
+
+#[cfg(not(target_os = "macos"))]
+use crate::picture::native::*;
+
+unsafe extern "C" {
+    fn free(what: *mut c_void);
 }
 
 impl About {
@@ -350,7 +358,7 @@ fn read(bytes: &[u8]) -> Result<(Pixels, Space), String> {
         let raw = picture_read(bytes.as_ptr(), bytes.len(), &mut w, &mut h, &mut deep, &mut space);
         let space = Space(space);
         if raw.is_null() {
-            return Err("macOS can't read this picture".into());
+            return Err(format!("{NAME} can't read this picture"));
         }
         let (w, h) = (w as usize, h as usize);
         let out = if deep {
@@ -365,7 +373,7 @@ fn read(bytes: &[u8]) -> Result<(Pixels, Space), String> {
 
 /// `file` after all of `steps`, in the same format.
 pub fn edited(file: &[u8], steps: &[Step]) -> Result<Vec<u8>, String> {
-    let about = About::read(file).ok_or("macOS can't read this picture")?;
+    let about = About::read(file).ok_or_else(|| format!("{NAME} can't read this picture"))?;
     if let Some(why) = about.refusal() {
         return Err(why);
     }
@@ -395,7 +403,7 @@ fn all_done<T: Channel>(mut p: Raster<T>, about: &About, steps: &[Step], space: 
         let mut own = Raster { w, h, px: vec![[T::default(); 4]; w * h] };
         // SAFETY: both have `w * h` pixels.
         if !unsafe { picture_match(ink.as_ptr(), w as u32, h as u32, space.0, T::DEEP, own.px.as_mut_ptr().cast()) } {
-            return Err("macOS can't change the colours of what was drawn".into());
+            return Err(format!("{NAME} can't change the colours of what was drawn"));
         }
         p.draw([x, y], &own);
     }
@@ -414,7 +422,7 @@ fn written<T: Channel>(file: &[u8], about: &About, p: Raster<T>, space: &Space) 
         let pixels = p.px.as_ptr().cast();
         picture_put(file.as_ptr(), file.len(), pixels, p.w as u32, p.h as u32, T::DEEP, clear, space.0, QUALITY, &mut size)
     };
-    taken(raw, size).ok_or_else(|| "macOS can't write this picture".into())
+    taken(raw, size).ok_or_else(|| format!("{NAME} can't write this picture"))
 }
 
 fn taken(raw: *mut u8, size: usize) -> Option<Vec<u8>> {
@@ -563,6 +571,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn what_was_not_drawn_on_keeps_its_pixels() {
         let opaque = cells::<u8>(128, 96, |_| 1.0);
         let base = png(opaque.clone());
@@ -595,6 +604,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn sixteen_bits_and_grays_stay() {
         let deep = cells::<u16>(64, 48, |x| 1.0 - x as f32 / 640.0);
         let file = png(deep.clone());
@@ -620,6 +630,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn steps_move_pixels() {
         let p = Raster { w: 3, h: 2, px: (0..6).map(|i| [i as u8; 4]).collect() };
         let after = |steps: &[Step]| {
@@ -661,6 +672,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn a_photo_on_its_side_is_saved_upright() {
         let jpeg = other(&png(cells::<u8>(64, 32, |_| 1.0)), c"public.jpeg");
         for way in 1..=8 {
@@ -681,6 +693,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn colours_and_facts_stay() {
         let f = Folder::new(&env::temp_dir()).unwrap();
         let wide = f.path().join("wide.png");
@@ -709,6 +722,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn a_picture_that_would_lose_something_is_refused() {
         let frame = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
         let gif = |frames: usize| [b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".as_slice(), &frame.repeat(frames), b";"].concat();

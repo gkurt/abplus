@@ -6,7 +6,6 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -15,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::{Status, command_with, harmless, own_settings, run, runs_on_fetch, status, text};
 use crate::fileops::trash;
 use crate::settings::side_file;
+use crate::system::{IS_MACOS, is_program};
 
 /// How to join two sides that both have commits of their own.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -176,6 +176,9 @@ fn search_path() -> &'static OsStr {
         let now = std::env::var_os("PATH").unwrap_or_default();
         let usual = |all: &OsStr| {
             let mut out = all.to_owned();
+            if !IS_MACOS {
+                return out;
+            }
             for more in ["/opt/homebrew/bin", "/usr/local/bin"] {
                 if !std::env::split_paths(all).any(|p| p == Path::new(more)) {
                     out.push(":");
@@ -184,11 +187,11 @@ fn search_path() -> &'static OsStr {
             }
             out
         };
-        // Tests have the path of a terminal already.
-        if cfg!(test) {
+        // Tests have the path of a terminal already, and so has everything on Windows.
+        if cfg!(any(test, windows)) {
             return usual(&now);
         }
-        let shell = std::env::var("SHELL").unwrap_or("/bin/zsh".into());
+        let shell = std::env::var("SHELL").unwrap_or(if IS_MACOS { "/bin/zsh".into() } else { "/bin/sh".into() });
         let asked = Command::new(shell)
             .args(["-lic", "printf '\\037%s\\037' \"$PATH\""])
             .stdin(Stdio::null())
@@ -244,7 +247,7 @@ fn hooks(root: &Path, own: &Settings, wanted: &[&str]) -> Vec<String> {
     let Ok(mut ask) = command_with(root, &["core.fsmonitor=false"], &[]) else { return Vec::new() };
     let Ok(said) = ask.args(["rev-parse", "--git-path", "hooks"]).output() else { return Vec::new() };
     let dir = root.join(text(said.stdout).trim_end_matches('\n'));
-    let runs = |name: &&&str| fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let runs = |name: &&&str| fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && is_program(&m));
     wanted.iter().filter(runs).map(|n| format!("{n} hook")).collect()
 }
 
@@ -762,12 +765,13 @@ mod tests {
         go(&here, Op::Stash(String::new())).unwrap();
         let there = here.with_file_name("there.git");
         let other = here.with_file_name("other");
-        git(&here, &["clone", "-q", there.to_str().unwrap(), other.to_str().unwrap()]);
+        git(&here, &["clone", "-q", "-b", "main", there.to_str().unwrap(), other.to_str().unwrap()]);
         fs::write(other.join("z.txt"), "z\n").unwrap();
         git(&other, &["add", "."]);
         git(&other, &["commit", "-qm", "Theirs"]);
         git(&other, &["push", "-q"]);
-        assert!(matches!(go(&here, Op::Push), Err(Trouble::Said(why)) if why.contains("Pull first")));
+        let said = go(&here, Op::Push);
+        assert!(matches!(&said, Err(Trouble::Said(why)) if why.contains("Pull first")), "{said:?}");
         assert_eq!(go(&here, Op::Pull(None)), Err(Trouble::Diverged));
         go(&here, Op::Pull(Some(Join::Rebase))).unwrap();
         let s = status(&here).unwrap();
@@ -799,8 +803,11 @@ mod tests {
     }
 
     /// The Trash itself is left out of tests, apart from the one below.
+    #[cfg(unix)]
     #[test]
     fn a_repository_asks_before_its_programs_run() {
+        use std::os::unix::fs::PermissionsExt;
+
         let here = set_up("hooks");
         let proof = here.join("ran");
         let hook = here.join(".git/hooks/pre-commit");

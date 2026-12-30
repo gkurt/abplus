@@ -12,12 +12,22 @@ use crate::pane::Pane;
 use crate::window::{Place, TabId, WinId};
 use crate::{APP, State};
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     safe fn ab_over_other_app() -> bool;
     safe fn ab_escape_down() -> bool;
     pub safe fn ab_let_macos_move_windows();
     fn ab_pointer(x: *mut f64, y: *mut f64);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "drag/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "drag/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
 
 /// The tab being dragged, for the thread that watches the pointer. 0 when there is none.
 static DRAGGED: AtomicU64 = AtomicU64::new(0);

@@ -7,7 +7,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 use std::{env, fs};
 
-use crate::files::home;
+use crate::system::{IS_MACOS, NAME, settings_folder};
 use crate::viewer::Viewer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -50,7 +50,7 @@ impl Default for Settings {
             panel_width: 240.0,
             root: None,
             reopen: true,
-            menu_bar: true,
+            menu_bar: IS_MACOS,
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
@@ -65,7 +65,7 @@ fn file() -> Option<PathBuf> {
     if let Some(f) = env::var_os("ABP_SETTINGS") {
         return Some(f.into());
     }
-    (!cfg!(any(test, feature = "tooling"))).then(|| home().join("Library/Application Support/AB+/settings.txt"))
+    (!cfg!(any(test, feature = "tooling"))).then(|| settings_folder().join("settings.txt"))
 }
 
 /// Another file in the settings' folder.
@@ -128,7 +128,7 @@ impl Settings {
                     }
                 }
                 "reopen" => s.reopen = value == "true",
-                "menu_bar" => s.menu_bar = value == "true",
+                "menu_bar" => s.menu_bar = IS_MACOS && value == "true",
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(200.0, 600.0),
@@ -191,10 +191,26 @@ pub fn all_extensions() -> impl Iterator<Item = &'static str> {
 /// The app that opens each type, by extension. A type that nothing opens is left out.
 pub type Defaults = BTreeMap<String, PathBuf>;
 
+/// Whether AB+ can become the app that opens a type of file.
+#[cfg(target_os = "macos")]
+pub const SETS_DEFAULTS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn ab_in_finder() -> bool;
+    fn ab_show_finder_settings();
     fn ab_default_app(ext: *const c_char, out: *mut c_char, len: usize) -> bool;
     fn ab_set_default_app(ext: *const c_char, app: *const c_char, done: extern "C" fn(*mut c_void, *const c_char), context: *mut c_void);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "settings/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "settings/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
 
 pub fn defaults() -> Defaults {
     let one = |ext: &str| {
@@ -232,7 +248,7 @@ pub fn set_defaults(changes: &Defaults) -> Vec<(String, String)> {
         match receive.recv_timeout(Duration::from_secs(120)) {
             Ok(None) => {}
             Ok(Some(why)) => failed.push((ext.clone(), why)),
-            Err(_) => failed.push((ext.clone(), "macOS did not answer".into())),
+            Err(_) => failed.push((ext.clone(), format!("{NAME} did not answer"))),
         }
     }
     failed
@@ -260,18 +276,12 @@ pub fn give_back(app: &Path, now: &Defaults, before: &Defaults) -> Defaults {
 
 /// Whether Finder's menu has AB+. macOS asks the person, not the app.
 pub fn in_finder() -> bool {
-    unsafe extern "C" {
-        fn ab_in_finder() -> bool;
-    }
     // SAFETY: it takes nothing and returns a flag.
     bundle().is_some() && unsafe { ab_in_finder() }
 }
 
 /// Opens the list in System Settings where it is turned on.
 pub fn show_finder_settings() {
-    unsafe extern "C" {
-        fn ab_show_finder_settings();
-    }
     // SAFETY: called on the main thread, as button presses are.
     unsafe { ab_show_finder_settings() }
 }
@@ -282,7 +292,7 @@ mod tests {
 
     #[test]
     fn taking_types_over_can_be_undone() {
-        let (us, old) = (Path::new("/Applications/AB+.app"), PathBuf::from("/System/Applications/Preview.app"));
+        let (us, old) = (Path::new("/Applications/AB+.app"), env::temp_dir());
         let mut now: Defaults = [("png".into(), old.clone()), ("csv".into(), us.to_owned())].into();
         let mut before = Defaults::new();
         let changes = take_over(&["png", "csv", "db"], us, &now, &mut before);
@@ -312,6 +322,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: default apps")]
     fn common_types_have_a_default_app() {
         assert!(defaults().contains_key("txt"));
     }

@@ -8,15 +8,14 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{Align, El, Icon, Key, KeyEvent, NativeView, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
 use crate::pane::{Pane, PaneId};
+use crate::system::{c_path, holder};
 use crate::view::message;
 use crate::viewer::{Body, Make, Source, extension};
 
@@ -33,7 +32,7 @@ pub fn shows(ext: &str) -> bool {
 }
 
 #[repr(C)]
-struct RawPart {
+pub struct RawPart {
     url: *const c_char,
     mime: *const c_char,
     bytes: *const u8,
@@ -53,6 +52,10 @@ pub struct Now {
     pub told: [i32; 3],
 }
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     #[allow(clippy::too_many_arguments)]
     fn web_print(
@@ -66,7 +69,6 @@ unsafe extern "C" {
         slides: bool,
         out: *const c_char,
     ) -> *mut c_char;
-    fn free(what: *mut c_void);
     fn web_new(
         holder: *mut c_void,
         file: *const c_char,
@@ -87,6 +89,19 @@ unsafe extern "C" {
     fn web_close(web: *mut c_void);
 }
 
+#[cfg(target_os = "linux")]
+#[path = "web/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "web/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
+unsafe extern "C" {
+    fn free(what: *mut c_void);
+}
+
 /// The web view of web.m. Lives on the window's thread, as `NativeView` can't leave it.
 pub struct Web {
     raw: *mut c_void,
@@ -100,8 +115,8 @@ impl Web {
             // SAFETY: `context` is the waker below, which outlives the web view.
             unsafe { (*context.cast::<Waker>())() }
         }
-        let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
-        let file = file.map(|f| CString::new(f.as_os_str().as_bytes())).transpose().ok()?;
+        let holder = holder(slot)?;
+        let file = file.map(c_path).transpose().ok()?;
         let names: Vec<(CString, CString)> =
             parts.iter().map(|p| Some((CString::new(&*p.url).ok()?, CString::new(&*p.mime).ok()?))).collect::<Option<_>>()?;
         let raw: Vec<RawPart> = parts
@@ -111,9 +126,7 @@ impl Web {
             .collect();
         let waker = Box::into_raw(Box::new(waker));
         // SAFETY: the holder is a live view, and web.m copies the names and the parts before it returns.
-        let web = unsafe {
-            web_new(holder.ns_view.as_ptr(), file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast())
-        };
+        let web = unsafe { web_new(holder, file.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), raw.as_ptr(), raw.len(), wake, waker.cast()) };
         Some(Web { raw: web, waker })
     }
 
@@ -163,14 +176,14 @@ impl Web {
 /// Writes a page as a PDF. Only for a process that has its main thread for this. See `web.m`.
 pub fn print(file: Option<&Path>, parts: &[Part], css: &str, paper: [f64; 2], edges: [f64; 4], slides: bool, out: &Path) -> Result<(), String> {
     let c = |b: &[u8]| CString::new(b).map_err(|e| e.to_string());
-    let file = file.map(|f| c(f.as_os_str().as_bytes())).transpose()?;
+    let file = file.map(c_path).transpose()?;
     let names = parts.iter().map(|p| Ok((c(p.url.as_bytes())?, c(p.mime.as_bytes())?))).collect::<Result<Vec<_>, String>>()?;
     let raw: Vec<RawPart> = names
         .iter()
         .zip(parts)
         .map(|((url, mime), p)| RawPart { url: url.as_ptr(), mime: mime.as_ptr(), bytes: p.bytes.as_ptr(), length: p.bytes.len() })
         .collect();
-    let (css, out) = (c(css.as_bytes())?, c(out.as_os_str().as_bytes())?);
+    let (css, out) = (c(css.as_bytes())?, c_path(out)?);
     // SAFETY: everything outlives the call, and its answer is null or a text that is ours to free.
     unsafe {
         let said = web_print(
@@ -645,6 +658,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: web pages")]
     fn a_menu_opens_over_the_page_without_hiding_it() {
         let (mut rt, id) = shown("page.html");
         assert_eq!(rt.native_views().len(), 1);
@@ -658,6 +672,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: web pages")]
     fn a_closed_panel_has_no_page() {
         let (mut rt, id) = shown("mail.eml");
         assert_eq!(rt.state.body::<Page>(id).unwrap().summary(), "1 attachment");

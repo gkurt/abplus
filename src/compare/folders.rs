@@ -2,10 +2,8 @@
 //! long, so `read` does that while the list is on screen.
 
 use std::ffi::OsString;
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata};
 use std::io::Read;
-use std::os::macos::fs::MetadataExt as _;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -13,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::diff::{Found, How, Row, Table, TableColumn, What};
+use crate::system;
 use crate::view::thousands;
 
 /// In both folders together.
@@ -93,8 +92,8 @@ impl Walk {
         if data.is_dir() {
             name.push('/');
         }
-        let time = data.mtime();
-        let time = crate::archive::date(time.saturating_add(crate::archive::to_local(time)));
+        let time = system::changed(data);
+        let time = crate::archive::date(time.saturating_add(system::to_local(time)));
         let rows = if right { &mut self.table.right } else { &mut self.table.left };
         rows.push(vec![name, thousands(usize::try_from(size).unwrap_or(usize::MAX)), time]);
         rows.len() as u32 - 1
@@ -152,7 +151,7 @@ impl Walk {
             Row::Unread
         } else if l.data.len() != r.data.len() {
             Row::Changed
-        } else if (l.data.dev(), l.data.ino()) == (r.data.dev(), r.data.ino()) {
+        } else if system::is_same((&full[0], &l.data), (&full[1], &r.data)) {
             Row::Same
         } else if in_cloud(&l.data) || in_cloud(&r.data) {
             Row::Unread
@@ -176,8 +175,7 @@ fn order(name: &OsString) -> (String, OsString) {
 
 /// Reading a file that is only in iCloud would download it.
 fn in_cloud(data: &Metadata) -> bool {
-    const SF_DATALESS: u32 = 0x4000_0000;
-    data.st_flags() & SF_DATALESS != 0
+    system::flags(data) & system::NOT_HERE != 0
 }
 
 /// Reads pairs of files, and tells about them in groups: whether each pair is the same, or nothing when it can't be read.
@@ -216,9 +214,7 @@ pub fn read(roots: &[PathBuf; 2], files: &[(u32, PathBuf)], stop: &AtomicBool, m
 fn same(a: &Path, b: &Path, room: &mut (Vec<u8>, Vec<u8>), stop: &AtomicBool) -> Option<bool> {
     // The file may have become a link or a pipe since it was listed. A pipe would never end.
     let open = |p: &Path| {
-        const O_NONBLOCK: i32 = 0x4;
-        const O_NOFOLLOW: i32 = 0x100;
-        let file = OpenOptions::new().read(true).custom_flags(O_NONBLOCK | O_NOFOLLOW).open(p).ok()?;
+        let file = system::open_plain(p).ok()?;
         file.metadata().ok()?.is_file().then_some(file)
     };
     let fill = |file: &mut File, room: &mut [u8]| {
@@ -249,12 +245,11 @@ fn same(a: &Path, b: &Path, room: &mut (Vec<u8>, Vec<u8>), stop: &AtomicBool) ->
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
-    use crate::convert::Folder;
 
     /// Both folders, read to the end: the mark and name of each row.
+    #[cfg(unix)]
     fn rows(a: &Path, b: &Path) -> (Vec<String>, Found) {
         let mut found = find(a, b).unwrap();
         let What::Table(t) = &mut found.what else { panic!() };
@@ -273,8 +268,13 @@ mod tests {
         (t.rows.iter().map(named).collect(), found)
     }
 
+    #[cfg(unix)]
     #[test]
     fn folders_are_compared_by_what_is_in_them() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        use crate::convert::Folder;
+
         let f = Folder::new(&env::temp_dir()).unwrap();
         let (a, b) = (f.path().join("a"), f.path().join("b"));
         let put = |root: &Path, name: &str, text: &str| {

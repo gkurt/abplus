@@ -17,6 +17,7 @@ use super::{Job, Saved};
 use crate::State;
 use crate::core::Doc;
 use crate::pane::{Pane, PaneId, next_version};
+use crate::system::IS_MACOS;
 use crate::view::{count, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 
@@ -159,7 +160,7 @@ impl Hex {
     /// Says how to edit when this is only for looking.
     fn is_locked(&mut self) -> bool {
         if self.kept.is_none() {
-            self.told = Some("Press the pencil, or Cmd-E, to edit these bytes.".into());
+            self.told = Some(format!("Press the pencil, or {}, to edit these bytes.", if IS_MACOS { "Cmd-E" } else { "Ctrl+E" }));
         }
         self.kept.is_none()
     }

@@ -6,10 +6,8 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, OsString, c_char, c_int, c_long, c_void};
+use std::ffi::OsString;
 use std::io::{self, Read};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -24,6 +22,7 @@ use crate::data::fold_buttons;
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::side::{GAP, ICON, Look, PAD, ROW, chevron, line, name_text};
+use crate::system::{self, is_running, private_folder, to_local};
 use crate::view::{bytes, count, message, notice, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::window::WinId;
@@ -44,13 +43,6 @@ const FIRST_ROWS: usize = 60;
 const WIDE: f32 = 520.0;
 
 // The files on disk --------------------------------------------------------------------------------------------------
-
-unsafe extern "C" {
-    safe fn kill(pid: c_int, signal: c_int) -> c_int;
-    fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, position: u32, options: c_int) -> isize;
-    fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, position: u32, options: c_int) -> c_int;
-    fn localtime_r(time: *const i64, out: *mut Clock) -> *mut Clock;
-}
 
 const FOLDER: &str = "abplus-open-";
 
@@ -78,11 +70,6 @@ pub fn origin(path: &Path) -> Option<String> {
 /// Removes what this run unpacked, when the app quits.
 pub fn leave() {
     lock(&RUN).end();
-}
-
-/// Makes an empty folder that only this user can enter.
-fn private_folder(at: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().mode(0o700).create(at)
 }
 
 impl Run {
@@ -128,12 +115,10 @@ pub fn clean_up() {
 }
 
 fn clean(within: &Path) {
-    const NO_SUCH_PROCESS: i32 = 3;
     for entry in fs::read_dir(within).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some((pid, _)) = name.to_str().and_then(|n| n.strip_prefix(FOLDER)?.split_once('-')) else { continue };
-        let Some(pid) = pid.parse::<c_int>().ok().filter(|&p| p > 0) else { continue };
-        let dead = kill(pid, 0) != 0 && io::Error::last_os_error().raw_os_error() == Some(NO_SUCH_PROCESS);
+        let dead = pid.parse::<u32>().is_ok_and(|p| !is_running(p));
         // A link isn't a folder here, and `remove_dir_all` follows none.
         if dead && entry.file_type().is_ok_and(|t| t.is_dir()) {
             let _ = fs::remove_dir_all(entry.path());
@@ -151,9 +136,11 @@ fn is_hidden(c: char) -> bool {
 fn safe_name(path: &str) -> String {
     const MOST: usize = 200;
     let last = path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or("");
-    let name: String = last.chars().filter(|&c| !is_hidden(c)).map(|c| if c == ':' { '-' } else { c }).collect();
+    let name: String = last.chars().filter(|&c| !is_hidden(c)).map(|c| if system::NOT_IN_NAMES.contains(&c) { '-' } else { c }).collect();
     let name = name.trim();
-    if name.chars().all(|c| c == '.') {
+    // Windows leaves out dots at the end.
+    let name = if cfg!(windows) { name.trim_end_matches(['.', ' ']) } else { name };
+    if name.chars().all(|c| c == '.') || system::is_device(name) {
         return "file".into();
     }
     if name.len() <= MOST {
@@ -163,20 +150,6 @@ fn safe_name(path: &str) -> String {
     let (stem, ending) = name.rsplit_once('.').filter(|(_, e)| e.len() < 20).unwrap_or((name, ""));
     let stem = &stem[..stem.floor_char_boundary(MOST - ending.len() - 1)];
     if ending.is_empty() { stem.into() } else { format!("{stem}.{ending}") }
-}
-
-/// Marks a file as downloaded if the archive is, so that macOS asks before it runs.
-fn copy_quarantine(from: &Path, to: &Path) {
-    const NAME: &CStr = c"com.apple.quarantine";
-    let (Ok(from), Ok(to)) = (CString::new(from.as_os_str().as_bytes()), CString::new(to.as_os_str().as_bytes())) else { return };
-    let mut value = [0u8; 1024];
-    // SAFETY: the names end in a zero, and `value` has the size that is passed.
-    unsafe {
-        let len = getxattr(from.as_ptr(), NAME.as_ptr(), value.as_mut_ptr().cast(), value.len(), 0, 0);
-        if len > 0 {
-            setxattr(to.as_ptr(), NAME.as_ptr(), value.as_ptr().cast(), len as usize, 0, 0);
-        }
-    }
 }
 
 /// Why a file isn't unpacked, as far as the list tells.
@@ -209,11 +182,11 @@ fn extract(run: &Mutex<Run>, archive: &Path, file: &[u8], zip: bool, m: &Member)
     }
     let path = lock(run).place(&safe_name(&m.path), archive).map_err(|e| format!("there is no place to unpack it: {e}"))?;
     let write = || {
-        let mut out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
+        let mut out = system::new_beside(&path).map_err(|e| e.to_string())?;
         // A mark can't be put on a file that is read-only.
-        copy_quarantine(archive, &path);
+        system::copy_download_mark(archive, &path);
         unpack(file, zip, m, &mut out)?;
-        out.set_permissions(fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())
+        system::make_read_only(&out, &path).map_err(|e| e.to_string())
     };
     if let Err(e) = write() {
         if let Some(own) = path.parent() {
@@ -226,16 +199,16 @@ fn extract(run: &Mutex<Run>, archive: &Path, file: &[u8], zip: bool, m: &Member)
 
 // 7-Zip and RAR ------------------------------------------------------------------------------------------------------
 
-/// An archive that macOS turned into a TAR.
+/// An archive that `bsdtar` turned into a TAR.
 pub struct Converted {
     pub format: &'static str,
     pub tar: Vec<u8>,
     pub note: String,
 }
 
-/// Reads an archive that the core can't, with the `bsdtar` of macOS. It writes no files. Slow for a large one, as all of
+/// Reads an archive that the core can't, with `bsdtar`, which macOS and Windows have. It writes no files. Slow for a large one, as all of
 /// it is unpacked, into memory.
-pub fn through_macos(path: &Path, start: &[u8]) -> Option<Result<Converted, String>> {
+pub fn through_bsdtar(path: &Path, start: &[u8]) -> Option<Result<Converted, String>> {
     let format = match start {
         [b'7', b'z', 0xbc, 0xaf, 0x27, 0x1c, ..] => "7-Zip archive",
         [b'R', b'a', b'r', b'!', 0x1a, 0x07, ..] => "RAR archive",
@@ -247,16 +220,16 @@ pub fn through_macos(path: &Path, start: &[u8]) -> Option<Result<Converted, Stri
 fn convert(path: &Path, format: &'static str, most: u64) -> Result<Converted, String> {
     let mut from = OsString::from("@");
     from.push(std::path::absolute(path).map_err(|e| e.to_string())?);
-    let mut child = Command::new("/usr/bin/bsdtar")
+    let mut child = Command::new(system::own_tool("bsdtar"))
         .args(["--format", "pax", "-cf", "-"])
         .arg(from)
         // Names are UTF-8 only under a locale that says so, and an app from the Dock has none.
-        .env("LC_ALL", "en_US.UTF-8")
+        .env("LC_ALL", system::UTF8)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| system::why_not_started("bsdtar", &e))?;
     let errors = child.stderr.take().map(|e| thread::spawn(move || first_line(e)));
     let mut tar = Vec::new();
     let read = child.stdout.take().map_or(Ok(0), |out| out.take(most + 1).read_to_end(&mut tar));
@@ -587,21 +560,6 @@ pub fn date(time: i64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, secs / 60 % 60)
 }
 
-/// The system's `struct tm`.
-#[repr(C)]
-struct Clock {
-    parts: [c_int; 9],
-    offset: c_long,
-    zone: *const c_char,
-}
-
-/// Seconds between UTC and the time here, at `time`.
-pub fn to_local(time: i64) -> i64 {
-    let mut clock = Clock { parts: [0; 9], offset: 0, zone: std::ptr::null() };
-    // SAFETY: both point to live values, and `Clock` has the layout of macOS's `struct tm`.
-    if unsafe { localtime_r(&time, &mut clock) }.is_null() { 0 } else { clock.offset }
-}
-
 impl Body for ArchiveView {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let (id, c) = (pane.id, &self.contents);
@@ -824,8 +782,11 @@ mod tests {
         (0..c.tree.visible_len()).map(|i| c.items[c.tree.row(i).unwrap().0].name.as_str()).collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_come_out_as_they_went_in() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
         for name in ["files.zip", "files.tar", "files.tgz"] {
             let doc = Doc::open(Bytes::read(&sample(name)).unwrap(), name, 0, Mode::Auto).unwrap();
             let file = doc.text().unwrap();
@@ -841,13 +802,14 @@ mod tests {
             assert_eq!(lock(&place.0).from[&paths[0]], name);
             let run = own.parent().unwrap().to_owned();
             // A test beside this one can take the name once it is free.
-            let which = || fs::metadata(&run).ok().map(|m| std::os::unix::fs::MetadataExt::ino(&m));
+            let which = || fs::metadata(&run).ok().map(|m| m.ino());
             let mine = which();
             drop(place);
             assert!(mine.is_some() && which() != mine, "it goes when the app quits");
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn files_from_a_download_are_marked_as_one() {
         let from = env::temp_dir().join(format!("abplus-download-{}.zip", process::id()));
@@ -1012,6 +974,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn folders_of_dead_runs_go_and_the_rest_stay() {
         let temp = env::temp_dir().join(format!("abplus-clean-{}", process::id()));
@@ -1117,19 +1080,21 @@ mod tests {
     }
 
     #[test]
-    fn macos_reads_7z() {
+    fn bsdtar_reads_7z() {
+        // macOS takes letters apart from their marks.
+        let name = if cfg!(target_os = "macos") { "data/c\u{327}.csv" } else { "data/ç.csv" };
         let path = sample("files.7z");
         let whole = fs::read(&path).unwrap();
-        let a = through_macos(&path, &whole).unwrap().unwrap();
+        let a = through_bsdtar(&path, &whole).unwrap().unwrap();
         assert_eq!((a.format, &*a.note), ("7-Zip archive", ""));
         let list = Listing::read(&a.tar).unwrap();
-        assert_eq!(list.members.iter().map(|m| (&*m.path, m.size)).collect::<Vec<_>>(), [("data/a.txt", 5), ("data/c\u{327}.csv", 23)]);
+        assert_eq!(list.members.iter().map(|m| (&*m.path, m.size)).collect::<Vec<_>>(), [("data/a.txt", 5), (name, 23)]);
         assert!(convert(&path, "7-Zip archive", 700).unwrap().note.starts_with("Only the files in the first 700 bytes"));
 
         let cut = env::temp_dir().join(format!("abplus-cut-{}.7z", process::id()));
         fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        assert!(through_macos(&cut, &whole).unwrap().is_err_and(|e| e.starts_with("This 7-Zip archive can't be read: ")));
+        assert!(through_bsdtar(&cut, &whole).unwrap().is_err_and(|e| e.starts_with("This 7-Zip archive can't be read: ")));
         fs::remove_file(cut).unwrap();
-        assert!(through_macos(&path, b"PK\x03\x04").is_none());
+        assert!(through_bsdtar(&path, b"PK\x03\x04").is_none());
     }
 }

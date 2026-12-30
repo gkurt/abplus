@@ -6,8 +6,10 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch};
 
 use std::path::PathBuf;
 
+use crate::keys::in_words;
 use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
+use crate::system::IS_MACOS;
 use crate::view::notice;
 use crate::window::WinId;
 use crate::{State, access};
@@ -20,9 +22,9 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .py(20.0)
         .gap(28.0)
         .child(looks(s, k))
-        .child(mac(s, k))
-        .child(file_access(s, w, k))
-        .child(defaults(s, k))
+        .children(IS_MACOS.then(|| mac(s, k)))
+        .children(IS_MACOS.then(|| file_access(s, w, k)))
+        .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
         .child(tips(k));
     col().key("settings-page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page))
 }
@@ -54,7 +56,7 @@ fn tips(k: &Kit) -> El {
             .w_full()
             .gap(12.0)
             .items_start()
-            .child(text(*what).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
+            .child(text(in_words(what)).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
             .child(text(*does).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
     };
     col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))

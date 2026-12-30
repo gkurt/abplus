@@ -14,18 +14,17 @@ mod table;
 pub mod tree;
 pub mod webp;
 
-use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{CStr, OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode, Sort};
 use crate::load::file_name;
 use crate::viewer::{self, Viewer, extension, plain_name};
-use crate::{html, logs, media, model};
+use crate::{font, html, logs, media, model, office, pdf, picture, system, web};
 use table::Table;
 
 pub use pack::crc;
@@ -386,7 +385,23 @@ impl Source {
         let again = matches!(self.class, Class::Picture | Class::Film | Class::Sound);
         let whole = file_name(&self.path).to_lowercase();
         let mine = |f: &Format| !again && (whole.ends_with(&format!(".{}", f.ending)) || format(&self.ending).is_some_and(|own| own.id == f.id));
-        FORMATS.iter().chain(&MORE).filter(|f| list.split(' ').any(|l| l == f.id) && (f.ending.is_empty() || !mine(f))).collect()
+        let listed = |f: &&Format| list.split(' ').any(|l| l == f.id) && (f.ending.is_empty() || !mine(f)) && self.can_become(f.id);
+        FORMATS.iter().chain(&MORE).filter(listed).collect()
+    }
+
+    /// Whether what this conversion goes through works on this system.
+    fn can_become(&self, id: &str) -> bool {
+        let printed = matches!(id, "pdf" | "png" | "jpg");
+        match self.class {
+            Class::Picture | Class::Svg => picture::WORKS && (id != "pdf" || pdf::WORKS),
+            Class::Pdf => pdf::WORKS && (id != "docx" || office::WORKS),
+            Class::Film | Class::Sound => media::WORKS || film::ffmpeg().is_some(),
+            Class::Model => model::WORKS,
+            Class::Font => font::WORKS,
+            Class::Word if office::is_old(&self.ending) => office::WORKS && (web::WORKS || !printed),
+            _ if printed => web::WORKS && (id == "pdf" || pdf::WORKS),
+            _ => office::WORKS || !matches!(id, "odt" | "rtf"),
+        }
     }
 }
 
@@ -523,20 +538,10 @@ fn free_but(folder: &Path, stem: &str, ending: &str, taken: impl Fn(&str) -> boo
 
 /// Moves a file, but never over another one.
 pub fn settle(from: &Path, to: &Path) -> Result<(), String> {
-    unsafe extern "C" {
-        fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> c_int;
-    }
-    const EXCLUSIVE: u32 = 4;
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
-    let (a, b) = (c(from)?, c(to)?);
-    if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), EXCLUSIVE) } == 0 {
-        return Ok(());
-    }
-    // Some disks can't do both at once.
-    if to.symlink_metadata().is_ok() {
-        return Err(format!("{} is there already", file_name(to)));
-    }
-    fs::rename(from, to).map_err(|e| format!("{} can't be written: {e}", file_name(to)))
+    system::move_new(from, to).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => format!("{} is there already", file_name(to)),
+        _ => format!("{} can't be written: {e}", file_name(to)),
+    })
 }
 
 /// Makes `to` from the file at `path`, in `folder`.
@@ -557,7 +562,7 @@ pub fn convert(path: &Path, to: &'static Format, o: &Options, folder: &Path, wor
     let note = make(&source, &place, o, work)?;
     work.check()?;
     // macOS leaves hidden files of its own when it fails.
-    let own = |p: &PathBuf| !p.file_name().is_some_and(|n| n.as_bytes().starts_with(b"."));
+    let own = |p: &PathBuf| !p.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"."));
     let mut made: Vec<PathBuf> = fs::read_dir(hidden.path()).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(own).collect();
     // The file itself first, then what it needs beside it.
     made.sort_by_key(|p| (p.is_dir(), p.extension().is_some_and(|e| e == "mtl")));
@@ -735,8 +740,8 @@ fn write_tables(all: Vec<Table>, to: &Place, work: &Work) -> Result<String, Stri
     // These hold one table each.
     let folder = to.many()?;
     for (i, t) in all.iter().enumerate() {
-        let name: String = t.name.chars().map(|c| if matches!(c, '/' | ':' | '\0') { '-' } else { c }).collect();
-        let name = if name.trim().is_empty() || name.starts_with('.') { format!("Sheet {}", i + 1) } else { name };
+        let name: String = t.name.chars().map(|c| if system::NOT_IN_NAMES.contains(&c) { '-' } else { c }).collect();
+        let name = if name.trim().is_empty() || name.starts_with('.') || system::is_device(&name) { format!("Sheet {}", i + 1) } else { name };
         write(t, &folder.join(format!("{}.{}", free(&folder, &name, to.format.ending), to.format.ending)))?;
     }
     Ok(format!("{} files, one for each table.", all.len()))
@@ -812,9 +817,9 @@ fn picture(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, S
 
 /// Without loss at full quality, and else with Google's own tool when it is installed.
 fn web_picture(bytes: &[u8], svg: bool, out: &Path, o: &Options) -> Result<(), String> {
-    let (w, h, rgba) = native::pixels(bytes, svg, o.side).ok_or("macOS can't read this picture")?;
+    let (w, h, rgba) = native::pixels(bytes, svg, o.side).ok_or_else(|| format!("{} can't read this picture", system::NAME))?;
     if o.quality < 100
-        && let Some(tool) = film::tool("cwebp")
+        && let Some(tool) = system::tool("cwebp")
     {
         let from = out.with_extension("png");
         native::picture(bytes, svg, c"public.png", &from, o, &Work::default())?;
@@ -835,7 +840,7 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
         "docx" => {
             let rich = to.with("rtf");
             native::pdf_text(s.bytes(), true, &rich, work)?;
-            paper::textutil(&rich, "docx", &to.file())?;
+            office::native::rewrite(&rich, "docx", &to.file())?;
             let _ = fs::remove_file(rich);
         }
         id => {
@@ -865,7 +870,7 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
 }
 
 fn font(s: &Source, to: &Place) -> Result<String, String> {
-    let plain = native::plain_font(s.doc.file(), 0).ok_or("macOS can't read this font")?;
+    let plain = native::plain_font(s.doc.file(), 0).ok_or_else(|| format!("{} can't read this font", system::NAME))?;
     let many = native::plain_font(s.doc.file(), 1).is_some();
     let note = if many { "Only the first font in the file is converted." } else { "" };
     match to.format.id {
@@ -967,7 +972,7 @@ fn woff2(font: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Goes through macOS's `tar`, which reads the files of one archive into another without putting them on the disk.
+/// Goes through `bsdtar`, which reads the files of one archive into another without putting them on the disk.
 fn repack(s: &Source, to: &Place) -> Result<String, String> {
     let how: &[&str] = match to.format.id {
         "zip" => &["--format", "zip"],
@@ -979,15 +984,15 @@ fn repack(s: &Source, to: &Place) -> Result<String, String> {
     };
     let mut from = OsString::from("@");
     from.push(&s.path);
-    let done = Command::new("/usr/bin/bsdtar")
-        .env("LC_ALL", "en_US.UTF-8")
+    let done = Command::new(system::own_tool("bsdtar"))
+        .env("LC_ALL", system::UTF8)
         .arg("-c")
         .args(how)
         .arg("-f")
         .arg(to.file())
         .arg(from)
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| system::why_not_started("bsdtar", &e))?;
     if done.status.success() {
         return Ok(String::new());
     }
@@ -1197,7 +1202,9 @@ mod tests {
         let f = folder();
         let path = f.path().join("a.csv");
         fs::write(&path, "x\n1\n").unwrap();
-        fs::write(f.path().join("A.json"), "mine").unwrap();
+        // Linux tells capitals apart in names.
+        let mine = f.path().join(if cfg!(target_os = "linux") { "a.json" } else { "A.json" });
+        fs::write(&mine, "mine").unwrap();
         let both = std::thread::scope(|s| {
             let work = [0; 6].map(|_| s.spawn(|| to(&path, "json", &Options::default(), &f).unwrap().path));
             work.map(|w| file_name(&w.join().unwrap()))
@@ -1205,12 +1212,13 @@ mod tests {
         let mut names = both.to_vec();
         names.sort();
         assert_eq!(names, ["a 2.json", "a 3.json", "a 4.json", "a 5.json", "a 6.json", "a 7.json"]);
-        assert_eq!(fs::read(f.path().join("A.json")).unwrap(), b"mine");
+        assert_eq!(fs::read(mine).unwrap(), b"mine");
         // Nothing hidden is left.
         assert!(fs::read_dir(f.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')));
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures, videos and sound")]
     fn a_stopped_conversion_leaves_nothing() {
         let f = folder();
         let work = Work::default();
@@ -1222,6 +1230,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_get_smaller_and_lose_their_details() {
         let f = folder();
         let o = Options { side: Some(80), bare: true, ..Options::default() };
@@ -1232,6 +1241,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs and pictures")]
     fn many_files_become_one_pdf() {
         let f = folder();
         let made = join(&[sample("page.pdf"), sample("dot.png"), sample("text.svg")], &Options::default(), f.path(), &Work::default()).unwrap();

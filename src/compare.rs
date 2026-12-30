@@ -1014,19 +1014,20 @@ impl State {
 /// The first word of the command that compares files.
 pub const COMMAND: &str = "--compare";
 
-/// `abp --compare A B`: hands both files or folders to the app, which shows them.
-pub fn command(args: &[std::ffi::OsString]) -> i32 {
-    let [a, b] = args else {
-        eprintln!("abp: abp --compare FILE FILE, or two folders");
-        return 2;
-    };
+/// The two files or folders of `abp --compare A B`.
+pub fn named(args: &[std::ffi::OsString]) -> Result<[PathBuf; 2], String> {
+    let [a, b] = args else { return Err("abp --compare FILE FILE, or two folders".into()) };
+    let whole = [a, b].map(|f| std::path::absolute(f).unwrap_or_else(|_| f.into()));
+    match whole.iter().find(|p| !p.exists()) {
+        Some(p) => Err(format!("{}: there is no such file", p.display())),
+        None => Ok(whole),
+    }
+}
+
+/// Hands both to the app that is running, which shows them. Only macOS sends such addresses to it.
+pub fn hand_over(both: &[PathBuf; 2]) -> i32 {
     let mut url = String::from("abplus:compare?");
-    for (i, f) in [a, b].into_iter().enumerate() {
-        let path = std::path::absolute(f).unwrap_or_else(|_| f.into());
-        if !path.exists() {
-            eprintln!("abp: {}: there is no such file", path.display());
-            return 2;
-        }
+    for (i, path) in both.iter().enumerate() {
         url += if i == 0 { "file=" } else { "&file=" };
         for b in path.as_os_str().as_encoded_bytes() {
             if b.is_ascii_alphanumeric() || b"/-._~".contains(b) { url.push(*b as char) } else { url += &format!("%{b:02X}") }

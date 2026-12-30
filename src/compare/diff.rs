@@ -14,6 +14,7 @@ use crate::convert::{Class, Folder, Source, Work, native, paper, records};
 use crate::core::{Bytes, Doc, Kind, Listing, MemberKind, Mode, unpack};
 use crate::data::is_json_number;
 use crate::load::file_name;
+use crate::system::NAME;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum How {
@@ -644,7 +645,7 @@ impl Picture {
         let read = |s: &Side| {
             let source = s.source()?;
             let (w, h, rgba) =
-                native::pixels(source.bytes(), source.class == Class::Svg, None).ok_or_else(|| format!("macOS can't read {}", s.name))?;
+                native::pixels(source.bytes(), source.class == Class::Svg, None).ok_or_else(|| format!("{NAME} can't read {}", s.name))?;
             if w.max(h) > LARGEST_SIDE {
                 return Err(format!("{} is larger than 8,192 pixels on a side, which is too much to compare", s.name));
             }
@@ -781,6 +782,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs")]
     fn text_words_and_bytes() {
         let f = Files::new();
         let a = f.put("a.txt", "one\r\ntwo\r\n");
@@ -813,6 +815,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_are_compared_by_their_pixels() {
         let shot = |size: [u32; 2], at: usize| {
             let mut rgba = [10, 20, 30, 255].repeat((size[0] * size[1]) as usize);

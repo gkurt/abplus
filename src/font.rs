@@ -5,11 +5,11 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Arc;
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, Waker, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl, Slider};
 
 use crate::pane::{Pane, PaneId};
+use crate::system::{NAME, holder};
 use crate::view::{count, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::{State, keys};
@@ -25,7 +25,7 @@ pub fn shows(ext: &str) -> bool {
 
 #[repr(C)]
 #[derive(Clone, PartialEq)]
-struct Now {
+pub struct Now {
     shown: i32,
     picked: i32,
     character: u32,
@@ -35,6 +35,10 @@ struct Now {
 
 const NOTHING: Now = Now { shown: 0, picked: -1, character: 0, glyph: 0, name: [0; 256] };
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn font_read(bytes: *const u8, length: usize, faces: *mut i32) -> *mut c_void;
     fn font_drop(faces: *mut c_void);
@@ -46,6 +50,18 @@ unsafe extern "C" {
     fn font_move(font: *mut c_void, way: c_char);
     fn font_state(font: *mut c_void, out: *mut Now);
     fn font_close(font: *mut c_void);
+}
+
+#[cfg(target_os = "linux")]
+#[path = "font/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "font/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
+unsafe extern "C" {
     fn free(what: *mut c_void);
 }
 
@@ -138,7 +154,7 @@ fn read(bytes: &[u8]) -> Result<(Read, Vec<Face>), String> {
     // SAFETY: font.m copies the bytes.
     let read = Read(unsafe { font_read(bytes.as_ptr(), bytes.len(), &mut faces) });
     if read.0.is_null() {
-        return Err("macOS can't read this font. It may be damaged".into());
+        return Err(format!("{NAME} can't read this font. It may be damaged"));
     }
     let about = |face| {
         // SAFETY: the text ends with a zero, and is ours to free.
@@ -193,11 +209,11 @@ impl View {
             // SAFETY: `context` is the waker below, which outlives the view.
             unsafe { (*context.cast::<Waker>())() }
         }
-        let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
+        let holder = holder(slot)?;
         let waker = Box::into_raw(Box::new(waker));
         let faces = std::mem::replace(&mut read.0, std::ptr::null_mut());
         // SAFETY: the holder is a live view, and font.m takes the faces over.
-        Some(View { raw: unsafe { font_new(holder.ns_view.as_ptr(), faces, wake, waker.cast()) }, waker })
+        Some(View { raw: unsafe { font_new(holder, faces, wake, waker.cast()) }, waker })
     }
 }
 
@@ -563,6 +579,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: fonts")]
     fn a_font_says_what_it_is() {
         let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/samples/shapes.ttf")).unwrap();
         let (_, faces) = read(&bytes).unwrap();

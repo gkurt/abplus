@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
@@ -13,6 +12,7 @@ use rune_kit::{ButtonSkin, ButtonVariant, IconButton, IconButtonVariant, Kit, Me
 
 use crate::load::file_name;
 use crate::pane::{Open, PaneId};
+use crate::system::{REVEAL, c_path, home};
 use crate::viewer::{Viewer, plain_name};
 use crate::window::WinId;
 use crate::{Done, State};
@@ -212,7 +212,7 @@ fn is_installed(path: &Path) -> bool {
         "/System/Volumes/Preboot/Cryptexes",
         "/System/Library/CoreServices/Applications",
     ];
-    !nested && (places.iter().any(|p| path.starts_with(p)) || path.starts_with(crate::files::home().join("Applications")))
+    !nested && (places.iter().any(|p| path.starts_with(p)) || path.starts_with(home().join("Applications")))
 }
 
 /// The apps to suggest, best first: the default one, the one picked last, popular ones, then the others in macOS's order.
@@ -299,6 +299,7 @@ impl Apps {
     }
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn ab_apps(file: *const c_char, ids: *const *const c_char, id_count: usize, paths: *const *const c_char, path_count: usize) -> *mut c_char;
     fn ab_app_icon(app: *const c_char, rgba: *mut u8, side: usize) -> bool;
@@ -313,12 +314,24 @@ unsafe extern "C" {
         context: *mut c_void,
     );
     fn ab_reveal(path: *const c_char);
+}
+
+#[cfg(target_os = "linux")]
+#[path = "openin/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "openin/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
+unsafe extern "C" {
     fn free(p: *mut c_void);
 }
 
 fn c_string(s: impl AsRef<OsStr>) -> CString {
     // Paths and arguments can't hold a zero byte.
-    CString::new(s.as_ref().as_bytes()).unwrap_or_default()
+    c_path(s.as_ref().as_ref()).unwrap_or_default()
 }
 
 /// The strings and the pointers to them. The strings have to outlive the pointers.
@@ -396,7 +409,7 @@ fn act(file: &Path, act: &Act) -> Result<(), String> {
 /// A new session of Claude Code in the file's repository, or in its folder, with the file added.
 fn code_address(file: &Path) -> String {
     let safe = |p: &Path| {
-        let bytes = p.as_os_str().as_bytes().iter();
+        let bytes = p.as_os_str().as_encoded_bytes().iter();
         bytes
             .map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") })
             .collect::<String>()
@@ -620,7 +633,7 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
         }));
     }
     let menu = menu
-        .item(MenuItem::new("Reveal in Finder").key("finder").lead(picture(&found.finder)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
+        .item(MenuItem::new(REVEAL).key("finder").lead(picture(&found.finder)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
         .item(MenuItem::new("Other…").key("other").lead(el().size(ICON, ICON)).on_select_tx(move |s: &mut State, tx| choose(s, pane, tx)))
         .item(
             MenuItem::new("Copy Path")
@@ -739,6 +752,7 @@ mod tests {
 
     /// `cargo test real_apps -- --nocapture` lists what this Mac has for the samples.
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: the list of apps")]
     fn real_apps() {
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         let mut files: Vec<PathBuf> = std::fs::read_dir(samples).unwrap().map(|e| e.unwrap().path()).collect();

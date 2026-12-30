@@ -235,6 +235,12 @@ pub fn ev_unpacked_close(one: u64) { let _ = std.hot.try_box_drop<Unpacked>(one)
 
 // Word and PowerPoint ----------------------------------------------------------------------------
 
+/// Packs bytes with Brotli. `ev_office_size` and `ev_office_take` hand them out as they do a document.
+@export("ev_brotli")
+pub fn ev_brotli(bytes: [u8]) -> u64 {
+    std.hot.box_new_shared<Vec<u8>>(brotli.compress(bytes))
+}
+
 /// Turns a document into HTML. `ev_office_take` or `ev_office_close` frees it.
 @export("ev_office")
 pub fn ev_office(file: [u8], name: [u8]) -> u64 {

@@ -1,7 +1,6 @@
 //! What is in an EPUB: a ZIP of web pages, with one file that lists them in order and one with the contents.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
 use std::fmt::Write;
 
 use super::markup::{Piece, attribute, pieces, plain, text, tidy, words};
@@ -39,9 +38,52 @@ pub struct Epub {
     pub backwards: bool,
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     /// CommonCrypto's, which is part of every program on macOS.
-    fn CC_SHA1(data: *const c_void, len: u32, out: *mut u8) -> *mut u8;
+    fn CC_SHA1(data: *const std::ffi::c_void, len: u32, out: *mut u8) -> *mut u8;
+}
+
+#[cfg(target_os = "macos")]
+fn sha1(bytes: &[u8]) -> [u8; 20] {
+    let mut out = [0; 20];
+    // SAFETY: SHA-1 has 20 bytes.
+    unsafe { CC_SHA1(bytes.as_ptr().cast(), bytes.len() as u32, out.as_mut_ptr()) };
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sha1(bytes: &[u8]) -> [u8; 20] {
+    let mut state = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
+    let mut all = [bytes, &[0x80]].concat();
+    all.resize((all.len() + 8).next_multiple_of(64) - 8, 0);
+    all.extend((bytes.len() as u64 * 8).to_be_bytes());
+    for block in all.as_chunks::<64>().0 {
+        let mut words = [0u32; 80];
+        for (w, b) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+            *w = u32::from_be_bytes(*b);
+        }
+        for i in 16..80 {
+            words[i] = (words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = state;
+        for (i, w) in words.iter().enumerate() {
+            let (f, k) = match i / 20 {
+                0 => (b & c | !b & d, 0x5a82_7999),
+                1 => (b ^ c ^ d, 0x6ed9_eba1),
+                2 => (b & c | b & d | c & d, 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6u32),
+            };
+            let next = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*w);
+            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, next);
+        }
+        for (s, v) in state.iter_mut().zip([a, b, c, d, e]) {
+            *s = s.wrapping_add(v);
+        }
+    }
+    let mut out = [0; 20];
+    out.as_chunks_mut::<4>().0.iter_mut().zip(state).for_each(|(o, s)| *o = s.to_be_bytes());
+    out
 }
 
 /// How a font was made useless outside its book.
@@ -113,10 +155,7 @@ fn unscramble(bytes: &mut [u8], how: Scramble, id: &str) {
     let (key, most) = match how {
         Scramble::Idpf => {
             let id: String = id.chars().filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n')).collect();
-            let mut key = vec![0; 20];
-            // SAFETY: SHA-1 has 20 bytes.
-            unsafe { CC_SHA1(id.as_ptr().cast(), id.len() as u32, key.as_mut_ptr()) };
-            (key, 1040)
+            (sha1(id.as_bytes()).to_vec(), 1040)
         }
         Scramble::Adobe => {
             let digits: Vec<u32> = id.rsplit(':').next().unwrap_or_default().chars().filter_map(|c| c.to_digit(16)).collect();

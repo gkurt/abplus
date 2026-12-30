@@ -1,13 +1,13 @@
 //! Small pictures of files, which macOS draws on two workers for the tiles that were on screen last.
 
 use std::collections::HashMap;
-use std::ffi::{CString, c_char};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 use rune::{Pixels, Waker};
+
+use crate::system::c_path;
 
 const SIDE: usize = 192;
 const WORKERS: usize = 2;
@@ -23,9 +23,19 @@ const SHOWN: &[&str] = &[
     "tif", "tiff", "ttf", "usdz", "webp", "xls", "xlsx",
 ];
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn ab_thumbnail(path: *const c_char, side: usize, rgba: *mut u8, width: *mut usize, height: *mut usize) -> bool;
+    fn ab_thumbnail(path: *const std::ffi::c_char, side: usize, rgba: *mut u8, width: *mut usize, height: *mut usize) -> bool;
 }
+
+#[cfg(target_os = "linux")]
+#[path = "thumbs/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "thumbs/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
 
 /// A file, and when it was changed.
 type Key = (PathBuf, i64);
@@ -66,7 +76,7 @@ impl Drop for Thumbs {
 fn draw(path: &Path) -> Option<Pixels> {
     let mut rgba = vec![0; SIDE * SIDE * 4];
     let (mut w, mut h) = (0, 0);
-    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let path = c_path(path).ok()?;
     // SAFETY: the buffer holds the largest picture that was asked for.
     if !unsafe { ab_thumbnail(path.as_ptr(), SIDE, rgba.as_mut_ptr(), &mut w, &mut h) } {
         return None;

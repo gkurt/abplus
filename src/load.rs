@@ -2,18 +2,16 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Once};
-use std::{env, fs, process};
 
 use rune::{Image, ImageCache, SvgRasterOptions};
 
 use crate::core::{Bytes, Doc, Info, Kind, Mode};
 use crate::viewer::{self, Make, Source, Viewer};
-use crate::{archive, edit, folder, git, html, logs, media, model, picture};
+use crate::{archive, edit, folder, git, html, logs, media, model, office, picture, system};
 
 pub struct Loaded {
     pub doc: Arc<Doc>,
@@ -73,8 +71,24 @@ impl Loaded {
     }
 }
 
-/// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one.
+/// Reads `path` for the viewer `want`, or for the one in `saved` for its type, or for the best one that works on this system.
 pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<String, Viewer>) -> Result<Loaded, String> {
+    let mut missing = None;
+    let mut out = read(path, sheet, want, saved, &mut missing)?;
+    if let Some(what) = missing {
+        out.info.note = format!("{what} can't be shown on {} yet. {}", system::NAME, out.info.note).trim_end().to_owned();
+    }
+    Ok(out)
+}
+
+/// `missing` gets what the best viewer shows when that one doesn't work here.
+fn read(
+    path: &Path,
+    sheet: usize,
+    want: Option<Viewer>,
+    saved: &BTreeMap<String, Viewer>,
+    missing: &mut Option<&'static str>,
+) -> Result<Loaded, String> {
     if path.is_dir() {
         if want != Some(Viewer::Repo) {
             return folder::load(path);
@@ -101,7 +115,7 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
     let size = fs::metadata(path).map_or(bytes.len(), |m| m.len() as usize);
     let name = file_name(path);
-    let as_tar = archive::through_macos(path, &bytes);
+    let as_tar = archive::through_bsdtar(path, &bytes);
     let mut doc = Doc::open(bytes, &name, sheet, Mode::Auto)?;
     let mut info = doc.info()?;
     match as_tar {
@@ -130,8 +144,12 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
         }
     }
     choices.extend(edit::editors(path, &info, &choices));
+    let lacks = |v: &Viewer| viewer::missing(*v, &info, &viewer::extension(&name));
+    let best = lacks(&choices[0]);
+    choices.retain(|v| lacks(v).is_none());
     let want = want.or_else(|| saved.get(&viewer::extension(&name)).copied());
     let viewer = want.filter(|v| choices.contains(v)).unwrap_or(choices[0]);
+    *missing = best.filter(|_| viewer == choices[0]);
     if viewer == Viewer::Reader {
         info.format = "Markdown".into();
     }
@@ -210,11 +228,11 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
     }
     match out.info.kind {
         Kind::ForeignImage => {
-            out.converted = Some(sips(path)?);
+            out.converted = Some(picture::as_png(path)?);
             out.info.kind = Kind::Image;
         }
         Kind::ForeignText => {
-            let plain = run("/usr/bin/textutil", ["-convert".as_ref(), "txt".as_ref(), "-stdout".as_ref(), path.as_os_str()])?;
+            let plain = office::plain_text(path)?;
             out.doc = Doc::open(Bytes::Owned(plain), "converted.txt", 0, Mode::Auto)?;
             let format = out.info.format;
             out.info = Info { format, note: "Only the text is shown, without its layout.".into(), ..out.doc.info()? };
@@ -232,43 +250,13 @@ pub fn load(path: &Path, sheet: usize, want: Option<Viewer>, saved: &BTreeMap<St
 fn svg_fonts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let mut fonts = SvgRasterOptions::new(0).fallback_family("Helvetica");
-        for name in [
-            "Helvetica.ttc",
-            "Times.ttc",
-            "Courier.ttc",
-            "Menlo.ttc",
-            "Supplemental/Arial.ttf",
-            "Supplemental/Arial Bold.ttf",
-            "Supplemental/Georgia.ttf",
-            "Supplemental/Verdana.ttf",
-            "Supplemental/Times New Roman.ttf",
-            "Supplemental/Courier New.ttf",
-        ] {
-            if let Ok(bytes) = fs::read(Path::new("/System/Library/Fonts").join(name)) {
-                fonts = fonts.font_bytes(bytes);
-            }
-        }
+        let (family, files) = system::svg_fonts();
+        let fonts =
+            files.iter().filter_map(|f| fs::read(f).ok()).fold(SvgRasterOptions::new(0).fallback_family(family), SvgRasterOptions::font_bytes);
         if let Err(e) = ImageCache::set_default_svg_fonts(&fonts) {
             eprintln!("abp: text in SVG files won't show: {e}");
         }
     });
-}
-
-/// A PNG of the picture at `path`, made by macOS.
-fn sips(path: &Path) -> Result<Vec<u8>, String> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let out = env::temp_dir().join(format!("abplus-{}-{}.png", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let args = ["-s".as_ref(), "format".as_ref(), "png".as_ref(), path.as_os_str(), "--out".as_ref(), out.as_os_str()];
-    let png = run("/usr/bin/sips", args).and_then(|_| fs::read(&out).map_err(|_| "macOS can't read this picture".into()));
-    let _ = fs::remove_file(&out);
-    png
-}
-
-fn run<const N: usize>(program: &str, args: [&OsStr; N]) -> Result<Vec<u8>, String> {
-    let done = Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
-    if done.status.success() { Ok(done.stdout) } else { Err(String::from_utf8_lossy(&done.stderr).trim().to_owned()) }
 }
 
 impl Loaded {
@@ -329,6 +317,17 @@ pub fn neighbour(path: &Path, by: isize, suits: fn(&str) -> bool) -> Option<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sample_opens() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        for entry in fs::read_dir(samples).unwrap() {
+            let path = entry.unwrap().path();
+            let l = load(&path, 0, None, &BTreeMap::new()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let make = l.make.map(|make| make(Arc::new(|| {})));
+            println!("{}: {}{}. {}", file_name(&path), l.viewer.name(), if make.is_some() { ", made" } else { "" }, l.info.note);
+        }
+    }
 
     #[test]
     fn line_endings_are_named() {

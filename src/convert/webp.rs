@@ -373,6 +373,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: pictures")]
     fn pictures_come_back_as_they_were() {
         let mut seed = 7u32;
         let mut any = || {

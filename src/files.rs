@@ -1,10 +1,8 @@
 //! The folder tree in the side panel. Folders are read by a worker when they are opened.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::os::macos::fs::MetadataExt as _;
-use std::os::unix::fs::MetadataExt as _;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 use rune::TextEdit;
 use rune_kit::headless::tree::TreeState;
@@ -12,6 +10,7 @@ use rune_kit::natural_cmp;
 
 use crate::git;
 use crate::load::file_name;
+use crate::system::{HIDDEN, IS_MACOS, changed, empties, flags, home};
 
 /// More folders than this never share a row, so a link to its own folder can't go on forever.
 const CHAIN: usize = 16;
@@ -102,18 +101,10 @@ pub struct Files {
     pub kinds: HashMap<PathBuf, Kind>,
 }
 
-pub fn home() -> PathBuf {
-    env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
-}
-
 /// The files and folders in `dir`, folders first. Bundles such as `.app` count as files.
 pub fn list(dir: &Path, hidden: bool) -> Result<Vec<Item>, String> {
-    const HIDDEN: u32 = 0x8000;
-    const NOT_HERE: u32 = 0x4000_0000;
     let paths: Vec<PathBuf> = fs::read_dir(dir).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).collect();
-    // Apple's file systems count what is in a folder as links to it, which can be seen without opening the folder. macOS would ask the
-    // person about some of them. Other file systems don't count so, and this folder shows which kind it is on.
-    let counts = fs::metadata(dir).ok().filter(|m| m.nlink() == paths.len() as u64 + 2).map(|m| m.dev());
+    let is_empty = empties(dir, paths.len());
     let private = is_private(dir);
     let mut out: Vec<Item> = paths
         .into_iter()
@@ -125,11 +116,11 @@ pub fn list(dir: &Path, hidden: bool) -> Result<Vec<Item>, String> {
             }
             let about = fs::metadata(&path).ok();
             let is_dir = about.as_ref().is_some_and(fs::Metadata::is_dir);
-            let flags = fs::symlink_metadata(&path).map_or(0, |m| m.st_flags());
-            let changed = about.as_ref().map_or(0, |m| m.mtime());
-            let empty = is_dir && about.is_some_and(|m| Some(m.dev()) == counts && m.nlink() == 2 && m.st_flags() & NOT_HERE == 0);
+            let flags = fs::symlink_metadata(&path).map_or(0, |m| flags(&m));
+            let when = about.as_ref().map_or(0, changed);
+            let empty = is_dir && about.is_some_and(|m| is_empty(&path, &m));
             let repo = is_dir && !empty && !private && git::is_root(&path);
-            Some(Item { name, dir: is_dir, hidden: dotted || flags & HIDDEN != 0, empty, repo, changed })
+            Some(Item { name, dir: is_dir, hidden: dotted || flags & HIDDEN != 0, empty, repo, changed: when })
         })
         .collect();
     out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural_cmp(&a.name, &b.name)));
@@ -138,7 +129,7 @@ pub fn list(dir: &Path, hidden: bool) -> Result<Vec<Item>, String> {
 
 /// Whether macOS asks the person before an app may look into the folders in `dir`. Only opening one of them should bring that up.
 fn is_private(dir: &Path) -> bool {
-    dir == home() || dir.starts_with(home().join("Library")) || dir == Path::new("/Volumes")
+    IS_MACOS && (dir == home() || dir.starts_with(home().join("Library")) || dir == Path::new("/Volumes"))
 }
 
 /// What a path is now. Slow on a network volume, so a worker asks.
@@ -393,6 +384,8 @@ pub fn id(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+
     use super::*;
 
     fn names(files: &Files) -> Vec<&str> {
@@ -400,6 +393,7 @@ mod tests {
     }
 
     /// Opens a folder's row and reads what that asks for.
+    #[cfg(unix)]
     fn open(files: &mut Files, dir: &Path) -> usize {
         files.tree.set_expanded(&id(dir), true);
         let (mut next, mut read) = (Some(dir.to_owned()), 0);
@@ -410,6 +404,7 @@ mod tests {
         read
     }
 
+    #[cfg(unix)]
     #[test]
     fn folders_that_hold_one_folder_share_a_row() {
         let root = env::temp_dir().join(format!("abplus-chain-{}", std::process::id()));

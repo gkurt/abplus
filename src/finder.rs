@@ -11,8 +11,9 @@ use rune_kit::{Kit, TextInput};
 
 use crate::load::file_name;
 use crate::pane::{Pane, next_version};
+use crate::system::home;
 use crate::window::WinId;
-use crate::{Done, State, files, icons, side};
+use crate::{Done, State, icons, side};
 
 /// A folder with more files than this, or that takes longer to go through, is listed in part.
 const MAX_FILES: usize = 300_000;
@@ -53,7 +54,7 @@ pub struct Finder {
 pub fn read(root: PathBuf, recent: Vec<PathBuf>, hidden: bool) -> Index {
     let start = Instant::now();
     let mut out = Index { recent: recent.len(), paths: recent, ..Default::default() };
-    let library = files::home().join("Library");
+    let library = home().join("Library");
     let mut todo = VecDeque::from([root.clone()]);
     while let Some(dir) = todo.pop_front() {
         // Rust's builds put a marker in the folders they make.
@@ -130,7 +131,7 @@ pub fn find(index: &Index, query: &str) -> Vec<Hit> {
     let query = query.trim();
     let mut found: Vec<(i32, usize)> = Vec::new();
     // A whole path works too, for files outside the folder.
-    let typed = query.strip_prefix("~/").map_or_else(|| PathBuf::from(query), |rest| files::home().join(rest));
+    let typed = query.strip_prefix("~/").map_or_else(|| PathBuf::from(query), |rest| home().join(rest));
     let typed = (typed.is_absolute() && typed.is_file()).then_some(typed);
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     for (i, path) in index.paths.iter().enumerate() {
@@ -163,7 +164,7 @@ pub fn find(index: &Index, query: &str) -> Vec<Hit> {
             let folder = path.parent().unwrap_or(path);
             let place = match folder.strip_prefix(&index.root) {
                 Ok(p) => p.display().to_string(),
-                Err(_) => folder.strip_prefix(files::home()).map_or_else(|_| folder.display().to_string(), |p| format!("~/{}", p.display())),
+                Err(_) => folder.strip_prefix(home()).map_or_else(|_| folder.display().to_string(), |p| format!("~/{}", p.display())),
             };
             out.push(Hit { path: path.clone(), name: file_name(path), place });
         }

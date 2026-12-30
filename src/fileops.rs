@@ -1,9 +1,7 @@
 //! What can be done to a file or folder: its menu, the clipboard, copying, moving, the Trash and deleting.
 
-use std::ffi::{CStr, CString, c_char, c_long};
+use std::ffi::{CStr, c_char};
 use std::fs;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -13,20 +11,34 @@ use rune::{DragPayload, El, Key, KeyEvent, Keybind, PointerPress, Tx, col, el, r
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Menu, MenuItem, Progress, Spinner, context_menu};
 
 use crate::convert::{Folder, settle};
-use crate::files::{self, Kind, home, id};
+use crate::files::{self, Kind, id};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
+use crate::system::{REVEAL, TRASH, c_path as c, disk, home, os_string};
 use crate::window::{Place, TabId, WinId};
 use crate::{APP, Done, Dragged, State, archive, keys};
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     safe fn ab_alt_down() -> bool;
-    safe fn ab_clipboard_change() -> c_long;
-    safe fn ab_clipboard_count() -> c_long;
-    fn ab_copy_file(path: *const c_char) -> c_long;
+    safe fn ab_clipboard_change() -> std::ffi::c_long;
+    safe fn ab_clipboard_count() -> std::ffi::c_long;
+    fn ab_copy_file(path: *const c_char) -> std::ffi::c_long;
     fn ab_clipboard_files(ask: bool, length: *mut usize) -> *mut c_char;
     fn ab_copy_to(from: *const c_char, to: *const c_char) -> *mut c_char;
     fn ab_trash(path: *const c_char) -> *mut c_char;
+}
+
+#[cfg(target_os = "linux")]
+#[path = "fileops/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "fileops/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
+unsafe extern "C" {
     fn free(what: *mut std::ffi::c_void);
 }
 
@@ -88,10 +100,6 @@ pub enum Act {
     Delete(PathBuf),
 }
 
-fn c(path: &Path) -> Result<CString, String> {
-    CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())
-}
-
 /// `why` is null, or a text that is ours to free.
 fn answer(why: *mut c_char) -> Result<(), String> {
     if why.is_null() {
@@ -137,7 +145,6 @@ fn vacant(folder: &Path, name: &str, dir: bool) -> PathBuf {
 /// Puts files in a folder, and never over others. Returns where the last one went.
 fn put(files: &[PathBuf], into: &Path, moving: bool) -> Result<PathBuf, String> {
     let real = into.canonicalize().map_err(|e| format!("{} can't be opened: {e}", file_name(into)))?;
-    let disk = |p: &Path| p.symlink_metadata().map(|m| m.dev()).ok();
     let mut last = into.to_owned();
     for file in files {
         let name = file_name(file);
@@ -173,7 +180,7 @@ impl Act {
         match self {
             Act::Copy(files, into) => put(files, into, false).map(Some),
             Act::Move(files, into) => put(files, into, true).map(Some),
-            Act::Trash(path) => trash(path).map(|()| None).map_err(|e| on(path, "moved to the Trash", e)),
+            Act::Trash(path) => trash(path).map(|()| None).map_err(|e| on(path, &format!("moved to the {TRASH}"), e)),
             Act::Delete(path) => delete(path).map(|()| None).map_err(|e| on(path, "deleted", e)),
         }
     }
@@ -187,7 +194,7 @@ impl Act {
         match self {
             Act::Copy(files, into) => format!("Copying {} to {}…", some(files), file_name(into)),
             Act::Move(files, into) => format!("Moving {} to {}…", some(files), file_name(into)),
-            Act::Trash(path) => format!("Moving {} to the Trash…", file_name(path)),
+            Act::Trash(path) => format!("Moving {} to the {TRASH}…", file_name(path)),
             Act::Delete(path) => format!("Deleting {}…", file_name(path)),
         }
     }
@@ -210,7 +217,7 @@ impl State {
         }
         let all = unsafe { std::slice::from_raw_parts(bytes.cast::<u8>(), length) }.to_vec();
         unsafe { free(bytes.cast()) };
-        let names: Vec<PathBuf> = all.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| std::ffi::OsString::from_vec(p.to_vec()).into()).collect();
+        let names: Vec<PathBuf> = all.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| os_string(p.to_vec()).into()).collect();
         Clip { count, names: Some(names) }
     }
 
@@ -376,7 +383,7 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("delete"),
     );
-    let why = "It is not moved to the Trash and can't be restored.";
+    let why = format!("It is not moved to the {TRASH} and can't be restored.");
     Dialog::new("delete-file", format!("Delete {} permanently?", quoted(path)))
         .open(true)
         .width(440.0)
@@ -413,7 +420,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
         }
     }
     // The keys work on what is chosen in the tree or a folder, which this is not.
-    let hint = |item: MenuItem, keys: &str| if of_tab { item } else { item.shortcut(keys) };
+    let hint = |item: MenuItem, keys: &str| if of_tab { item } else { item.shortcut(Keybind::new(keys).label()) };
     if there && !of_tab {
         menu = menu.item(if m.alt {
             item("Open in New Window", |s, _, p, tx| {
@@ -433,7 +440,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.separator();
     if there {
         menu =
-            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "⌘C") });
+            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "cmd+c") });
         menu = menu.item(paste(w, m)).separator();
     }
     let starred = s.settings.favorites.contains(&m.path);
@@ -455,7 +462,7 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     menu = menu.separator();
     if there {
-        menu = menu.item(item("Reveal in Finder", |s, w, p, tx| {
+        menu = menu.item(item(REVEAL, |s, w, p, tx| {
             if let Err(e) = tx.reveal_path(p) {
                 s.tell(w, format!("{} can't be shown: {e}", file_name(p)));
             }
@@ -467,9 +474,9 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
         menu = menu.separator().item(if m.alt {
-            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "⌥⌘⌫").danger(true)
+            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "cmd+alt+backspace").danger(true)
         } else {
-            hint(item("Move to Trash", |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "⌘⌫")
+            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "cmd+backspace")
         });
     }
     menu.build(k, layer)
@@ -521,7 +528,7 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
     let moving = m.alt;
     let mut out = MenuItem::new(format!("{verb}{what}{}", if moving && m.clip.count > 0 { " Here" } else { "" })).aria_disabled(m.clip.count == 0);
     if !matches!(m.from, From::Tab(..)) {
-        out = out.shortcut(if moving { "⌥⌘V" } else { "⌘V" });
+        out = out.shortcut(Keybind::new(if moving { "cmd+alt+v" } else { "cmd+v" }).label());
     }
     if let Some(names) = m.clip.names.as_ref().filter(|n| n.len() > 1) {
         let some: Vec<String> = names.iter().take(3).map(|p| file_name(p)).collect();
@@ -537,12 +544,14 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::os::unix::fs::symlink;
 
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn files_are_copied_and_moved_but_never_over_others() {
+        use std::os::unix::fs::symlink;
+
         let f = Folder::new(&env::temp_dir()).unwrap();
         let at = |p: &str| f.path().join(p);
         fs::create_dir_all(at("a/deep")).unwrap();
@@ -574,8 +583,11 @@ mod tests {
         assert!(put(&[at("none")], &at("b"), false).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn deleting_a_link_keeps_what_it_leads_to() {
+        use std::os::unix::fs::symlink;
+
         let f = Folder::new(&env::temp_dir()).unwrap();
         fs::create_dir(f.path().join("real")).unwrap();
         fs::write(f.path().join("real/file"), "").unwrap();
@@ -589,7 +601,8 @@ mod tests {
 
     #[test]
     fn some_folders_are_never_removed() {
-        for p in ["/", "/Volumes/Disk"].map(Path::new).into_iter().chain([home().as_path(), home().parent().unwrap()]) {
+        let disk = if crate::system::IS_MACOS { "/Volumes/Disk" } else { "/" };
+        for p in ["/", disk].map(Path::new).into_iter().chain([home().as_path(), home().parent().unwrap()]) {
             assert!(!removable(p), "{p:?}");
         }
         assert!(removable(&home().join("a")) && removable(Path::new("/tmp/x")));

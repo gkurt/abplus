@@ -1,25 +1,19 @@
 //! Sound and film, through macOS, and through `ffmpeg` for what macOS can't read or write.
 
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::{env, fs};
 
 use super::{Class, Options, Place, Source, Work, native};
 use crate::core::Movie;
 use crate::media;
-
-/// A program that the person has installed. Apps start without the folders of a terminal.
-pub fn tool(name: &str) -> Option<PathBuf> {
-    let known = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from);
-    let path = env::var_os("PATH").map(|p| env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
-    known.into_iter().chain(path).filter(|p| p.is_absolute()).map(|p| p.join(name)).find(|p| p.is_file())
-}
+use crate::system::{self, IS_MACOS, NAME};
 
 pub fn ffmpeg() -> Option<&'static Path> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
-    FOUND.get_or_init(|| tool("ffmpeg")).as_deref()
+    FOUND.get_or_init(|| system::tool("ffmpeg")).as_deref()
 }
 
 /// Writes the frames of a Matroska or AVI file as an MP4 file, untouched.
@@ -30,7 +24,7 @@ fn repacked(s: &Source, folder: &Path, work: &Work) -> Result<Option<PathBuf>, S
     }
     let movie = Movie::read(s.doc.clone(), media::vorbis())?;
     if !movie.plays() {
-        return Err(format!("macOS has no decoder for the {} in this file", if movie.video.is_empty() { &movie.sound } else { &movie.video }));
+        return Err(format!("{NAME} has no decoder for the {} in this file", if movie.video.is_empty() { &movie.sound } else { &movie.video }));
     }
     let path = folder.join(if movie.quicktime { ".film.mov" } else { ".film.mp4" });
     let mut out = super::table::create(&path)?;
@@ -91,6 +85,17 @@ pub fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, 
     })
 }
 
+/// How ffmpeg is told to encode video, with the encoder in the Mac's own hardware or with the usual ones.
+fn encoder(hevc: bool, quality: f64) -> Vec<String> {
+    let all: &[&str] = match (IS_MACOS, hevc) {
+        (true, false) => &["-c:v", "h264_videotoolbox", "-q:v", &format!("{}", (quality * 0.75) as u32 + 1), "-pix_fmt", "yuv420p"],
+        (true, true) => &["-c:v", "hevc_videotoolbox", "-q:v", &format!("{}", (quality * 0.7) as u32 + 1), "-tag:v", "hvc1"],
+        (false, false) => &["-c:v", "libx264", "-crf", &format!("{}", 38 - (quality * 0.22) as u32), "-pix_fmt", "yuv420p"],
+        (false, true) => &["-c:v", "libx265", "-crf", &format!("{}", 42 - (quality * 0.22) as u32), "-tag:v", "hvc1"],
+    };
+    all.iter().map(|a| (*a).to_owned()).collect()
+}
+
 fn with_ffmpeg(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, String> {
     let id = to.format.id;
     let path = |p: &Path| {
@@ -102,86 +107,71 @@ fn with_ffmpeg(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<Strin
     let q = f64::from(o.quality);
     let speed = format!("{}k", 64 + (q * 1.92) as u32);
     let mut how: Vec<String> = Vec::new();
-    let mut say = |all: &[&str]| how.extend(all.iter().map(|a| (*a).to_owned()));
+    let say = |how: &mut Vec<String>, all: &[&str]| how.extend(all.iter().map(|a| (*a).to_owned()));
     match id {
-        "mp4" | "mov" => say(&[
-            "-c:v",
-            "h264_videotoolbox",
-            "-q:v",
-            &format!("{}", (q * 0.75) as u32 + 1),
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            &speed,
-            "-movflags",
-            "+faststart",
-        ]),
-        "hevc" => say(&[
-            "-c:v",
-            "hevc_videotoolbox",
-            "-q:v",
-            &format!("{}", (q * 0.7) as u32 + 1),
-            "-tag:v",
-            "hvc1",
-            "-c:a",
-            "aac",
-            "-b:a",
-            &speed,
-            "-movflags",
-            "+faststart",
-        ]),
+        "mp4" | "hevc" | "mov" => {
+            how.extend(encoder(id == "hevc", q));
+            say(&mut how, &["-c:a", "aac", "-b:a", &speed, "-movflags", "+faststart"]);
+        }
         // Matroska holds everything as it is.
-        "mkv" if o.side.is_none() => say(&["-c", "copy"]),
-        "mkv" => say(&["-c:v", "h264_videotoolbox", "-q:v", &format!("{}", (q * 0.75) as u32 + 1), "-pix_fmt", "yuv420p", "-c:a", "copy"]),
-        "webm" => say(&[
-            "-c:v",
-            "libvpx-vp9",
-            "-crf",
-            &format!("{}", 52 - (q * 0.32) as u32),
-            "-b:v",
-            "0",
-            "-row-mt",
-            "1",
-            "-deadline",
-            "good",
-            "-cpu-used",
-            "4",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "128k",
-        ]),
+        "mkv" if o.side.is_none() => say(&mut how, &["-c", "copy"]),
+        "mkv" => {
+            how.extend(encoder(false, q));
+            say(&mut how, &["-c:a", "copy"]);
+        }
+        "webm" => say(
+            &mut how,
+            &[
+                "-c:v",
+                "libvpx-vp9",
+                "-crf",
+                &format!("{}", 52 - (q * 0.32) as u32),
+                "-b:v",
+                "0",
+                "-row-mt",
+                "1",
+                "-deadline",
+                "good",
+                "-cpu-used",
+                "4",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "128k",
+            ],
+        ),
         "gif" => {}
-        "mp3" => say(&["-c:a", "libmp3lame", "-q:a", &format!("{}", ((100.0 - q) / 11.0) as u32)]),
-        "opus" => say(&["-c:a", "libopus", "-b:a", &format!("{}k", 32 + (q * 1.3) as u32)]),
-        "wav" => say(&["-c:a", "pcm_s16le"]),
-        "aiff" => say(&["-c:a", "pcm_s16be"]),
-        "flac" => say(&["-c:a", "flac"]),
-        "alac" => say(&["-c:a", "alac"]),
-        _ => say(&["-c:a", "aac", "-b:a", &speed]),
+        "mp3" => say(&mut how, &["-c:a", "libmp3lame", "-q:a", &format!("{}", ((100.0 - q) / 11.0) as u32)]),
+        "opus" => say(&mut how, &["-c:a", "libopus", "-b:a", &format!("{}k", 32 + (q * 1.3) as u32)]),
+        "wav" => say(&mut how, &["-c:a", "pcm_s16le"]),
+        "aiff" => say(&mut how, &["-c:a", "pcm_s16be"]),
+        "flac" => say(&mut how, &["-c:a", "flac"]),
+        "alac" => say(&mut how, &["-c:a", "alac"]),
+        _ => say(&mut how, &["-c:a", "aac", "-b:a", &speed]),
     }
     let size = |side: u32| format!("scale='if(gte(iw,ih),trunc(min(iw,{side})/2)*2,-2)':'if(gte(iw,ih),-2,trunc(min(ih,{side})/2)*2)'");
     if id == "gif" {
-        say(&[
-            "-t",
-            "60",
-            "-filter_complex",
-            &format!("[0:v:0]fps=12.5,{},split[a][b];[a]palettegen[p];[b][p]paletteuse", size(o.side.unwrap_or(480))),
-        ]);
+        say(
+            &mut how,
+            &[
+                "-t",
+                "60",
+                "-filter_complex",
+                &format!("[0:v:0]fps=12.5,{},split[a][b];[a]palettegen[p];[b][p]paletteuse", size(o.side.unwrap_or(480))),
+            ],
+        );
     } else if film {
-        say(&["-map", "0:v:0", "-map", "0:a:0?"]);
+        say(&mut how, &["-map", "0:v:0", "-map", "0:a:0?"]);
         if let Some(side) = o.side {
-            say(&["-vf", &size(side)]);
+            say(&mut how, &["-vf", &size(side)]);
         }
     } else {
-        say(&["-map", "0:a:0", "-vn"]);
+        say(&mut how, &["-map", "0:a:0", "-vn"]);
     }
     if o.bare {
-        say(&["-map_metadata", "-1"]);
+        say(&mut how, &["-map_metadata", "-1"]);
     }
     let mut child = Command::new(ffmpeg().ok_or("ffmpeg isn't installed")?)
         // A playlist can name addresses, and must not reach them.

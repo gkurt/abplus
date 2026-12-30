@@ -4,8 +4,8 @@ use std::path::Path;
 
 use rune::Icon;
 
-use crate::files::home;
 use crate::icons::Art;
+use crate::system::home;
 
 pub struct Pair {
     closed: Art,

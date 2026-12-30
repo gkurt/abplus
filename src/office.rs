@@ -9,7 +9,6 @@ use std::cell::Cell;
 use std::ffi::CStr;
 use std::fmt::Write;
 use std::path::Path;
-use std::process::Command;
 
 use rune::{El, Icon, Key, KeyEvent, NativeView, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
@@ -17,9 +16,22 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 use crate::State;
 use crate::core::{Info, Office};
 use crate::pane::{Pane, PaneId};
+use crate::system::NAME;
 use crate::view::message;
 use crate::viewer::{Body, Make, Source, Viewer, extension};
 use crate::web::{Broken, NOTHING, Now, Part, Web, ZOOM_IN, ZOOM_OUT};
+
+#[cfg(target_os = "macos")]
+#[path = "office/macos.rs"]
+pub mod native;
+#[cfg(target_os = "linux")]
+#[path = "office/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "office/windows.rs"]
+pub mod native;
+
+pub use native::{WORKS, plain_text};
 
 const CSS: &str = include_str!("office/page.css");
 const HELPER: &CStr = match CStr::from_bytes_with_nul(concat!(include_str!("web/find.js"), include_str!("office/page.js"), "\0").as_bytes()) {
@@ -96,9 +108,14 @@ pub fn shown(read: Result<Read, String>) -> Make {
     })
 }
 
+/// Types that the core doesn't read.
+pub fn is_old(ext: &str) -> bool {
+    matches!(ext, "doc" | "odt" | "rtf")
+}
+
 pub fn read(source: &Source) -> Result<Read, String> {
     let ext = extension(&source.name);
-    if matches!(&*ext, "doc" | "odt" | "rtf") {
+    if is_old(&ext) {
         return old(&source.path, &ext);
     }
     let bytes = source.doc.text()?;
@@ -141,12 +158,10 @@ fn old(path: &Path, ext: &str) -> Result<Read, String> {
     if path.metadata().is_ok_and(|m| m.len() > LARGEST_OLD as u64) {
         return Err("This document is larger than 32 MB, which is over the limit. Use the Hex viewer".into());
     }
-    let done = Command::new("/usr/bin/textutil").args(["-format", ext, "-convert", "html", "-stdout"]).arg(path).output();
-    let done = done.map_err(|e| format!("textutil: {e}"))?;
-    let html = String::from_utf8_lossy(&done.stdout);
+    let html = native::html(path, ext)?;
     let part = |from: &str, to: &str| html.split_once(from).and_then(|(_, rest)| rest.split_once(to)).map(|(inside, _)| inside);
-    let Some(body) = part("<body>", "</body>").filter(|_| done.status.success()) else {
-        return Err("macOS can't read this document. It may be damaged".into());
+    let Some(body) = part("<body>", "</body>") else {
+        return Err(format!("{NAME} can't read this document. It may be damaged"));
     };
     let css = part("<style type=\"text/css\">", "</style>").unwrap_or_default();
     // Its lengths are points under another name.
@@ -480,6 +495,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: old documents")]
     fn documents_keep_their_formatting() {
         let r = open(&samples().join("report.docx")).unwrap();
         let page = html(&r);

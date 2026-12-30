@@ -60,8 +60,8 @@ pub static ALL: [Command; 33] = [
     c("View", "File in Full Screen", keys::FULL_SCREEN, false, |s, w, tx| s.toggle_full(w, s.focused(w), s.win(w).full, tx)),
     c("View", "Next Tab", "cmd+shift+]", false, |s, w, _| s.step_tab(w, 1)),
     c("View", "Previous Tab", "cmd+shift+[", false, |s, w, _| s.step_tab(w, -1)),
-    c("View", "Move Tab to New Window", "cmd+ctrl+n", false, |s, w, tx| _ = s.open_window(Some(s.win(w).active), Place::Beside, tx)),
-    c("View", "Merge All Windows", "cmd+ctrl+m", false, |s, w, _| s.merge_windows(w)),
+    c("View", "Move Tab to New Window", keys::TAB_TO_WINDOW, false, |s, w, tx| _ = s.open_window(Some(s.win(w).active), Place::Beside, tx)),
+    c("View", "Merge All Windows", keys::MERGE, false, |s, w, _| s.merge_windows(w)),
     c("View", "Refresh Side Panel", "", false, |s, w, _| s.refresh(w)),
     c("View", "Show or Hide Hidden Files", "", false, |s, _, _| s.show_hidden(!s.settings.hidden)),
 ];

@@ -10,7 +10,7 @@ use rune_kit::Kit;
 use crate::core::{Doc, Info, Kind};
 use crate::edit::{Job, Saved};
 use crate::pane::Pane;
-use crate::{State, archive, book, code, data, edit, font, logs, media, model, notebook, office, pdf, repo, web};
+use crate::{State, archive, book, code, data, edit, font, logs, media, model, notebook, office, pdf, picture, repo, web};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Viewer {
@@ -191,6 +191,25 @@ pub fn choices(info: &Info, name: &str) -> Vec<Viewer> {
     }
     out.push(Viewer::Hex);
     out
+}
+
+/// What can't be shown on this system yet, when it is this viewer that shows it.
+pub fn missing(viewer: Viewer, info: &Info, ext: &str) -> Option<&'static str> {
+    let (works, what) = match viewer {
+        Viewer::Pages => (pdf::WORKS, "PDFs"),
+        Viewer::Web => (web::WORKS, "Web pages"),
+        Viewer::Book => (web::WORKS, "Books"),
+        Viewer::Notebook => (web::WORKS, "Notebooks"),
+        Viewer::Slides => (web::WORKS, "Slides"),
+        Viewer::Document => (web::WORKS && (office::WORKS || !office::is_old(ext)), "Documents of this type"),
+        Viewer::Text if info.kind == Kind::ForeignText => (office::WORKS, "Documents of this type"),
+        Viewer::Model => (model::WORKS, "3D models"),
+        Viewer::Font => (font::WORKS, "Fonts"),
+        Viewer::Picture if info.kind == Kind::ForeignImage => (picture::WORKS, "Pictures of this type"),
+        Viewer::Draw => (edit::picture::WORKS && picture::WORKS, "The picture editor"),
+        _ => (true, ""),
+    };
+    (!works).then_some(what)
 }
 
 /// Whether the document is only the preview in a file of Apple's apps, which is a ZIP otherwise.

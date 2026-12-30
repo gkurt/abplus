@@ -15,6 +15,18 @@ use crate::viewer::{Body, Make, extension};
 use crate::web::{NOTHING, Now, Part, Web};
 use crate::{State, keys};
 
+#[cfg(target_os = "macos")]
+#[path = "picture/macos.rs"]
+pub mod native;
+#[cfg(target_os = "linux")]
+#[path = "picture/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "picture/windows.rs"]
+pub mod native;
+
+pub use native::{WORKS, as_png};
+
 /// The most room that the map takes.
 const MAP: [f32; 2] = [168.0, 128.0];
 /// Around a picture that fits, and between the map and the corner.

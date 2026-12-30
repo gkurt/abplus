@@ -4,8 +4,6 @@
 //! not start noises, and one press of Space or a click on the picture plays it.
 
 use std::cell::Cell;
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -23,6 +21,7 @@ use crate::State;
 use crate::core::{Doc, Movie};
 use crate::load::{file_name, is_document};
 use crate::pane::{Pane, PaneId};
+use crate::system::{IS_MACOS, NAME, c_path};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web;
 
@@ -58,7 +57,7 @@ pub fn sound_only(path: &Path, ext: &str) -> bool {
 
 fn tracks(path: &Path) -> Tracks {
     let mut tracks = Tracks::default();
-    if let Ok(p) = CString::new(path.as_os_str().as_bytes()) {
+    if let Ok(p) = c_path(path) {
         // SAFETY: the path ends with a zero byte, and `Tracks` has the layout of the struct in media.m.
         unsafe { media_tracks(p.as_ptr(), &mut tracks) };
     }
@@ -84,7 +83,7 @@ const KNOB: f32 = 12.0;
 
 #[repr(C)]
 #[derive(Default)]
-struct Tracks {
+pub struct Tracks {
     playable: bool,
     video: u32,
     audio: u32,
@@ -92,11 +91,24 @@ struct Tracks {
     rate: f64,
 }
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn media_decoders() -> bool;
     fn media_tracks(path: *const std::ffi::c_char, out: *mut Tracks);
     fn media_wave(path: *const std::ffi::c_char, peaks: *mut f32, count: usize, stop: *const AtomicBool) -> bool;
 }
+
+#[cfg(target_os = "linux")]
+#[path = "media/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "media/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
 
 /// Volume and mute carry over to the next file.
 static SOUND_LEVEL: Mutex<(f32, bool)> = Mutex::new((1.0, false));
@@ -176,7 +188,11 @@ enum Playable {
     InWebKit,
 }
 
-const ELSEWHERE: &str = "Open it in another player such as IINA or VLC, or view its bytes with Hex.";
+const ELSEWHERE: &str = if IS_MACOS {
+    "Open it in another player such as IINA or VLC, or view its bytes with Hex."
+} else {
+    "Open it in another player such as VLC, or view its bytes with Hex."
+};
 
 /// Works out whether macOS can play the file. The error is a whole message for the panel.
 fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
@@ -196,13 +212,17 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
     if file.starts_with(b"\x1a\x45\xdf\xa3") || file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ") {
         let movie = Movie::read(doc.clone(), vorbis).map_err(|why| format!("This {kind} file can't play. {why} {ELSEWHERE}"))?;
         return match (&*movie.video, &*movie.sound) {
-            ("VP8", _) if ext == "webm" => Ok(Playable::InWebKit),
+            ("VP8", _) if ext == "webm" && web::WORKS => Ok(Playable::InWebKit),
             ("", "Vorbis") if !vorbis => decoded_by_rune(path, &kind, file),
+            _ if !WORKS => later(),
             _ => repacked(movie, &kind),
         };
     }
     if matches!(ext, "ogg" | "oga" | "opus") {
         return decoded_by_rune(path, &kind, file);
+    }
+    if !WORKS {
+        return later();
     }
     let tracks = tracks(path);
     let source = MediaSource::from(path);
@@ -214,15 +234,19 @@ fn examine(path: &Path, ext: &str, doc: &Arc<Doc>) -> Result<Playable, String> {
             }
             Ok(Playable::Here(Found { source, sound_only: info.natural_size.is_none(), seconds: info.duration, codecs: codecs.join(", "), info }))
         }
-        _ if container.is_some() => Err(format!("macOS can't play this {kind} file. {ELSEWHERE}")),
-        _ => Err(format!("macOS can't play this {kind} file. It may be damaged or cut short, or use a codec that macOS doesn't have. {ELSEWHERE}")),
+        _ if container.is_some() => Err(format!("{NAME} can't play this {kind} file. {ELSEWHERE}")),
+        _ => Err(format!("{NAME} can't play this {kind} file. It may be damaged or cut short, or use a codec that {NAME} doesn't have. {ELSEWHERE}")),
     }
+}
+
+fn later() -> Result<Playable, String> {
+    Err(format!("Videos and sound can't play on {NAME} yet. {ELSEWHERE}"))
 }
 
 fn decoded_by_rune(path: &Path, kind: &str, file: &[u8]) -> Result<Playable, String> {
     // From memory.
     if file.len() > 200 << 20 {
-        return Err(format!("macOS can't play {kind} files, and this one is too large to decode here (the limit is 200 MB). {ELSEWHERE}"));
+        return Err(format!("{NAME} can't play {kind} files, and this one is too large to decode here (the limit is 200 MB). {ELSEWHERE}"));
     }
     Ok(Playable::Here(Found { source: path.into(), sound_only: true, seconds: None, codecs: String::new(), info: MediaInfo::default() }))
 }
@@ -232,7 +256,7 @@ fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
     let (video, sound) = (movie.video.clone(), movie.sound.clone());
     let what = if video.is_empty() { format!("{sound} sound") } else { format!("{video} video") };
     if !movie.plays() {
-        return Err(format!("macOS has no decoder for the {what} in this {kind} file. {ELSEWHERE}"));
+        return Err(format!("{NAME} has no decoder for the {what} in this {kind} file. {ELSEWHERE}"));
     }
     let mut codecs: Vec<String> = [video.clone(), sound].into_iter().filter(|c| !c.is_empty()).collect();
     if video.is_empty() {
@@ -245,7 +269,7 @@ fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
         codecs = format!("{codecs}  ·  {}", movie.note);
     }
     let source = MediaSource::Stream(MediaStream::new(Arc::new(Repacked(movie))));
-    let info = MediaInfo::probe(source.clone()).map_err(|why| format!("macOS can't play this {kind} file: {why}. {ELSEWHERE}"))?;
+    let info = MediaInfo::probe(source.clone()).map_err(|why| format!("{NAME} can't play this {kind} file: {why}. {ELSEWHERE}"))?;
     // macOS lists codecs of which it can only decode a part, so this tries a few pictures.
     let long = info.duration.unwrap_or(0.0);
     let pictures =
@@ -257,7 +281,7 @@ fn repacked(movie: Movie, kind: &str) -> Result<Playable, String> {
     };
     if !video.is_empty() && !decodes() {
         return Err(format!(
-            "macOS can't decode the {what} in this {kind} file. It may be damaged, or use a part of {video} that macOS doesn't have. {ELSEWHERE}"
+            "{NAME} can't decode the {what} in this {kind} file. It may be damaged, or use a part of {video} that {NAME} doesn't have. {ELSEWHERE}"
         ));
     }
     Ok(Playable::Here(Found { source, sound_only: video.is_empty(), seconds: info.duration, codecs, info }))
@@ -325,7 +349,7 @@ fn codec_name(code: u32) -> String {
 
 /// The loudest sample of each piece of the file, scaled so that the loudest of all is 1.
 fn wave(path: &Path, stop: &AtomicBool) -> Option<Vec<f32>> {
-    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let path = c_path(path).ok()?;
     let mut peaks = vec![0.0; PEAKS];
     // SAFETY: the path ends with a zero byte, `peaks` has room for `PEAKS`, and `stop` outlives the call.
     unsafe { media_wave(path.as_ptr(), peaks.as_mut_ptr(), PEAKS, stop) }.then_some(())?;
@@ -1006,6 +1030,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn files_say_what_they_hold() {
         let film = look("clip.mp4");
         assert!(!film.sound_only);
@@ -1018,6 +1043,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn other_containers_play_and_show_the_right_pictures() {
         for (name, codecs) in [("clip.mkv", "H.264, AAC"), ("clip-vp9.webm", "VP9, Opus"), ("clip.avi", "MPEG-4, MP3")] {
             let film = look(name);
@@ -1052,6 +1078,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn a_file_that_cannot_play_says_why() {
         let mut avi = std::fs::read(sample("clip.avi")).unwrap();
         for i in 0..avi.len() - 4 {
@@ -1076,6 +1103,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: videos and sound")]
     fn the_waveform_follows_the_sound() {
         // Silent for the first half.
         let peaks = wave(&sample("tone.m4a"), &AtomicBool::new(false)).unwrap();

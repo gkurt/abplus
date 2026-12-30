@@ -8,10 +8,10 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVa
 
 use super::{BRANCH, Done, Item, List, RED, Repo, ink, on, short};
 use crate::State;
-use crate::files::home;
 use crate::git::{self, Doing, Join, Op, Programs, Trouble, What};
 use crate::load::file_name;
 use crate::pane::PaneId;
+use crate::system::home;
 use crate::view::selection;
 
 /// Something to answer before anything happens.

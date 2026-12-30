@@ -11,7 +11,6 @@ use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, col, el};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
@@ -20,6 +19,7 @@ use super::grid::{REDO, UNDO};
 use super::pixels::{About, Step, edited};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
+use crate::system::{NAME, holder};
 use crate::view::{message, notice};
 use crate::viewer::{Body, Make, Source};
 use crate::web::Broken;
@@ -39,7 +39,7 @@ const PAGE: [(&CStr, &CStr, &[u8]); 5] = [
 ];
 
 #[repr(C)]
-struct RawPart {
+pub struct RawPart {
     path: *const c_char,
     mime: *const c_char,
     bytes: *const u8,
@@ -47,6 +47,10 @@ struct RawPart {
     stays: bool,
 }
 
+#[cfg(target_os = "macos")]
+pub const WORKS: bool = true;
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn draw_new(
         holder: *mut c_void,
@@ -61,6 +65,15 @@ unsafe extern "C" {
     fn draw_close(draw: *mut c_void);
 }
 
+#[cfg(target_os = "linux")]
+#[path = "picture/linux.rs"]
+pub mod native;
+#[cfg(windows)]
+#[path = "picture/windows.rs"]
+pub mod native;
+#[cfg(not(target_os = "macos"))]
+pub use native::*;
+
 /// Whether the start of a file is that of a picture that ImageIO reads. SVG files are text, and have an editor for that.
 pub fn takes(path: &Path) -> bool {
     let mut start = [0; 16];
@@ -72,7 +85,7 @@ pub fn takes(path: &Path) -> bool {
 
 /// What the page last said about itself.
 #[derive(Clone, PartialEq, Default)]
-struct Now {
+pub struct Now {
     /// The state of the picture, 0 for the file as it was.
     mark: u64,
     undo: bool,
@@ -171,7 +184,7 @@ impl Page {
                 CStr::from_ptr(what).to_str().ok().and_then(|what| (*context.cast::<Inbox>()).hear(what, body)).is_some()
             }
         }
-        let RawWindowHandle::AppKit(holder) = slot.window_handle().ok()?.as_raw() else { return None };
+        let holder = holder(slot)?;
         let (w, h) = about.size();
         let setup = format!(r#"{{"w":{w},"h":{h},"clear":{}}}"#, about.clear);
         let part = |path: &CStr, mime: &CStr, bytes: &[u8], stays| RawPart {
@@ -185,7 +198,7 @@ impl Page {
         parts.extend(PAGE.iter().map(|(path, mime, bytes)| part(path, mime, bytes, true)));
         let inbox = Box::into_raw(Box::new(Inbox { now: RefCell::default(), saves: RefCell::default(), waker }));
         // SAFETY: the holder is a live view. What doesn't stay is copied before this returns.
-        let raw = unsafe { draw_new(holder.ns_view.as_ptr(), parts.as_ptr(), parts.len(), told, inbox.cast()) };
+        let raw = unsafe { draw_new(holder, parts.as_ptr(), parts.len(), told, inbox.cast()) };
         Some(Page { raw, inbox })
     }
 
@@ -229,7 +242,7 @@ struct Picture {
 pub fn prepare(source: Source) -> Result<Make, String> {
     let (kept, file) = read_bytes(&source.path, MOST)?;
     let about = About::read(&file);
-    let why = about.map_or(Some("macOS can't read this picture.".into()), |a| a.refusal());
+    let why = about.map_or(Some(format!("{NAME} can't read this picture.")), |a| a.refusal());
     Ok(Box::new(move |waker| {
         let (Some(about), None) = (about, &why) else { return Box::new(Broken { why: why.unwrap_or_default() }) };
         let slot = NativeView::new();
@@ -460,6 +473,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: the picture editor")]
     fn edits_are_known_by_their_state() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/dot.png");
         let doc = crate::core::Doc::open(crate::core::Bytes::read(&path).unwrap(), "dot.png", 0, crate::core::Mode::Hex).unwrap();
