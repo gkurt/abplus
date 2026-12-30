@@ -46,6 +46,7 @@ static const NSUInteger MOST = 5000;
     AbPdfView *view;
     PDFDocument *document;
     NSMutableArray<PDFSelection *> *matches;
+    NSMutableArray<PDFAnnotation *> *marks;
     NSInteger at;
     BOOL searching;
     Wake wake;
@@ -112,6 +113,7 @@ void *pdf_new(void *holder, void *document, Wake wake, void *context) {
         pdf->wake = wake;
         pdf->context = context;
         pdf->matches = [NSMutableArray new];
+        pdf->marks = [NSMutableArray new];
         pdf->document.delegate = pdf;
         view.delegate = pdf;
         view.displayMode = kPDFDisplaySinglePageContinuous;
@@ -171,6 +173,31 @@ void pdf_go(void *pdf, int page, double zoom) {
     AbPdf *p = (__bridge AbPdf *)pdf;
     if (zoom > 0) p->view.scaleFactor = zoom;
     if (page > 0 && (NSUInteger)page <= p->document.pageCount) [p->view goToPage:[p->document pageAtIndex:(NSUInteger)page - 1]];
+}
+
+/// Marks places on a page, instead of those marked before. Each has its left, top, width and height as parts of the page as it is shown.
+void pdf_mark(void *pdf, int number, const double *places, size_t count) {
+    AbPdf *p = (__bridge AbPdf *)pdf;
+    for (PDFAnnotation *old in p->marks) [old.page removeAnnotation:old];
+    [p->marks removeAllObjects];
+    PDFPage *page = number > 0 && (NSUInteger)number <= p->document.pageCount ? [p->document pageAtIndex:(NSUInteger)number - 1] : nil;
+    if (!page) return;
+    NSRect box = [page boundsForBox:kPDFDisplayBoxCropBox];
+    for (size_t i = 0; i < count; i++) {
+        double x = places[i * 4], y = places[i * 4 + 1], w = places[i * 4 + 2], h = places[i * 4 + 3];
+        double left = x, bottom = 1 - y - h, across = w, up = h;
+        switch (((page.rotation % 360) + 360) % 360) {
+            case 90: left = y; bottom = x; across = h; up = w; break;
+            case 180: left = 1 - x - w; bottom = y; break;
+            case 270: left = 1 - y - h; bottom = 1 - x - w; across = h; up = w; break;
+        }
+        NSRect at = NSMakeRect(box.origin.x + left * box.size.width, box.origin.y + bottom * box.size.height, across * box.size.width, up * box.size.height);
+        PDFAnnotation *mark = [[PDFAnnotation alloc] initWithBounds:at forType:PDFAnnotationSubtypeSquare withProperties:nil];
+        mark.color = [NSColor.systemBlueColor colorWithAlphaComponent:0.8];
+        mark.interiorColor = [NSColor.systemBlueColor colorWithAlphaComponent:0.12];
+        [page addAnnotation:mark];
+        [p->marks addObject:mark];
+    }
 }
 
 void pdf_state(void *pdf, PdfState *out) {

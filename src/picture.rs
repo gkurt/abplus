@@ -13,7 +13,7 @@ use crate::pane::{Pane, PaneId};
 use crate::view::message;
 use crate::viewer::{Body, Make, extension};
 use crate::web::{NOTHING, Now, Part, Web};
-use crate::{State, keys};
+use crate::{State, details, keys};
 
 /// The most room that the map takes.
 const MAP: [f32; 2] = [168.0, 128.0];
@@ -171,7 +171,7 @@ impl Body for Picture {
         let face = match drawn {
             // The panel under it takes the pointer.
             Some(d) => el().key("drawing").inert().native_view_under(&d.slot),
-            None => still().key("pixels"),
+            None => still().key("pixels").children(details::marks(s, id, k)),
         };
         let shown = Preview::pane(move |s: &mut State| zoom(s, id), natural, face)
             // The next picture in the same panel has to be measured anew.

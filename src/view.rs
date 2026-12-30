@@ -23,7 +23,8 @@ use crate::settings::Theme;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
-    Dragged, State, archive, commands, convert, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side, tabs,
+    Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
+    tabs,
 };
 
 /// The height of the strip at the top of each panel.
@@ -203,6 +204,7 @@ fn panel(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer: 
             tx.scroll_to_instant(list, 0.0, y);
         }));
     }
+    let body = details::beside(s, p, body, width, k);
     // In full screen the file has the room.
     out.child(body).children(footer(p, k).filter(|_| !full)).on_press_within(move |s: &mut State| s.use_pane(w, id))
 }
@@ -513,7 +515,7 @@ fn footer(p: &Pane, k: &Kit) -> Option<El> {
     Some(col().key("foot").w_full().shrink_by(0.0).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(bar))
 }
 
-fn facts(p: &Pane) -> Option<[Vec<String>; 2]> {
+pub fn facts(p: &Pane) -> Option<[Vec<String>; 2]> {
     let o = p.open.as_ref()?;
     let (mut left, mut right) = (Vec::new(), Vec::new());
     left.extend(p.loading.is_some().then(|| "Opening…".into()));

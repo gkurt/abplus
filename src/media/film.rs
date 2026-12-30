@@ -55,6 +55,8 @@ pub struct Track {
     pub colour: [u8; 3],
     /// The styles of its subtitles.
     pub setup: Vec<u8>,
+    /// How much of the file it takes, or 0 when the file doesn't say.
+    pub bytes: u64,
 }
 
 impl Track {
@@ -76,6 +78,7 @@ impl Track {
             bits: 0,
             colour: [2; 3],
             setup: Vec::new(),
+            bytes: 0,
         }
     }
 
@@ -102,6 +105,14 @@ pub struct Film {
     pub seconds: f64,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
+    /// By the names that Matroska and Vorbis use.
+    pub tags: Vec<(String, String)>,
+    /// When it was made, in seconds since 1970.
+    pub date: Option<i64>,
+    /// Where it was taken: degrees north and east.
+    pub place: Option<(f64, f64)>,
+    /// Where in the file the picture for its cover is.
+    pub cover: Option<Range<usize>>,
 }
 
 impl Film {
@@ -198,7 +209,7 @@ fn number(b: &[u8], at: usize, count: usize) -> Option<u64> {
 }
 
 /// The boxes in `file[within]`: their type, where they start, and where their content is.
-fn boxes(file: &[u8], within: Range<usize>) -> impl Iterator<Item = ([u8; 4], usize, Range<usize>)> {
+pub fn boxes(file: &[u8], within: Range<usize>) -> impl Iterator<Item = ([u8; 4], usize, Range<usize>)> {
     let mut at = within.start;
     std::iter::from_fn(move || {
         let kind: [u8; 4] = file.get(at + 4..at + 8)?.try_into().ok()?;
@@ -283,10 +294,94 @@ fn mp4(file: &[u8]) -> Option<Film> {
         }
         out.tracks.push(about(file, t));
     }
+    // Seconds since 1904.
+    let made = if long { number(file, head + 4, 8) } else { number(file, head + 4, 4) };
+    out.date = made.and_then(|t| i64::try_from(t).ok()).map(|t| t - 2_082_844_800).filter(|t| *t > 0);
+    itunes(file, moov.clone(), &mut out);
     if out.chapters.is_empty() {
         out.chapters = inside(file, moov, &[b"udta", b"chpl"]).map(|r| short_chapters(&file[r])).unwrap_or_default();
     }
     Some(out)
+}
+
+/// The tags of iTunes, and those that cameras and phones write.
+fn itunes(file: &[u8], moov: Range<usize>, out: &mut Film) {
+    let words = |r: Range<usize>| String::from_utf8_lossy(&file[r.start..r.end.min(r.start + 8000)]).into_owned();
+    let user = inside(file, moov.clone(), &[b"udta"]);
+    for (kind, _, r) in user.clone().into_iter().flat_map(|u| boxes(file, u)).take(1000) {
+        // A length and a language come first.
+        let short = (r.start + 4).min(r.end)..r.end;
+        match &kind {
+            b"\xa9xyz" => out.place = out.place.or(iso_place(&words(short))),
+            b"\xa9nam" => out.tags.push(("TITLE".into(), words(short))),
+            b"\xa9mod" => out.tags.push(("CAMERA".into(), words(short))),
+            b"\xa9swr" => out.tags.push(("ENCODER".into(), words(short))),
+            _ => {}
+        }
+    }
+    let one = |r: Range<usize>| inside(file, r, &[b"data"]).filter(|d| d.len() > 8).map(|d| d.start + 8..d.end);
+    // This box has a version in MP4, and none in QuickTime.
+    let list = user
+        .and_then(|u| inside(file, u, &[b"meta"]))
+        .and_then(|m| inside(file, m.start + 4..m.end, &[b"ilst"]).or_else(|| inside(file, m, &[b"ilst"])));
+    for (kind, _, r) in list.into_iter().flat_map(|l| boxes(file, l)).take(1000) {
+        let Some(d) = one(r) else { continue };
+        let name = match &kind {
+            b"\xa9nam" => "TITLE",
+            b"\xa9ART" => "ARTIST",
+            b"\xa9alb" => "ALBUM",
+            b"aART" => "ALBUMARTIST",
+            b"\xa9day" => "DATE",
+            b"\xa9gen" => "GENRE",
+            b"\xa9wrt" => "COMPOSER",
+            b"\xa9cmt" | b"desc" => "COMMENT",
+            b"cprt" => "COPYRIGHT",
+            b"\xa9too" => "ENCODER",
+            b"trkn" => {
+                let (n, of) = (number(file, d.start + 2, 2).unwrap_or(0), number(file, d.start + 4, 2).unwrap_or(0));
+                out.tags.push(("TRACK".into(), if of > 0 { format!("{n}/{of}") } else { n.to_string() }));
+                continue;
+            }
+            b"covr" => {
+                out.cover = out.cover.take().or(Some(d));
+                continue;
+            }
+            _ => continue,
+        };
+        out.tags.push((name.into(), words(d)));
+    }
+    // Names and values in two lists.
+    let Some(meta) = inside(file, moov, &[b"meta"]) else { return };
+    let (Some(keys), Some(list)) = (inside(file, meta.clone(), &[b"keys"]), inside(file, meta, &[b"ilst"])) else { return };
+    let names: Vec<String> = boxes(file, (keys.start + 8).min(keys.end)..keys.end).take(1000).map(|k| words(k.2)).collect();
+    for (kind, _, r) in boxes(file, list).take(1000) {
+        let Some((name, d)) = names.get((u32::from_be_bytes(kind) as usize).wrapping_sub(1)).zip(one(r)) else { continue };
+        let key = match name.trim_start_matches("com.apple.quicktime.") {
+            "location.ISO6709" => {
+                out.place = out.place.or(iso_place(&words(d)));
+                continue;
+            }
+            "make" => "MAKER",
+            "model" => "CAMERA",
+            "software" => "ENCODER",
+            "creationdate" => "TAKEN",
+            "title" => "TITLE",
+            "artist" | "author" => "ARTIST",
+            "album" => "ALBUM",
+            "comment" | "description" => "COMMENT",
+            _ => continue,
+        };
+        out.tags.push((key.into(), words(d)));
+    }
+}
+
+/// `+41.0082+028.9784+012.000/`
+fn iso_place(text: &str) -> Option<(f64, f64)> {
+    let signs: Vec<usize> = text.char_indices().filter(|(_, c)| matches!(c, '+' | '-')).map(|c| c.0).take(3).collect();
+    let (first, second) = (*signs.first()?, *signs.get(1)?);
+    let end = signs.get(2).copied().or(text.find('/')).unwrap_or(text.len());
+    let place: (f64, f64) = (text.get(first..second)?.parse().ok()?, text.get(second..end)?.parse().ok()?);
+    (place.0.abs() <= 90.0 && place.1.abs() <= 180.0 && place != (0.0, 0.0)).then_some(place)
 }
 
 /// The list of chapters that Nero invented.
@@ -338,6 +433,12 @@ fn about(file: &[u8], t: &Trak) -> Track {
     }
     if kind == Kind::Sound {
         (out.channels, out.bits, out.rate) = (at(16, 2), at(18, 2), at(24, 4) >> 16);
+    }
+    if let Some(r) = inside(file, t.table.clone(), &[b"stsz"]) {
+        let (same, count) = (number(file, r.start + 4, 4).unwrap_or(0), number(file, r.start + 8, 4).unwrap_or(0));
+        let sizes = file.get(r.start + 12..r.end).unwrap_or_default().as_chunks::<4>().0;
+        // One size is for sound without codec, whose samples have it for each channel.
+        out.bytes = if same > 1 { same * count } else { sizes.iter().map(|s| u64::from(u32::from_be_bytes(*s))).sum() };
     }
     let head = inside(file, t.all.clone(), &[b"tkhd"]).map_or(0, |r| r.start);
     out.preferred = number(file, head + 1, 3).is_some_and(|flags| flags & 1 != 0);

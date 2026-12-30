@@ -679,7 +679,7 @@ impl Movie {
 pub fn film(file: &[u8]) -> Result<Film, String> {
     let packed = film_part(file, 0)?;
     let mut r = Reader(&packed);
-    let (_title, _program, _date) = (r.text(), r.text(), r.u64());
+    let (title, program, made) = (r.text(), r.text(), r.u64() as i64);
     let seconds = r.u64() as f64 / 1000.0;
     let avi = !crate::media::film::is_matroska(file);
     let track = |r: &mut Reader| {
@@ -711,7 +711,13 @@ pub fn film(file: &[u8]) -> Result<Film, String> {
     };
     let tracks = (0..r.u32()).map(|_| track(&mut r)).collect();
     let chapters = (0..r.u32()).map(|_| Chapter { at: r.u64() as f64 / 1000.0, name: r.text() }).collect();
-    Ok(Film { seconds, tracks, chapters })
+    let mut tags = vec![("TITLE".to_owned(), title), ("ENCODER".to_owned(), program)];
+    tags.extend((0..r.u32()).map(|_| (r.text(), r.text())));
+    let files: Vec<_> = (0..r.u32()).map(|_| (r.text(), r.text(), r.u64() as usize, r.u64() as usize)).collect();
+    let cover = files.iter().find(|f| f.1.starts_with("image/")).map(|f| f.2..f.2 + f.3);
+    // Nanoseconds since 2001.
+    let date = (made != 0).then(|| made / 1_000_000_000 + 978_307_200);
+    Ok(Film { seconds, tracks, chapters, tags, date, place: None, cover })
 }
 
 /// The text of a track of a Matroska file.

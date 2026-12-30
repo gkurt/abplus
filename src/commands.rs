@@ -26,7 +26,7 @@ const fn c(menu: &'static str, name: &'static str, keys: &'static str, opens: bo
     Command { menu, name, keys, opens, run }
 }
 
-pub static ALL: [Command; 33] = [
+pub static ALL: [Command; 34] = [
     c("", "Settings…", keys::SETTINGS, true, |s, w, _| s.open_settings(w)),
     c("File", "New Window", "cmd+n", false, |s, _, tx| _ = s.open_window(None, Place::Beside, tx)),
     c("File", "New Tab", keys::NEW_TAB, true, |s, w, _| s.new_tab(w)),
@@ -62,6 +62,7 @@ pub static ALL: [Command; 33] = [
     c("View", "Previous Tab", "cmd+shift+[", false, |s, w, _| s.step_tab(w, -1)),
     c("View", "Move Tab to New Window", "cmd+ctrl+n", false, |s, w, tx| _ = s.open_window(Some(s.win(w).active), Place::Beside, tx)),
     c("View", "Merge All Windows", "cmd+ctrl+m", false, |s, w, _| s.merge_windows(w)),
+    c("View", "Show or Hide Details", keys::DETAILS, false, |s, w, _| s.toggle_details(s.focused(w))),
     c("View", "Refresh Side Panel", "", false, |s, w, _| s.refresh(w)),
     c("View", "Show or Hide Hidden Files", "", false, |s, _, _| s.show_hidden(!s.settings.hidden)),
 ];
@@ -74,7 +75,8 @@ fn run<const I: usize>(s: &mut State, tx: &mut Tx) {
 macro_rules! runs {
     ($($i:literal)*) => { [$(run::<$i>),*] };
 }
-static RUNS: [fn(&mut State, &mut Tx); ALL.len()] = runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32];
+static RUNS: [fn(&mut State, &mut Tx); ALL.len()] =
+    runs![0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33];
 
 /// The items of the menu bar.
 pub fn menu_items() -> impl Iterator<Item = MenuItem<State>> {

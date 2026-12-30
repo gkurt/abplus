@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn pdf_find(pdf: *mut c_void, text: *const c_char);
     fn pdf_step(pdf: *mut c_void, back: bool);
     fn pdf_go(pdf: *mut c_void, page: i32, zoom: f64);
+    fn pdf_mark(pdf: *mut c_void, page: i32, places: *const f64, count: usize);
     fn pdf_state(pdf: *mut c_void, out: *mut Now);
     fn pdf_close(pdf: *mut c_void);
 }
@@ -144,6 +145,19 @@ impl Pages {
         if let Some(v) = &self.view {
             unsafe { pdf_shown(v.raw, self.on_screen, dark) };
         }
+    }
+}
+
+/// The page in view, counted from 1, or 0 when there is none.
+pub fn page_of(s: &State, id: PaneId) -> usize {
+    s.body::<Pages>(id).map_or(0, |p| p.now.page.max(0) as usize)
+}
+
+/// Marks places on a page, which are left, top, width and height as parts of it, instead of those marked before.
+pub fn mark(s: &State, id: PaneId, page: usize, places: &[[f64; 4]]) {
+    if let Some(v) = s.body::<Pages>(id).and_then(|p| p.view.as_ref()) {
+        // SAFETY: the view is alive, and `places` has four numbers for each.
+        unsafe { pdf_mark(v.raw, page as i32, places.as_ptr().cast(), places.len()) };
     }
 }
 

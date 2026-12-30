@@ -49,6 +49,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
+- `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
+  colour profiles, `film.rs` tracks and tags, `document.rs` documents and fonts, `program.rs` Mach-O, ELF and PE, `sums.rs` checksums, and
+  `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.

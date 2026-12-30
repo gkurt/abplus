@@ -63,6 +63,14 @@ pub fn sound_only(path: &Path, ext: &str) -> bool {
     SOUND.contains(&ext) || (tracks.audio != 0 && tracks.video == 0)
 }
 
+/// The sound of a file whose container has no reader of ours.
+pub fn sound_of(path: &Path) -> Option<film::Track> {
+    let t = tracks(path);
+    let mut out = film::Track::new(1, film::Kind::Sound);
+    (out.codec, out.rate, out.channels) = (codec_name(t.audio), t.rate as u32, t.channels);
+    (t.audio != 0).then_some(out)
+}
+
 fn tracks(path: &Path) -> Tracks {
     let mut tracks = Tracks::default();
     if let Ok(p) = CString::new(path.as_os_str().as_bytes()) {
@@ -310,7 +318,7 @@ fn sound_shape(rate: f64, channels: u32) -> [String; 2] {
     [format!("{} kHz", rate / 1000.0), speakers(channels)]
 }
 
-fn speakers(channels: u32) -> String {
+pub fn speakers(channels: u32) -> String {
     match channels {
         1 => "mono".into(),
         2 => "stereo".into(),
@@ -1010,7 +1018,7 @@ fn bars_of(peaks: &[f32], bars: usize) -> Vec<f32> {
 }
 
 /// `1:02:03`, or `2:03` under an hour.
-fn clock(seconds: f64) -> String {
+pub fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0).round() as u64;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }

@@ -11,6 +11,7 @@ mod convert;
 mod core;
 mod crumbs;
 mod data;
+mod details;
 mod drag;
 mod edit;
 mod fileops;
@@ -102,6 +103,12 @@ pub enum Done {
     },
     /// What the favorites are on disk.
     Favorites(HashMap<PathBuf, files::Kind>),
+    /// What the panel with the details of a file asked for.
+    Details {
+        pane: PaneId,
+        ticket: u64,
+        news: details::News,
+    },
     /// Something outside AB+ was asked for.
     Told {
         win: WinId,
@@ -220,6 +227,7 @@ pub struct State {
     pub waiting: Option<edit::Waiting>,
     /// To do as soon as a window can.
     pub next: Option<edit::Then>,
+    pub details: details::Details,
     /// Searches for files under way.
     finding: usize,
     #[cfg(test)]
@@ -279,6 +287,7 @@ impl State {
             asking: None,
             waiting: None,
             next: None,
+            details: details::Details::default(),
             finding: 0,
             #[cfg(test)]
             workers: Arc::default(),
@@ -669,6 +678,7 @@ impl State {
                 self.listing -= 1;
                 self.windows.iter_mut().for_each(|w| w.files.kinds.clone_from(&kinds));
             }
+            Done::Details { pane, ticket, news } => self.details_arrived(pane, ticket, news),
             Done::Told { win, result } => {
                 if let Err(why) = result {
                     self.tell(win, why);
@@ -1008,6 +1018,7 @@ impl State {
                 || self.changing
                 || settings
                 || self.apps.waiting()
+                || self.details.busy()
                 || self.panes.iter().any(Pane::busy))
         {
             return self.receive.recv_timeout(Duration::from_secs(20)).ok();
@@ -1033,6 +1044,7 @@ impl State {
             self.arrange(id);
             changed = true;
         }
+        changed |= self.keep_details();
         self.update_shown();
         self.close_emptied();
         changed

@@ -16,6 +16,7 @@ pub const COMPARE: &str = "cmd+shift+d";
 pub const OPEN_LAST: &str = "cmd+shift+e";
 pub const TERMINAL: &str = "cmd+ctrl+t";
 pub const SIDE: &str = "cmd+b";
+pub const DETAILS: &str = "cmd+i";
 pub const REPO: &str = "cmd+shift+g";
 pub const THEME: &str = "cmd+shift+l";
 pub const MAXIMIZE: &str = "cmd+shift+m";
