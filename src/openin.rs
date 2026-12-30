@@ -489,7 +489,6 @@ mod tests {
         apps.iter().map(|a| &*a.name).collect()
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_terminal_opens_in_the_folder_itself() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
@@ -498,6 +497,7 @@ mod tests {
         assert_eq!(folder_of(Path::new("/")), Path::new("/"));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn popular_apps_come_after_the_default_and_the_last_one() {
         let all = [
