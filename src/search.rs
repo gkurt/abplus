@@ -868,7 +868,7 @@ mod tests {
         }
     }
 
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs, old documents and web archives")]
+    #[cfg_attr(not(target_os = "macos"), ignore = "later: PDFs and old documents")]
     #[test]
     fn what_only_the_system_reads_is_searched() {
         for name in ["page.pdf", "letter.pages", "letter.docx", "letter.rtf", "page.mhtml", "page.webarchive"] {

@@ -23,3 +23,16 @@ __chkstk:
     .p2align 4
 _setjmp:
     jmpq *__imp___intrinsic_setjmp(%rip)
+// Both are called in the middle of a function, and may change no register but rcx.
+    .globl __security_check_cookie
+    .p2align 4
+__security_check_cookie:
+    cmpq __security_cookie(%rip), %rcx
+    jne 1f
+    retq
+1:  movl $2, %ecx
+    int $0x29
+    .globl guard_call
+    .p2align 4
+guard_call:
+    jmpq *%rax

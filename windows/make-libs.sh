@@ -13,12 +13,15 @@ def() { # def OUT NAME: OUT.lib from NAME.def or NAME.def.in
   "$B/llvm-dlltool" -m $D -d "$O/tmp/$1.def" -l "$O/$1.lib"
 }
 def kernel32 kernel32; def bcrypt bcrypt; def ws2_32 ws2_32; def ntdll ntdll; def userenv userenv; def dbghelp dbghelp; def shell32 shell32
+# WebView2's loader asks for these three.
+def advapi32 advapi32; def ole32 ole32
+"$B/llvm-lib" /nologo /llvmlibempty /out:"$O/uuid.lib"
 def synchronization api-ms-win-core-synch-l1-2-0
 # vcruntime140.dll is not part of Windows, but ucrtbase.dll is and exports the same functions.
 def ucrt ucrtbase
-for f in tls misc dllmain exemain atexit stdio; do "$B/clang-cl" --target=$T /nologo /O2 /Zl /GS- /w -ffreestanding /c /Fo"$O/tmp/$f.obj" -- "$W/shim/$f.c"; done
+for f in tls misc dllmain exemain atexit stdio loader; do "$B/clang-cl" --target=$T /nologo /O2 /Zl /GS- /w -ffreestanding /c /Fo"$O/tmp/$f.obj" -- "$W/shim/$f.c"; done
 "$B/clang" --target=$T -c "$W/shim/$S" -o "$O/tmp/arch.obj"
-"$B/llvm-lib" /nologo /out:"$O/msvcrt.lib" "$O"/tmp/{tls,misc,dllmain,exemain,atexit,arch}.obj
+"$B/llvm-lib" /nologo /out:"$O/msvcrt.lib" "$O"/tmp/{tls,misc,dllmain,exemain,atexit,loader,arch}.obj
 "$B/llvm-lib" /nologo /out:"$O/legacy_stdio_definitions.lib" "$O/tmp/stdio.obj"
 cp "$O/ucrt.lib" "$O/vcruntime.lib"
 "$B/llvm-lib" /nologo /llvmlibempty /out:"$O/oldnames.lib"  # clang always asks for it; nothing uses it

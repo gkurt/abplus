@@ -2,7 +2,6 @@
 //! our own scheme, and the page's links to them are changed to match.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char, c_void};
 
 /// A mail can nest and repeat parts without end.
 const MAX_PARTS: usize = 4000;
@@ -54,23 +53,25 @@ pub fn mhtml(file: &[u8]) -> Result<Vec<Part>, String> {
     Ok(link(found))
 }
 
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn web_archive(
-        bytes: *const u8,
-        length: usize,
-        each: extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, *const u8, usize),
-        to: *mut c_void,
-    );
-}
-
-#[cfg(not(target_os = "macos"))]
-use super::native::web_archive;
-
 type Resource = (String, String, Vec<u8>);
 
 /// The parts of a `.webarchive` file, the page first.
 pub fn webarchive(file: &[u8]) -> Result<Vec<Part>, String> {
+    let found = resources(file);
+    if found.is_empty() { Err("this web archive is damaged, or empty".into()) } else { Ok(link(found)) }
+}
+
+#[cfg(target_os = "macos")]
+fn resources(file: &[u8]) -> Vec<Resource> {
+    use std::ffi::{CStr, c_char, c_void};
+    unsafe extern "C" {
+        fn web_archive(
+            bytes: *const u8,
+            length: usize,
+            each: extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char, *const u8, usize),
+            to: *mut c_void,
+        );
+    }
     extern "C" fn each(to: *mut c_void, url: *const c_char, mime: *const c_char, charset: *const c_char, bytes: *const u8, length: usize) {
         // SAFETY: web.m passes `to` back as it got it, C strings, and `length` bytes that live through this call.
         unsafe {
@@ -85,7 +86,32 @@ pub fn webarchive(file: &[u8]) -> Result<Vec<Part>, String> {
     let mut found: Vec<Resource> = Vec::new();
     // SAFETY: `each` runs only during the call.
     unsafe { web_archive(file.as_ptr(), file.len(), each, (&raw mut found).cast()) };
-    if found.is_empty() { Err("this web archive is damaged, or empty".into()) } else { Ok(link(found)) }
+    found
+}
+
+#[cfg(not(target_os = "macos"))]
+fn resources(file: &[u8]) -> Vec<Resource> {
+    use super::plist::Plist;
+    let Some(list) = Plist::read(file) else { return Vec::new() };
+    let mut found = Vec::new();
+    // Archives of frames are in those of their pages, and in a damaged file one can hold itself.
+    let mut archives = vec![list.first()];
+    let (mut seen, mut room) = (0, file.len().saturating_mul(4));
+    while let Some(archive) = archives.get(seen).copied().filter(|_| seen < MAX_PARTS) {
+        seen += 1;
+        let all = list.get(archive, "WebMainResource").into_iter().chain(list.list(archive, "WebSubresources"));
+        for r in all.take(MAX_PARTS - found.len().min(MAX_PARTS)) {
+            let (Some(url), Some(mime)) = (list.text(r, "WebResourceURL"), list.text(r, "WebResourceMIMEType")) else { continue };
+            // One resource can be in the list any number of times.
+            let Some(data) = list.data(r, "WebResourceData").filter(|d| d.len() <= room) else { continue };
+            room -= data.len();
+            let charset = list.text(r, "WebResourceTextEncodingName").unwrap_or_default();
+            found.push((url, served_as(&mime, &charset), data.to_vec()));
+        }
+        let more = list.list(archive, "WebSubframeArchives").into_iter().filter(|a| !archives.contains(a)).collect::<Vec<_>>();
+        archives.extend(more);
+    }
+    found
 }
 
 /// The text of a mail as a page, with who sent it and what is attached.
@@ -575,7 +601,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: web archives")]
     fn saved_pages_find_their_parts() {
         let parts = mhtml(&sample("page.mhtml")).unwrap();
         assert_eq!(parts[0].url, "abplus-part://example.com/a/page.html");
@@ -594,6 +619,13 @@ mod tests {
         for cut in (0..whole.len()).step_by(37) {
             let _ = mail(&whole[..cut]);
             let _ = mhtml(&whole[cut..]);
+        }
+        let whole = sample("page.webarchive");
+        for at in 0..whole.len() {
+            let mut bad = whole.clone();
+            bad[at] ^= 0x15;
+            let _ = webarchive(&bad);
+            let _ = webarchive(&whole[..at]);
         }
         // Parts inside parts without end.
         let deep = "Content-Type: multipart/mixed; boundary=x\n\n--x\n".repeat(500);

@@ -163,8 +163,12 @@ fn saved(s: &Source) -> Result<Vec<Part>, String> {
             if let Some(p) = parts.first_mut() {
                 let html = String::from_utf8_lossy(&p.bytes).into_owned();
                 let at = html.to_ascii_lowercase().find("<body").and_then(|b| Some(b + html[b..].find('>')? + 1)).unwrap_or(0);
-                p.bytes =
-                    format!("{}<div style=\"font:14px -apple-system;margin:0 0 1.5em\">{head}</div><hr>{}", &html[..at], &html[at..]).into_bytes();
+                p.bytes = format!(
+                    "{}<div style=\"font:14px -apple-system, system-ui, sans-serif;margin:0 0 1.5em\">{head}</div><hr>{}",
+                    &html[..at],
+                    &html[at..]
+                )
+                .into_bytes();
             }
             Ok(parts)
         }

@@ -32,6 +32,12 @@ use crate::{
 pub const BAR: f32 = 42.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let w = s.window_of(cx.window_key());
+    crate::web::native::beneath(w, || window(s, cx))
+}
+
+/// The window, and whether a menu or a dialog is over its panels.
+fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
     let k = Kit::neutral(match s.settings.theme {
         Theme::System => cx.system_dark(),
         Theme::Light => false,
@@ -80,19 +86,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     convert::dialog::view(s, w, &k, &mut layer);
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
-    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste_content(move |s: &mut State, what, tx| {
-        let id = s.focused(w);
-        // Files go to the folder that is chosen in the tree, or that is in front.
-        let in_tree = tx.focused() == Some("files");
-        let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
-        if let Some(path) = folder {
-            let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
-            return s.paste_files(w, &into, false);
-        }
-        if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
-            b.paste(what.text());
-        }
-    })
+    let covered = !layer.is_empty();
+    let all = root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste_content(
+        move |s: &mut State, what, tx| {
+            let id = s.focused(w);
+            // Files go to the folder that is chosen in the tree, or that is in front.
+            let in_tree = tx.focused() == Some("files");
+            let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
+            if let Some(path) = folder {
+                let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
+                return s.paste_files(w, &into, false);
+            }
+            if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
+                b.paste(what.text());
+            }
+        },
+    );
+    (all, covered)
 }
 
 fn help_look(k: &Kit) -> HelpLook {
@@ -594,7 +604,7 @@ pub fn selection() -> rune::Color {
 }
 
 pub fn message(what: &str, k: &Kit) -> El {
-    col().w_full().grow(1.0).center().child(text(what).font(k.ty.body).color(k.c.text_muted))
+    col().w_full().grow(1.0).center().px(24.0).child(text(what).font(k.ty.body).color(k.c.text_muted).wrap().max_w(560.0).align(Align::Center))
 }
 
 /// Recent files on the page of a new tab.

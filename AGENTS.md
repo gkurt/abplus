@@ -14,6 +14,7 @@ gh workflow run build.yml   # Builds and signs it on GitHub, from main
 cargo test --release
 linux/run.sh cargo test --release -j 6                          # On Linux, in the container `abp-linux`
 linux/run.sh cargo clippy --release --all-targets -j 6 -- -D warnings
+linux/run.sh linux/web-check.sh                                 # What web pages may do on Linux, with a server that must hear nothing
 linux/run.sh linux/window.sh target/linux/out.png samples/people.csv -- ctrl+comma   # A real window, after a build there
 cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings            # Windows, without a core
 windows/build.sh                                                # abp.exe and viewcore.dll
@@ -200,7 +201,19 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
   Without `LIB`, a check for Windows leaves the core out with a warning.
 - SQLite files are written by the system's library on macOS, by one that Cargo compiles on Linux, and by `winsqlite3.dll` on Windows.
-- Rune has no `native_view_under` on X11, and its `NativeView` has no handle there until its place is in a window.
+- Rune has no `native_view_under` on X11, and its `NativeView` has no handle there until its place is in a window. A page is above everything
+  that Rune draws, so Rune hides it behind menus and dialogs, and `src/web/still.rs` puts a picture of it there. A new layer over the
+  panels has to count in `window` in `view.rs`.
+- Web pages on Linux are WebKitGTK, in `src/web/linux.c`. `build.rs` makes a library of it that is inside `abp` and is loaded with the first page, so that
+  AB+ starts without WebKitGTK. The page is a GTK window inside Rune's X11 window, which is why `prepare` asks winit for X11.
+- X11 gives keys to the window under the pointer when one around it has the keyboard, so a page hears keys only while it has it itself
+  (`hear_keys`). Keys that it has no use for come out of `keys`, and `on_key` in `main.rs` runs them.
+- GTK runs only in `pump`, which a thread asks for when something is due. What it changes shows only when `absorb` says so.
+- No page is loaded from `file:` outside macOS. `src/web/serve.rs` answers for the files beside a page, follows links and refuses what is
+  outside its folder. Scripts, other sites and other files are each stopped in more than one place. If one can't be set up, no page shows.
+- After a change to web pages run `linux/web-check.sh`. The container needs `linux/seccomp.json`, Docker's own rules plus the calls that bubblewrap makes.
+- `src/web/windows.rs` is WebView2 through the crate `webview2-com`, which brings Microsoft's loader. `windows/shim/` has what that loader
+  takes from Microsoft's C library.
 
 ## Testing on someone's Mac
 
