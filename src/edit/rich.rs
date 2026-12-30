@@ -58,7 +58,7 @@ const PAGE: [(&CStr, &CStr, &[u8]); 3] = [
     (c"/page.css", c"text/css; charset=utf-8", include_bytes!("../rich/page/page.css")),
 ];
 
-/// The shortcuts of the page, for the system that asks the app about each key first.
+/// The shortcuts of the page. On macOS and Windows the app gets all others first.
 const KEYS: &[u8] = b"b i k shift+x shift+k shift+v shift+7 shift+8 shift+9 shift+. alt+0 alt+1 alt+2 alt+3 alt+4 alt+5 alt+6";
 
 /// What the page last said about itself.

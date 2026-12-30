@@ -26,6 +26,8 @@ static NSString *const POLICY = @"default-src 'none'; script-src abplus-edit: 'w
 @interface AbDrawView : WKWebView <NSUserInterfaceValidations>
 /// Takes the keyboard once it is in a window.
 @property(nonatomic) BOOL waits;
+/// The shortcuts of the page, when it has a list of them. All others are for the menus.
+@property(nonatomic, copy) NSArray<NSString *> *keys;
 @end
 
 @implementation AbDrawView
@@ -33,6 +35,18 @@ static NSString *const POLICY = @"default-src 'none'; script-src abplus-edit: 'w
     NSResponder *now = self.window.firstResponder;
     self.waits = !self.window;
     if (!now || now == self.window || now == self.window.contentView || [self isDescendantOf:(NSView *)now]) [self.window makeFirstResponder:self];
+}
+
+// WebKit takes every shortcut, and one that the page doesn't use, such as Cmd-S, never came to the menus.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSString *key = [event charactersByApplyingModifiers:0].lowercaseString;
+    NSEventModifierFlags held = event.modifierFlags;
+    BOOL shift = held & NSEventModifierFlagShift, option = held & NSEventModifierFlagOption;
+    if (!self.keys || !(held & NSEventModifierFlagCommand) || self.window.firstResponder != self) return [super performKeyEquivalent:event];
+    if (key.length != 1 || [key characterAtIndex:0] <= ' ' || [key characterAtIndex:0] > '~') return [super performKeyEquivalent:event];
+    NSString *name = [NSString stringWithFormat:@"%@%@%@", shift ? @"shift+" : @"", option ? @"alt+" : @"", key];
+    if ([self.keys containsObject:name] || [@"acvxz" containsString:key]) return [super performKeyEquivalent:event];
+    return [NSApp.mainMenu performKeyEquivalent:event] || [super performKeyEquivalent:event];
 }
 
 - (void)viewDidMoveToWindow {
@@ -155,6 +169,8 @@ void *draw_new(void *holder, const Part *parts, size_t count, Told told, void *c
         view.UIDelegate = draw;
         view.allowsLinkPreview = NO;
         view.allowsMagnification = NO;
+        NSArray *keys = all[@"/keys"];
+        if (keys) view.keys = [[[NSString alloc] initWithData:keys[1] encoding:NSUTF8StringEncoding] componentsSeparatedByString:@" "];
         draw->view = view;
         [in addSubview:view];
         [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:HOME]]];

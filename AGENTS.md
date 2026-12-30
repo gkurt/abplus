@@ -169,6 +169,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page of the Markdown editor uses the web view of the picture editor, with the same policy: it loads nothing but its own parts, and its messages
   are checked in `Inbox::hear` of `rich.rs`. Rust reads and writes all Markdown. The page never sees it, only blocks, and sends a number for a block
   at the top that has not changed. A picture reaches the page only when `paper::beside` finds it in the folder of the file.
+- A shortcut of that page has to be in `KEYS` of `rich.rs` too. On macOS and Windows all others go to the app before the page.
 - `write.rs` keeps the source of every block that didn't change, and of a changed one what is around the edit. It reads its result again and compares it
   with the blocks. Until they agree it writes more anew, and if they never do, saving fails with a message and the file stays. What the editor can't show
   as formatted is a `Source` block. Don't add a kind of block without `same`, `close` and a line in `ALL` of `rich/tests.rs`.
