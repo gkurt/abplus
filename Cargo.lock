@@ -17,6 +17,7 @@ dependencies = [
  "rune-kit",
  "rune-markdown",
  "rune-text-fonts",
+ "rune-update",
 ]
 
 [[package]]
@@ -275,6 +276,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
@@ -475,6 +481,11 @@ dependencies = [
  "rune-x11",
  "web-sys",
 ]
+
+[[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
 
 [[package]]
 name = "rune-hunspell"
@@ -742,6 +753,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-sha"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
+
+[[package]]
 name = "rune-shape"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
@@ -924,6 +940,22 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=e6e2dfd54a708be718558d468791a107df267468#e6e2dfd54a708be718558d468791a107df267468"
+dependencies = [
+ "libc",
+ "rune-base64",
+ "rune-core",
+ "rune-http",
+ "rune-json",
+ "rune-objc",
+ "rune-rand",
+ "rune-sha",
+ "rune-win32",
 ]
 
 [[package]]

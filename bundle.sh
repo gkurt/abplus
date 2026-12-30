@@ -4,7 +4,9 @@
 set -eu
 cd "$(dirname "$0")"
 # Cargo says where the build script left the core, which the extension links too.
-core=$(cargo build --release --message-format=json-render-diagnostics |
+# ABP_CARGO has more options for it.
+cargo build --release ${ABP_CARGO:-}
+core=$(cargo build --release ${ABP_CARGO:-} --message-format=json-render-diagnostics |
   sed -n '/"static=viewcore"/s/.*"out_dir":"\([^"]*\)".*/\1/p')
 app="dist/AB+.app"
 rm -rf "$app"
@@ -26,8 +28,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <!-- Types that macOS may not know. It can only give a known type a default app. -->
@@ -238,5 +238,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+for bundle in "$app" "$app"/Contents/PlugIns/*.appex; do
+  plutil -replace CFBundleShortVersionString -string "$(release/version.sh)" "$bundle/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$(release/version.sh number)" "$bundle/Contents/Info.plist"
+done
 ./sign.sh "$app"
 echo "Built $app"

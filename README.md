@@ -3,6 +3,14 @@
 The universal recipient: opens any file and shows what is in it. A [Blood](https://blood-lang.org) core reads the file, and
 [Rune](https://github.com/anomalyco/rune) draws the window.
 
+Get `ABplus-…-mac-arm64.zip` from [the newest release](https://github.com/gkurt/abplus/releases/latest), unpack it and move AB+ to the
+Applications folder. It needs macOS 15 or newer and a Mac with Apple silicon.
+
+Apple has not checked the app, so macOS refuses to open it the first time. Open it once, close the message, and press "Open Anyway" under
+System Settings > Privacy & Security. This is needed once, and not after updates.
+
+To build it instead:
+
 ```sh
 ./bundle.sh                       # builds dist/AB+.app
 rm -rf /Applications/AB+.app && mv dist/AB+.app /Applications/   # installs or updates it
@@ -532,6 +540,18 @@ for each folder. Choose Full Disk Access there, press + under the list and pick 
 
 Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
 
+## Updates
+
+Once a day AB+ asks github.com for its newest version. The request says nothing about you or your files, and Settings has a switch to turn it
+off. "Check for Updates…" in the app's menu asks right away. A new version shows in a line at the bottom of the window, with buttons to
+read what is new, to install it, or to skip it. Nothing is installed by itself.
+
+"Install and restart" downloads the new version, asks about edits that are not saved, and brings the tabs back. It is refused unless it is newer,
+made for this kind of computer, signed with the key of AB+'s releases, and signed by the same developer as the app that runs. If the download breaks off
+or the new version doesn't start, the old one stays.
+
+Only the releases on GitHub update themselves, and only in the Applications folder. Settings says why a copy doesn't.
+
 ## Layout
 
 - `core/` is the Blood library. `open.blood` recognises formats, `delimited.blood` is CSV,
@@ -577,7 +597,18 @@ gh workflow run build.yml            # builds and signs main
 gh run download --name AB+           # gets AB+.zip once the run is done
 ```
 
-The app is signed for development, not notarized, so macOS warns about it on other Macs.
+The app is signed for development, not notarized, so macOS warns about it on other Macs. These builds don't update themselves.
+
+## Releases
+
+Give `Cargo.toml` the new version, write what is new under its number in `CHANGELOG.md`, and get both to `main`. Then:
+
+```sh
+gh workflow run release.yml          # builds and signs main, and drafts a release
+```
+
+Read the draft on GitHub and publish it. AB+ finds only what is published. `release/try.py` tries updating on this Mac, with copies of the
+app, a key and a server of its own.
 
 ## Credits
 

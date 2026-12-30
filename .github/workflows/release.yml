@@ -1,0 +1,96 @@
+name: Release
+
+# Started by hand, and only for main: builds and signs the version in Cargo.toml, and drafts a release with its notes from CHANGELOG.md.
+# A person publishes the draft, and only then does AB+ find it.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The version is new and has notes
+        run: |
+          release/notes.sh
+          version=$(release/version.sh)
+          if git ls-remote --exit-code --tags origin "v$version"; then
+            echo "Version $version is out already. Give Cargo.toml and CHANGELOG.md a new one." >&2
+            exit 1
+          fi
+
+  app:
+    needs: check
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+    with:
+      release: true
+    secrets:
+      SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+      SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+
+  # Has the key that updates are trusted by, so it builds nothing and runs only tools of the runner.
+  manifest:
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AB+
+      - name: Gather the files
+        run: |
+          version=$(release/version.sh)
+          unzip -p AB+.zip 'AB+.app/Contents/Info.plist' | grep -F "<string>$version</string>"
+          unzip -p AB+.zip 'AB+.app/Contents/MacOS/abp' > abp
+          file abp | grep arm64
+          mkdir out
+          mv AB+.zip "out/ABplus-$version-mac-arm64.zip"
+          release/notes.sh > out/notes.md
+      - name: Sign
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          version=$(release/version.sh)
+          release/manifest.sh "$version" "$(release/version.sh number)" out/notes.md \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" \
+            "darwin-aarch64=out/ABplus-$version-mac-arm64.zip" > out/latest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: out
+          retention-days: 30
+
+  # Apart from the key, because it may write to the repository.
+  draft:
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(jq -r .release.version latest.json)
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "AB+ $version" --notes-file notes.md ABplus-*.zip latest.json

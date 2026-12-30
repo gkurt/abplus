@@ -9,6 +9,7 @@ if [ "${1:-}" = fix ]; then
   cargo fmt
 fi
 cargo fmt --check
+release/notes.sh > /dev/null
 # The Blood checks don't touch Cargo's folder, so both run at once.
 (cd core && blood check && blood test) &
 blood=$!

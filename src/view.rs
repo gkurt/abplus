@@ -25,7 +25,7 @@ use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
     Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
-    tabs,
+    tabs, update,
 };
 
 /// The height of the strip at the top of each panel.
@@ -80,7 +80,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     convert::dialog::view(s, w, &k, &mut layer);
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);
-    root(col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().h_full()), layer).on_paste_content(move |s: &mut State, what, tx| {
+    let update = (!alone).then(|| update::view::strip(s, w, &k)).flatten();
+    let page = col().key("root").w_full().h_full().fill(k.c.page).child(body.w_full().grow(1.0).min_h(0.0)).children(update);
+    root(page, layer).on_paste_content(move |s: &mut State, what, tx| {
         let id = s.focused(w);
         // Files go to the folder that is chosen in the tree, or that is in front.
         let in_tree = tx.focused() == Some("files");
