@@ -11,7 +11,7 @@ use std::fmt::Write;
 
 use rune::{Color, ColorScheme, HelpLook};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
-use rune_kit::{DialogMetrics, Kit, KitExt, MarkdownStyle, PaletteFocus, PaletteSeed, PopupBackdrop, SegmentedLook, StateColors};
+use rune_kit::{DialogMetrics, Kit, KitExt, MarkdownStyle, PaletteFocus, PaletteSeed, PopupBackdrop, SegmentedLook, StateColors, SwitchLook};
 
 use crate::settings::Settings;
 
@@ -316,8 +316,13 @@ impl Theme {
         thread_local! {
             static MADE: RefCell<[Option<Kit>; Theme::ALL.len()]> = const { RefCell::new([const { None }; Theme::ALL.len()]) };
         }
-        let Some(scheme) = self.scheme() else { return Kit::neutral(self == Theme::Dark) };
-        MADE.with_borrow_mut(|made| made[self as usize].get_or_insert_with(|| scheme.kit(self)).clone())
+        let make = || {
+            let mut k = self.scheme().map_or_else(|| Kit::neutral(self == Theme::Dark), |s| s.kit(self));
+            // Rune's switch is white while it is off, which can't be seen on a white page.
+            k.metrics.switch_look = Some(SwitchLook { track_border: 1.0, track_border_off: k.c.text_muted.alpha(0.55), ..SwitchLook::kit(&k) });
+            k
+        };
+        MADE.with_borrow_mut(|made| made[self as usize].get_or_insert_with(make).clone())
     }
 }
 
