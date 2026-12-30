@@ -38,7 +38,7 @@ pub fn cache_home() -> PathBuf {
     own_folder("XDG_CACHE_HOME", ".cache")
 }
 
-fn config_home() -> PathBuf {
+pub fn config_home() -> PathBuf {
     own_folder("XDG_CONFIG_HOME", ".config")
 }
 
@@ -278,10 +278,11 @@ pub struct Registry {
     lists: Vec<String>,
 }
 
+static LAST: Mutex<Option<(Instant, Arc<Registry>)>> = Mutex::new(None);
+
 impl Registry {
     /// What is there now, or was two seconds ago, because looking at every type asks a hundred times.
     pub fn now() -> Arc<Registry> {
-        static LAST: Mutex<Option<(Instant, Arc<Registry>)>> = Mutex::new(None);
         let mut last = LAST.lock().unwrap();
         if let Some((_, r)) = last.as_ref().filter(|l| l.0.elapsed() < FRESH) {
             return r.clone();
@@ -289,6 +290,11 @@ impl Registry {
         let new = Arc::new(Registry::load(&data_folders(), &config_folders()));
         *last = Some((Instant::now(), new.clone()));
         new
+    }
+
+    /// After a change of our own.
+    pub fn forget() {
+        *LAST.lock().unwrap() = None;
     }
 
     fn load(data: &[PathBuf], config: &[PathBuf]) -> Registry {

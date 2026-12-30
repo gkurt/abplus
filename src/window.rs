@@ -37,6 +37,13 @@ pub enum Place {
     Frame([f64; 4]),
 }
 
+/// Where the corner of a window goes, in pixels or in points.
+#[derive(Clone, Copy)]
+pub enum Corner {
+    Pixels((i32, i32)),
+    Points((f64, f64)),
+}
+
 /// Panels side by side.
 pub struct Tab {
     pub id: TabId,
@@ -90,8 +97,8 @@ pub struct Win {
     pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
-    /// Where it still has to go, in points.
-    pub wanted: Option<(f64, f64)>,
+    /// Where it still has to go.
+    pub wanted: Option<Corner>,
     /// The menu of the app, where the system has no bar for it.
     pub main_menu: MenuState,
     /// Its last tab is gone, so it closes.
@@ -351,7 +358,9 @@ impl State {
         options.min_size = Some(MIN_SIZE);
         // The pointer ends up on the tab.
         if let Place::Pixels((x, y)) = at {
-            options.position = Some((x - 160, y - 40));
+            let at = (x - 160, y - 40);
+            options.position = Some(at);
+            self.place_again(w, Corner::Pixels(at));
         }
         let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", size, crate::view::view)
             .options(options)
@@ -378,12 +387,12 @@ impl State {
     }
 
     fn placed(&mut self, w: WinId, spec: SharedWindowSpec<State>, at: (f64, f64)) -> SharedWindowSpec<State> {
-        self.place_again(w, at);
+        self.place_again(w, Corner::Points(at));
         spec.logical_position(at)
     }
 
     /// X11 leaves the first place of a window to the window manager, so it is asked again once the window is there.
-    pub fn place_again(&mut self, w: WinId, at: (f64, f64)) {
+    pub fn place_again(&mut self, w: WinId, at: Corner) {
         self.win_mut(w).wanted = cfg!(target_os = "linux").then_some(at);
     }
 
@@ -482,7 +491,10 @@ pub fn on_placement(s: &mut State, at: WindowPlacement, tx: &mut Tx) -> bool {
     if let Some(at) = s.win_mut(w).wanted.take()
         && let Some(h) = s.handle(w)
     {
-        h.set_logical_position(at);
+        match at {
+            Corner::Pixels(at) => h.set_position(at),
+            Corner::Points(at) => h.set_logical_position(at),
+        }
     }
     // Full screen is not a size to come back to.
     if !at.full_screen && !at.minimized {

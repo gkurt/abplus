@@ -3,6 +3,7 @@
 # ./install.sh remove takes it away again. bin/abp also runs from here without being installed.
 set -eu
 cd "$(dirname "$0")"
+case "${1:-}" in "" | remove) ;; *) echo "Use ./install.sh or ./install.sh remove" >&2; exit 2 ;; esac
 to=${PREFIX:-$HOME/.local}
 files=$(find bin share -type f)
 if [ "${1:-}" = remove ]; then

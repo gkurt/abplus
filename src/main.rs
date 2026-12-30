@@ -1342,7 +1342,7 @@ fn main() {
             let w = s.windows[0].id;
             if let Some(last) = SESSION.lock().unwrap().take() {
                 if let Some([x, y, ..]) = session::first_place(&last) {
-                    s.place_again(w, (x, y));
+                    s.place_again(w, window::Corner::Points((x, y)));
                 }
                 s.restore(last);
             }

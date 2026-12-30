@@ -1,10 +1,11 @@
 //! Which app opens which files on Linux. A desktop keeps it for types, not for the endings of names.
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::system::freedesktop::Registry;
+use crate::system::freedesktop::{Registry, config_home};
 use crate::system::{own_tool, tool, why_not_started};
 
 /// Whether AB+ can become the app that opens a type of file.
@@ -26,7 +27,10 @@ pub fn set_default_app(ext: &str, app: &Path) -> Result<(), String> {
     let kind = all.named(&format!("a.{ext}")).ok_or("This system doesn't know the type")?;
     let app = all.apps().iter().find(|a| a.path == app).ok_or("The app is no longer installed")?;
     let program = "xdg-mime";
+    // xdg-mime fails without this folder.
+    let _ = fs::create_dir_all(config_home());
     let out = Command::new(own_tool(program)).args(["default", &format!("{}.desktop", app.id), kind]).output();
+    Registry::forget();
     match out {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
