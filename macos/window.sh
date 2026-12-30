@@ -5,6 +5,7 @@
 #
 # One step a second: wait, click:x,y double:x,y right:x,y move:x,y drag:x,y,x,y, hold:x,y,x,y (waits before it moves) and key:name.
 # Those with the mouse can hold keys, as in cmd+click:x,y. early: is a click whose keys are let go before the button.
+# A drag out of the window goes nowhere, and what is in it is printed. With WINDOW_DRAG_HANGS=1 it never ends.
 # WINDOW_SETTINGS has more lines for the settings, such as "theme=dark". Files that are edited are changed, so give it copies.
 set -euo pipefail
 cd "${0:A:h}/.."

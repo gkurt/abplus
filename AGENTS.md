@@ -102,7 +102,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
   [Other systems](#other-systems).
 - `macos/window.sh`: opens abp behind all windows, clicks and presses keys in it, and takes a picture. `window.m` goes into the app for that.
-  What another app or the system has to do can't be tested with it, such as dragging between apps, or Cmd-C and Cmd-V, which need the app in front.
+  What another app or the system has to do can't be tested with it, such as what another app does with a drag, or Cmd-C and Cmd-V, which need the app in front.
 - `linux/`: the container for Linux, `package.sh` and in `share/` what it installs. `icon/other.py` draws the icons for Linux and Windows.
   `release/licences.py` lists the licences of everything in the program, for the packages. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
 - `src/update.rs`: updates. `src/update/`: `mac.rs` sets up Rune's updater for the app bundle, `view.rs` is the strip and the settings, and
@@ -152,6 +152,9 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - `State::together` gives a file with all that are selected with it, for menus, keys and drags. What is done to files goes through `files::outermost`, so that
   nothing in a selected folder is copied or removed twice. In the tree, a press on an icon belongs to `side::handle`, which selects rows while it moves.
   Whatever else on a row takes a click asks `State::adds_row` first, and `drag::click_mods` for the keys, or a click with Cmd or Shift opens something.
+- A drag to another program ends only when that program answers. One that hangs never does, macOS then refuses every other drag, and Rune panics on
+  that. `begin_or_cancel` in `drag.m` turns the refusal into a cancelled drag. `WINDOW_DRAG_HANGS=1 macos/window.sh` tries it. A panic ends AB+
+  with the code 101 and no crash report; `log show` has what macOS said before it.
 - `on_layout` tells nothing when another file takes the same place, so a viewer that measures itself needs a key of its own for each file.
 - Reading the clipboard can make macOS ask the person. `ab_clipboard_files` reads it unasked only when macOS allows that, and otherwise the
   menu says how many files there are.

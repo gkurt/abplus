@@ -55,6 +55,26 @@ int ab_pressed_with(void) {
     return pressed_with;
 }
 
+static NSDraggingSession *(*begin_drag)(NSView *, SEL, NSArray *, NSEvent *, id);
+
+// A drag is over when the program that got it has answered. One that hangs never does, and until then macOS begins no other drag. Rune
+// takes that for impossible and ends the app. So a refused drag is one that was cancelled at once.
+static NSDraggingSession *begin_or_cancel(NSView *view, SEL name, NSArray *items, NSEvent *event, id<NSDraggingSource> source) {
+    static NSDraggingSession *last;
+    static char owner;
+    NSDraggingSession *session = begin_drag(view, name, items, event, source);
+    if (session) {
+        last = session;
+        // Rune lets go of it when the next drag begins, and this one may still end after that.
+        objc_setAssociatedObject(session, &owner, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return session;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [source draggingSession:last endedAtPoint:NSEvent.mouseLocation operation:NSDragOperationNone];
+    });
+    return last;
+}
+
 // Rune moves a window itself when macOS seems not to, but it decides that after three mouse events. Then both move the window, and it
 // flickers. Rune gets no drags here until macOS has moved the window or had its time.
 void ab_watch_mouse(void) {
@@ -62,6 +82,8 @@ void ab_watch_mouse(void) {
     dispatch_once(&once, ^{
         Method method = class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:));
         move_window = (void (*)(id, SEL, NSEvent *))method_setImplementation(method, (IMP)begin_move);
+        Method drag = class_getInstanceMethod(NSView.class, @selector(beginDraggingSessionWithItems:event:source:));
+        begin_drag = (void *)method_setImplementation(drag, (IMP)begin_or_cancel);
         NSEventMask which = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
         [NSEvent addLocalMonitorForEventsMatchingMask:which handler:^NSEvent *(NSEvent *event) {
             if (event.type == NSEventTypeLeftMouseDown) {

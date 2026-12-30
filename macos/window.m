@@ -64,15 +64,45 @@ static void click(NSPoint at, NSEventType down, NSEventType up, NSInteger clicks
     }
 }
 
+/// Whether a drag of this tool is going on. The button of the real mouse is up all the time.
+static BOOL dragging;
+
+static NSUInteger buttons(id self, SEL name) { return dragging; }
+
+/// Takes the place of macOS when the app hands over a drag. macOS would drop it where the real pointer is. This says what is in it, and ends it.
+static NSDraggingSession *hand_over(NSView *view, SEL name, NSArray<NSDraggingItem *> *items, NSEvent *event, id<NSDraggingSource> source) {
+    fprintf(stderr, "Handed over:\n");
+    for (NSDraggingItem *one in items) {
+        id item = one.item;
+        NSString *url = [item isKindOfClass:NSPasteboardItem.class] ? [item stringForType:NSPasteboardTypeFileURL] : nil;
+        fprintf(stderr, "  %s\n", [NSURL URLWithString:url ?: @""].path.UTF8String ?: "something else");
+    }
+    // As with a program that never answers. macOS refuses all drags after that.
+    BOOL hangs = getenv("WINDOW_DRAG_HANGS") != NULL;
+    static BOOL waiting;
+    if (waiting) return fprintf(stderr, "  Refused\n"), nil;
+    waiting = hangs;
+    NSDraggingSession *session = [NSDraggingSession new];
+    if (hangs) return session;
+    after(0.3, ^{
+        [source draggingSession:session sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication];
+        [source draggingSession:session endedAtPoint:NSZeroPoint operation:NSDragOperationCopy];
+    });
+    return session;
+}
+
 /// `held` is how long the button is down before the mouse moves.
 static void drag(NSPoint from, NSPoint to, double held) {
     mouse(NSEventTypeMouseMoved, from, 0);
     mouse(NSEventTypeLeftMouseDown, from, 1);
+    dragging = YES;
     for (int i = 1; i <= 8; i++) {
         after(held + i * 0.03, ^{
             NSPoint at = NSMakePoint(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8);
             mouse(NSEventTypeLeftMouseDragged, at, 1);
-            if (i == 8) mouse(NSEventTypeLeftMouseUp, at, 1);
+            if (i < 8) return;
+            dragging = NO;
+            mouse(NSEventTypeLeftMouseUp, at, 1);
         });
     }
 }
@@ -167,6 +197,8 @@ __attribute__((constructor)) static void begin(void) {
     replace(frame, @"occlusionState", shown);
     replace(NSEvent.class, @"buttonNumber", button);
     for (NSString *name in @[ @"NSView", @"WKWebView", @"PDFView", @"PDFDocumentView" ]) replace(NSClassFromString(name), @"acceptsFirstMouse:", yes);
+    replace(object_getClass(NSEvent.class), @"pressedMouseButtons", buttons);
+    replace(NSView.class, @"beginDraggingSessionWithItems:event:source:", hand_over);
     replace(object_getClass(NSPasteboard.class), @"generalPasteboard", own_clipboard);
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
