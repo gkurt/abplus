@@ -57,6 +57,12 @@ pub fn of(id: &str) -> &'static Icon {
 pub static MORE: LazyLock<Icon> =
     LazyLock::new(|| lined("more", r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#));
 pub static PLUS: LazyLock<Icon> = LazyLock::new(|| lined("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#));
+pub static DROPPER: LazyLock<Icon> = LazyLock::new(|| {
+    lined(
+        "dropper",
+        r#"<path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12"/><path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z"/><path d="m2 22 .414-.414"/>"#,
+    )
+});
 pub static MINUS: LazyLock<Icon> = LazyLock::new(|| lined("minus", r#"<path d="M5 12h14"/>"#));
 pub static SIZE: LazyLock<Icon> = LazyLock::new(|| {
     lined(

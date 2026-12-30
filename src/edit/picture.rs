@@ -660,7 +660,8 @@ impl Body for Picture {
     }
 
     fn poll(&mut self) -> bool {
-        let Some(page) = &self.page else { return false };
+        let picked = tools::poll(self);
+        let Some(page) = &self.page else { return picked };
         // SAFETY: the web view is alive.
         unsafe { attach(page.raw, &self.slot) };
         let now = page.inbox().now.borrow().clone();

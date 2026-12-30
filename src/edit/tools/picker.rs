@@ -4,22 +4,23 @@
 use std::cell::RefCell;
 use std::f32::consts::PI;
 use std::fs;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use drawz::model::palette::tones_of;
 use drawz::toolbar::color::{
-    ColorFormat, HUE_NUDGE, Hsv, format_color, hex_to_hsv, hsv_to_hex, nudge_brightness, nudge_opacity, parse_color, shade_at, shade_corners,
-    shade_point, working_hue,
+    ColorFormat, HUE_NUDGE, Hsl, Hsv, format_color, hex_to_hsv, hsl_to_hsv, hsv_to_hex, hsv_to_hsl, nudge_brightness, nudge_opacity, parse_color,
+    shade_at, shade_corners, shade_point, working_hue,
 };
-use rune::{Color, Drag, El, Phase, Pixels, TextEdit, Tx, el, icon, row, text};
+use rune::{Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, TextEdit, Tx, el, icon, row, text};
 use rune_kit::{Kit, SegmentedControl, TextInput};
 
-use super::{COLOURS, Ink, Marks, icons, on};
+use super::{COLOURS, Ink, Marks, dropper, icons, on};
 use crate::State;
 use crate::pane::PaneId;
 use crate::settings;
 
 /// Inside its edge.
-const WIDE: f32 = 232.0;
+const WIDE: f32 = 288.0;
 const PAD: f32 = 8.0;
 const RING: f32 = 14.0;
 /// The ring's radius, and that of the circle around the triangle.
@@ -35,9 +36,55 @@ const SWATCH: f32 = 20.0;
 const STEP: f32 = SWATCH + 4.0;
 const DOTS: f32 = PRESETS + 25.0;
 /// As many as fit in a line.
-const MOST_KEPT: usize = 8;
+const MOST_KEPT: usize = 12;
 const FORMATS: [(ColorFormat, &str); 4] =
     [(ColorFormat::Hex, "HEX"), (ColorFormat::Rgb, "RGB"), (ColorFormat::Hsl, "HSL"), (ColorFormat::Hsb, "HSB")];
+
+/// A number of a colour: its letter, its name, and the most that it can be. A hue goes on from its start after that.
+type Number = (&'static str, &'static str, f64);
+const OPACITY_NUMBER: Number = ("A", "Opacity", 100.0);
+/// Points to drag a letter for all of a number.
+const TRAVEL: f32 = 240.0;
+
+/// The numbers that a colour is written with. A code is one text.
+fn numbers(format: ColorFormat) -> &'static [Number] {
+    match format {
+        ColorFormat::Hex => &[],
+        ColorFormat::Rgb => &[("R", "Red", 255.0), ("G", "Green", 255.0), ("B", "Blue", 255.0)],
+        ColorFormat::Hsl => &[("H", "Hue", 359.0), ("S", "Saturation", 100.0), ("L", "Lightness", 100.0)],
+        ColorFormat::Hsb => &[("H", "Hue", 359.0), ("S", "Saturation", 100.0), ("B", "Brightness", 100.0)],
+    }
+}
+
+fn is_hue(number: Number) -> bool {
+    number.0 == "H"
+}
+
+/// The values of these numbers. The colour alone doesn't have the hue of a grey, so it comes as `Hsv` too.
+fn values(format: ColorFormat, ink: Ink, hsv: Hsv) -> [f64; 3] {
+    match format {
+        ColorFormat::Hex | ColorFormat::Rgb => [16, 8, 0].map(|by| f64::from(ink.rgb >> by & 0xff)),
+        ColorFormat::Hsl => {
+            let hsl = hsv_to_hsl(hsv);
+            [hsl.h, hsl.s * 100.0, hsl.l * 100.0]
+        }
+        ColorFormat::Hsb => [hsv.h, hsv.s * 100.0, hsv.v * 100.0],
+    }
+}
+
+/// A colour of these values.
+fn of_values(format: ColorFormat, [a, b, c]: [f64; 3], alpha: f64) -> (Ink, Option<Hsv>) {
+    let hsv = match format {
+        ColorFormat::Hex | ColorFormat::Rgb => {
+            let rgb = [a, b, c].iter().fold(0, |all, n| all << 8 | n.round().clamp(0.0, 255.0) as u32);
+            return (Ink { rgb, alpha }, None);
+        }
+        ColorFormat::Hsl => hsl_to_hsv(Hsl { h: a, s: b / 100.0, l: c / 100.0 }),
+        ColorFormat::Hsb => Hsv { h: a, s: b / 100.0, v: c / 100.0 },
+    };
+    let rgb = Ink::read(&hsv_to_hex(hsv, 1.0)).map_or(0, |i| i.rgb);
+    (Ink { rgb, alpha }, Some(hsv))
+}
 
 /// A part that a press belongs to until it is let go.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -54,8 +101,14 @@ pub struct Picker {
     part: Option<Part>,
     /// The hue that the ring was turned to. Greys don't have one.
     hue: Option<f64>,
-    /// The code as typed.
-    pub code: TextEdit,
+    /// The colour that was made of numbers, with those numbers.
+    made: Option<(u32, Hsv)>,
+    /// What is typed: the code or up to three numbers, and the opacity.
+    typed: [TextEdit; 4],
+    /// Where a letter was taken hold of, and the number then.
+    dragged: Option<f64>,
+    /// The eyedropper is out.
+    asked: Option<Receiver<Option<u32>>>,
     format: usize,
     /// The triangle of a hue.
     drawn: RefCell<Option<(f64, Pixels)>>,
@@ -64,12 +117,82 @@ pub struct Picker {
 impl Picker {
     /// What was open before doesn't matter to what opens now.
     pub fn start(&mut self, ink: Ink) {
-        (self.part, self.hue) = (None, None);
-        self.write(ink);
+        (self.part, self.hue, self.made) = (None, None, None);
+        self.write(ink, None);
     }
 
-    fn write(&mut self, ink: Ink) {
-        self.code = TextEdit::new(format_color(FORMATS[self.format].0, &ink.code()));
+    /// The colour as a hue, which it keeps while it is grey.
+    fn hsv(&self, ink: Ink) -> Hsv {
+        if let Some((_, hsv)) = self.made.filter(|m| m.0 == ink.rgb) {
+            return hsv;
+        }
+        let (hsv, _) = hex_to_hsv(&ink.code());
+        Hsv { h: working_hue(self.hue, hsv), ..hsv }
+    }
+
+    /// Puts a colour in the fields, but for one that is typed in.
+    fn write(&mut self, ink: Ink, but: Option<usize>) {
+        let format = FORMATS[self.format].0;
+        let now = values(format, ink, self.hsv(ink)).map(|n| format!("{:.0}", n));
+        let [a, b, c] = if format == ColorFormat::Hex { [ink.code(), String::new(), String::new()] } else { now };
+        for (i, text) in [a, b, c, format!("{:.0}", ink.alpha * 100.0)].into_iter().enumerate() {
+            // A new `TextEdit` would lose the focus.
+            if but != Some(i) && self.typed[i].text != text {
+                self.typed[i].replace_text(text);
+            }
+        }
+    }
+
+    /// The colour that the eyedropper has just brought.
+    pub fn picked(&mut self) -> Option<u32> {
+        let answer = self.asked.as_ref()?.try_recv();
+        if !matches!(answer, Err(TryRecvError::Empty)) {
+            self.asked = None;
+        }
+        answer.ok().flatten()
+    }
+}
+
+/// The value of a number, the opacity being the last.
+fn value(picker: &Picker, ink: Ink, i: usize) -> f64 {
+    let format = FORMATS[picker.format].0;
+    values(format, ink, picker.hsv(ink)).get(i).copied().unwrap_or(ink.alpha * 100.0)
+}
+
+/// Sets a number, the opacity being the last. `typed` is one that is typed, and stays as it is in its field.
+fn put<M: Marks>(m: &mut M, i: usize, to: f64, typed: bool) {
+    let now = m.current().ink;
+    let picker = &mut m.bar().picker;
+    let format = FORMATS[picker.format].0;
+    let (ink, hsv) = match numbers(format).get(i) {
+        None => (Ink { alpha: to.clamp(0.0, 100.0) / 100.0, ..now }, picker.made.map(|m| m.1)),
+        Some(n) => {
+            let mut all = values(format, now, picker.hsv(now));
+            all[i] = if is_hue(*n) { to.rem_euclid(n.2 + 1.0) } else { to.clamp(0.0, n.2) };
+            of_values(format, all, now.alpha)
+        }
+    };
+    if let Some(hsv) = hsv {
+        (picker.made, picker.hue) = (Some((ink.rgb, hsv)), Some(hsv.h));
+    }
+    picker.write(ink, typed.then_some(i));
+    m.ink(ink);
+}
+
+/// Takes what was typed in a field, if it means something so far.
+fn typed<M: Marks>(m: &mut M, i: usize) {
+    let picker = &mut m.bar().picker;
+    let text = picker.typed[i].text.trim().to_owned();
+    // A whole colour can be pasted in any of them.
+    let is_number = i == 3 || picker.format != 0;
+    let whole = parse_color(&text).filter(|_| !is_number || text.starts_with('#') || text.contains('('));
+    if let Some(ink) = whole.and_then(|c| Ink::read(&c)) {
+        (picker.hue, picker.made) = (None, None);
+        picker.write(ink, (!is_number).then_some(i));
+        return m.ink(ink);
+    }
+    if let Some(n) = text.trim_end_matches('%').parse().ok().filter(|_| is_number) {
+        put(m, i, n, true);
     }
 }
 
@@ -194,8 +317,8 @@ pub fn slide<M: Marks>(m: &mut M, at: [f32; 2], free: bool) {
 
 fn set<M: Marks>(m: &mut M, ink: Ink, hue: Option<f64>) {
     let picker = &mut m.bar().picker;
-    picker.hue = hue;
-    picker.write(ink);
+    (picker.hue, picker.made) = (hue, None);
+    picker.write(ink, None);
     m.ink(ink);
 }
 
@@ -259,10 +382,77 @@ fn pure(h: f64) -> Ink {
     Ink::read(&hsv_to_hex(Hsv { h, s: 1.0, v: 1.0 }, 1.0)).unwrap_or(Ink::solid(0xff0000))
 }
 
+fn divider(k: &Kit) -> El {
+    el().w(1.0).h(ROW - 2.0).shrink_by(0.0).fill(k.c.border_muted)
+}
+
+/// A field of the code or of a number. The arrow keys and the wheel step a number, by ten with Shift, and its letter is dragged.
+fn field<M: Marks>(picker: &Picker, i: usize, number: Number, id: PaneId, k: &Kit) -> El {
+    let (letter, name, most) = number;
+    let step = move |s: &mut State, by: f64| {
+        if let Some(m) = s.body_mut::<M>(id) {
+            let ink = m.current().ink;
+            let to = value(&m.bar().picker, ink, i).round() + by;
+            put(m, i, to, false);
+        }
+    };
+    let input = TextInput::new(&picker.typed[i])
+        .label(name)
+        .plain()
+        .width(None)
+        .on_edit_opt(move |s: &mut State| s.body_mut::<M>(id).map(|m| &mut m.bar().picker.typed[i]))
+        .on_change(move |s: &mut State, _| s.body_mut::<M>(id).into_iter().for_each(|m| typed(m, i)))
+        .on_blur(move |s: &mut State, _| {
+            if let Some(m) = s.body_mut::<M>(id) {
+                let ink = m.current().ink;
+                m.bar().picker.write(ink, None);
+            }
+        })
+        .on_key_preview(move |s: &mut State, ev: &KeyEvent, _| {
+            let by = match ev.key {
+                Key::Up => 1.0,
+                Key::Down => -1.0,
+                _ => return false,
+            };
+            if !letter.is_empty() {
+                step(s, if ev.mods.shift { by * 10.0 } else { by });
+            }
+            true
+        });
+    let out = row().flex_basis(0.0).min_w(0.0).h_full().center_y();
+    let input = input.build(k).key(format!("colour-field-{i}-{id}")).font(k.ty.text_xsmall).w_full().min_w(0.0);
+    if letter.is_empty() {
+        return out.px(5.0).child(input);
+    }
+    let letter = text(letter).font(k.ty.text_xsmall).color(k.c.text_muted).inert();
+    let handle = row().h_full().pl(6.0).pr(3.0).center_y().cursor(Cursor::ResizeEw).shrink_by(0.0).child(letter);
+    let handle = handle.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| {
+        let Some(m) = s.body_mut::<M>(id) else { return };
+        let ink = m.current().ink;
+        if d.phase == Phase::Down {
+            m.bar().picker.dragged = Some(value(&m.bar().picker, ink, i));
+        }
+        if let Some(from) = m.bar().picker.dragged.filter(|_| d.dx != 0.0) {
+            put(m, i, (from + f64::from(d.dx / TRAVEL) * most).round(), false);
+        }
+        if d.phase == Phase::Up {
+            m.bar().picker.dragged = None;
+        }
+    });
+    out.child(handle).child(input).on_wheel(move |s: &mut State, ev, _| {
+        let Some(m) = s.body_mut::<M>(id) else { return false };
+        let steps = m.bar().notches(&ev);
+        if steps != 0 {
+            step(s, f64::from(steps) * if ev.mods.shift { 10.0 } else { 1.0 });
+        }
+        true
+    })
+}
+
 /// What opens from the key.
 pub fn view<M: Marks>(picker: &Picker, now: Ink, marker: bool, id: PaneId, k: &Kit) -> El {
-    let (hsv, _) = hex_to_hsv(&now.code());
-    let hue = working_hue(picker.hue, hsv);
+    let hsv = picker.hsv(now);
+    let hue = hsv.h;
     let kept = kept();
     let solid = |s, v| Ink::read(&hsv_to_hex(Hsv { h: hue, s, v }, 1.0)).unwrap_or(now).colour();
     let round = (hue as f32) * PI / 180.0;
@@ -300,36 +490,34 @@ pub fn view<M: Marks>(picker: &Picker, now: Ink, marker: bool, id: PaneId, k: &K
     );
 
     let format = FORMATS[picker.format].0;
-    let shown = format_color(format, &now.code());
-    let code = shown.clone();
-    let copy = el().role("button").label("Copy the colour").help("Copy the colour").size(ROW, ROW).child(patch(ROW, 6.0, now, k));
-    let copy = copy.on_press(move |_: &mut State, tx: &mut Tx| tx.copy(code.clone()));
-    let field = TextInput::new(&picker.code).placeholder(&shown).label("Code of the colour").width(None);
-    let field =
-        field.on_edit_opt(move |s: &mut State| s.body_mut::<M>(id).map(|m| &mut m.bar().picker.code)).on_change(move |s: &mut State, _: &mut Tx| {
-            let Some(m) = s.body_mut::<M>(id) else { return };
-            let picker = &mut m.bar().picker;
-            if let Some(ink) = parse_color(&picker.code.text).and_then(|c| Ink::read(&c)) {
-                picker.hue = None;
-                m.ink(ink);
+    let code = format_color(format, &now.code());
+    let button = |help: &str| el().role("button").label(help).help(help).size(ROW, ROW).radius(6.0).center().shrink_by(0.0);
+    let copy = button("Copy the colour").child(patch(ROW, 6.0, now, k)).on_press(move |_: &mut State, tx: &mut Tx| tx.copy(code.clone()));
+    let drop = dropper::WORKS.then(|| {
+        let icon = icon(&*icons::DROPPER, 16.0).color(k.c.text_muted).inert();
+        button("Pick a colour from the screen").hover_fill(k.c.surface_hover).child(icon).on_press(move |s: &mut State| {
+            let waker = s.waker.clone();
+            if let Some(m) = s.body_mut::<M>(id) {
+                m.bar().picker.asked = Some(dropper::pick(waker));
             }
-        });
-    out = out.child(
-        row()
-            .absolute(PAD, CODE)
-            .size(WIDE, ROW)
-            .gap(6.0)
-            .center_y()
-            .child(copy)
-            .child(el().grow(1.0).child(field.build(k).key(format!("colour-code-{id}")))),
-    );
+        })
+    });
+    let mut fields = row().key("colour-numbers").grow(1.0).min_w(0.0).h(ROW).radius(6.0).border(1.0, k.c.border_base).center_y();
+    if format == ColorFormat::Hex {
+        fields = fields.child(field::<M>(picker, 0, ("", "Code of the colour", 0.0), id, k).grow(3.0));
+    }
+    for (i, n) in numbers(format).iter().enumerate() {
+        fields = fields.children((i > 0).then(|| divider(k))).child(field::<M>(picker, i, *n, id, k).grow(1.0));
+    }
+    fields = fields.child(divider(k)).child(field::<M>(picker, 3, OPACITY_NUMBER, id, k).grow(1.0));
+    out = out.child(row().absolute(PAD, CODE).size(WIDE, ROW).gap(6.0).center_y().child(copy).children(drop).child(fields));
     let names = FORMATS.map(|f| f.1);
     let formats = SegmentedControl::new(&names, Some(picker.format)).label("How the code is written").on_pick(move |s: &mut State, i, _| {
         if let Some(m) = s.body_mut::<M>(id) {
             let ink = m.current().ink;
             let picker = &mut m.bar().picker;
             picker.format = i;
-            picker.write(ink);
+            picker.write(ink, None);
         }
     });
     out = out.child(el().absolute(PAD, FORMAT).size(WIDE, ROW).child(formats.build(k)));
@@ -409,6 +597,20 @@ mod tests {
         assert_eq!(pick(Part::Presets, green, half, false, None, &[]).0, Ink::solid(COLOURS[5].1));
         assert_eq!(pick(Part::Presets, green, half, true, None, &[]).0, Ink { rgb: COLOURS[5].1, alpha: 0.5 });
         assert_eq!(pick(Part::Kept, [PAD, 0.0], RED, false, None, &[half]).0, half);
+    }
+
+    #[test]
+    fn numbers_make_the_colour_that_they_are_of() {
+        let (hsv, _) = hex_to_hsv(&RED.code());
+        assert_eq!(values(ColorFormat::Rgb, RED, hsv), [200.0, 16.0, 46.0]);
+        for (format, _) in FORMATS {
+            let (back, _) = of_values(format, values(format, RED, hsv), 0.5);
+            assert_eq!(back, Ink { alpha: 0.5, ..RED });
+        }
+        // A colour without light keeps its hue and saturation in the fields.
+        let (black, made) = of_values(ColorFormat::Hsb, [120.0, 80.0, 0.0], 1.0);
+        let picker = Picker { made: made.map(|m| (black.rgb, m)), ..Picker::default() };
+        assert_eq!(values(ColorFormat::Hsb, black, picker.hsv(black)), [120.0, 80.0, 0.0]);
     }
 
     #[test]

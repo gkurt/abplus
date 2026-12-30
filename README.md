@@ -278,6 +278,8 @@ file and its permissions stay, too. Tables can have up to 200 MB.
 **Pictures and PDFs** are marked with the same bar of tools, which looks and works like that of [drawz](https://github.com/gkurt/drawz). A key
 with a notch has more tools behind it: hold it and slide to one, right-click it, or turn the wheel over it. The size and the colour, with
 its opacity, are changed in the same ways, and a double-click brings back the first one. The `+` beside the colours keeps one for later.
+The numbers of a colour can be typed, stepped with the arrow keys or the wheel, by ten with Shift, or changed by dragging their letter. On
+macOS, the eyedropper picks a colour from anywhere on the screen.
 What only pictures or only PDFs have comes at the end, in a narrow panel behind a button.
 
 | Keys | |

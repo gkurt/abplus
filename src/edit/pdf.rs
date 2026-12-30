@@ -576,6 +576,7 @@ impl Body for Editor {
         }
         let mut changed = self.take_made();
         changed |= self.sign.poll();
+        changed |= tools::poll(self);
         match self.worker.ready() {
             Some((mark, Ok(read))) => {
                 self.seen = mark;

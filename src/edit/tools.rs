@@ -2,6 +2,7 @@
 //! behind one key, and holding a key opens what is behind it, to slide to one of them. What only one editor has comes after a line at the
 //! end. An editor says what is in use with `Marks`, and hears what was picked.
 
+mod dropper;
 pub mod icons;
 mod picker;
 
@@ -268,6 +269,17 @@ fn fits(wide: f32, stacks: usize, own: &[Own]) -> bool {
     let keys = |n: usize| n as f32 * (KEY + GAP);
     let lines = 1 + rest(own).skip(1).filter(|o| o.apart).count();
     keys(stacks + 2 + rest(own).count()) + (1 + lines) as f32 * (LINE + GAP) + 16.0 <= wide
+}
+
+/// Takes what the eyedropper picked. For the `poll` of an editor.
+pub fn poll<M: Marks>(m: &mut M) -> bool {
+    let picked = m.bar().picker.picked();
+    if let Some(rgb) = picked {
+        recolour(m, rgb);
+        let ink = m.current().ink;
+        m.bar().picker.start(Ink { rgb, ..ink });
+    }
+    picked.is_some()
 }
 
 fn on<M: Marks>(id: PaneId, f: impl Fn(&mut M) + Clone + 'static) -> impl Fn(&mut State) + Clone + 'static {
