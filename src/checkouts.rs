@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rune::{El, Icon, Key, KeyEvent, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::headless::list_nav::type_select;
 use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar};
 
 use crate::fileops::{From, grips};
@@ -19,7 +18,7 @@ use crate::git::{ago, is_root, origin};
 use crate::load::file_name;
 use crate::search::Part;
 use crate::settings::side_file;
-use crate::side::{GAP, Look, PAD, chevron, head, search_button, starts, typed};
+use crate::side::{GAP, Look, PAD, chevron, head, search_button, typed};
 use crate::system::{changed, disk, home, own_tool, step_back};
 use crate::view::{Fades, count, notice, thousands};
 use crate::viewer::Viewer;
@@ -344,7 +343,14 @@ impl State {
 
 pub fn place(path: &Path) -> String {
     let folder = path.parent().unwrap_or(path);
-    folder.strip_prefix(home()).map_or_else(|_| id(folder), |p| if p.as_os_str().is_empty() { "~".into() } else { format!("~/{}", p.display()) })
+    short(folder)
+}
+
+/// A folder as it is shown, with `~` for the home folder.
+pub fn short(folder: &Path) -> String {
+    folder
+        .strip_prefix(home())
+        .map_or_else(|_| folder.display().to_string(), |p| if p.as_os_str().is_empty() { "~".into() } else { format!("~/{}", p.display()) })
 }
 
 pub fn view(s: &State, w: WinId, look: Look, k: &Kit) -> El {
@@ -461,15 +467,10 @@ impl State {
                 return at.is_some();
             }
             Key::Escape => return self.win_mut(w).files.typed.take().is_some(),
-            Key::Text(t) => {
-                let before = self.win(w).files.typed.as_ref().map_or("", |t| &t.text);
-                let all = format!("{before}{}", t.to_lowercase());
-                self.show_typed(w, all.clone(), starts(names.iter().map(String::as_str), &all));
-                match type_select(&all, at, names.len(), |i| &names[i]) {
-                    Some(i) => i,
-                    None => return true,
-                }
-            }
+            Key::Text(t) => match self.type_letter(w, &names, at, t) {
+                Some(i) => i,
+                None => return true,
+            },
             _ => return false,
         };
         let Some(c) = rows.get(to) else { return true };

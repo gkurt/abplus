@@ -13,6 +13,7 @@ mod convert;
 mod core;
 mod crumbs;
 mod data;
+mod demo;
 mod details;
 mod drag;
 mod edit;
@@ -38,6 +39,7 @@ mod model;
 mod notebook;
 mod office;
 mod openin;
+mod palette;
 mod pane;
 mod pdf;
 mod picker;
@@ -50,6 +52,7 @@ mod settings;
 mod side;
 mod system;
 mod tabs;
+mod theme;
 mod update;
 mod view;
 mod viewer;
@@ -75,7 +78,7 @@ use crate::core::{Kind, Sort};
 use crate::edit::Then;
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Past, next_version};
-use crate::settings::{Defaults, Settings, Theme};
+use crate::settings::{Defaults, Settings};
 use crate::viewer::{Body, Viewer};
 use crate::window::{TabId, Win, WinId};
 
@@ -233,6 +236,8 @@ pub struct State {
     pub apps: openin::Apps,
     /// The files opened last, newest first.
     pub recent: Vec<PathBuf>,
+    /// The commands that were run from the command menu, the last one first.
+    pub ran: Vec<String>,
     /// The session as it was last written. `None` keeps it from being written.
     saved: Option<String>,
     /// Windows of the last session that are yet to open.
@@ -298,6 +303,7 @@ impl State {
             change_result: None,
             apps: openin::Apps::default(),
             recent: Vec::new(),
+            ran: palette::ran(),
             saved: None,
             to_restore: Vec::new(),
             quitting: false,
@@ -887,6 +893,7 @@ impl State {
     }
 
     pub fn set_root(&mut self, w: WinId, root: PathBuf) {
+        let root = demo::root(root);
         self.win_mut(w).files.set_root(root.clone());
         self.win_mut(w).checkouts = false;
         self.settings.root = Some(root.clone());
@@ -985,7 +992,12 @@ impl State {
 
     /// Goes from dark to light or back, whatever the system has.
     pub fn toggle_theme(&mut self) {
-        self.settings.theme = if self.dark.get() { Theme::Light } else { Theme::Dark };
+        self.settings.switch_theme(self.dark.get());
+        self.save_settings();
+    }
+
+    pub fn use_theme(&mut self, theme: theme::Theme) {
+        self.settings.use_theme(theme);
         self.save_settings();
     }
 
@@ -1091,6 +1103,9 @@ impl State {
     /// Runs before each frame of each window.
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         web::native::scale(tx.scale());
+        if let (Some(scheme), Some(app)) = (theme::native(self.settings.theme), APP.get()) {
+            app.set_color_scheme(scheme);
+        }
         let mut changed = self.absorb();
         if self.window_of(tx.window_key()) == self.front {
             for key in web::native::keys() {

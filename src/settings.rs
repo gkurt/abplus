@@ -6,19 +6,16 @@ use std::{env, fs};
 
 use crate::picker::Left;
 use crate::system::{IS_MACOS, settings_folder};
+use crate::theme::{Pair, Theme};
 use crate::viewer::Viewer;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub theme: Theme,
+    /// What `System` shows by day and by night.
+    pub system_themes: Pair,
+    /// The light and the dark theme that were used last, for the button that goes from one to the other.
+    pub last_themes: Pair,
     pub hidden: bool,
     pub panel: bool,
     pub panel_width: f32,
@@ -53,6 +50,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::System,
+            system_themes: Pair::default(),
+            last_themes: Pair::default(),
             hidden: false,
             panel: true,
             panel_width: 240.0,
@@ -125,14 +124,18 @@ impl Settings {
     }
 
     fn print(&self) -> String {
-        let theme = match self.theme {
-            Theme::System => "system",
-            Theme::Light => "light",
-            Theme::Dark => "dark",
-        };
         let mut out = format!(
-            "theme={theme}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\nmenu_bar={}\nupdates={}\nupdate_checked={}\n",
-            self.hidden, self.panel, self.panel_width, self.reopen, self.menu_bar, self.updates, self.update_checked
+            "theme={}\nsystem_themes={}\nlast_themes={}\nhidden={}\npanel={}\npanel_width={}\nreopen={}\nmenu_bar={}\nupdates={}\nupdate_checked={}\n",
+            self.theme.name().to_lowercase(),
+            self.system_themes.print(),
+            self.last_themes.print(),
+            self.hidden,
+            self.panel,
+            self.panel_width,
+            self.reopen,
+            self.menu_bar,
+            self.updates,
+            self.update_checked
         );
         if let Some(v) = &self.skipped {
             out += &format!("skipped={v}\n");
@@ -168,13 +171,9 @@ impl Settings {
         let mut s = Settings::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
-                "theme" => {
-                    s.theme = match value {
-                        "light" => Theme::Light,
-                        "dark" => Theme::Dark,
-                        _ => Theme::System,
-                    }
-                }
+                "theme" => s.theme = Theme::parse(value),
+                "system_themes" => s.system_themes = Pair::parse(value),
+                "last_themes" => s.last_themes = Pair::parse(value),
                 "reopen" => s.reopen = value == "true",
                 "menu_bar" => s.menu_bar = value == "true",
                 "updates" => s.updates = value == "true",
@@ -316,6 +315,8 @@ mod tests {
     fn settings_survive_a_round_trip() {
         let mut s =
             Settings { theme: Theme::Dark, hidden: true, panel: false, panel_width: 300.0, root: Some("/tmp/a=b".into()), ..Default::default() };
+        s.use_theme(Theme::Virus);
+        s.system_themes = Pair { light: Theme::Serum, dark: Theme::Blood };
         s.before.insert("csv".into(), "/Applications/Some App.app".into());
         s.viewers.insert("json".into(), Viewer::Code);
         s.viewers.insert(String::new(), Viewer::Text);
@@ -325,7 +326,9 @@ mod tests {
         (s.dialogs, s.own_dialogs) = (true, vec![Left { bundle: "com.example.app".into(), name: "An App".into() }]);
         (s.updates, s.update_checked, s.skipped) = (false, 1_800_000_000, Some("0.2.0".into()));
         assert_eq!(Settings::parse(&s.print()), s);
-        assert_eq!(Settings::parse("junk\npanel_width=nope\n"), Settings::default());
+        assert_eq!(Settings::parse("junk\npanel_width=nope\ntheme=lymph\nsystem_themes=\n"), Settings::default());
+        // As it was written before there were more themes.
+        assert_eq!(Settings::parse("theme=dark\n"), Settings { theme: Theme::Dark, ..Settings::default() });
     }
 
     #[test]

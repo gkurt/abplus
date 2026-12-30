@@ -24,7 +24,7 @@ use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{Fades, count, message, notice, selection, thousands};
 use crate::viewer::{Body, Make, Source};
 use crate::window::WinId;
-use crate::{State, icons, keys, links, side};
+use crate::{State, icons, keys, links, side, theme};
 
 const LOW: f32 = 28.0;
 const HIGH: f32 = 46.0;
@@ -367,17 +367,20 @@ impl Repo {
     }
 }
 
-const GREEN: (u32, u32) = (0x18794e, 0x4cc38a);
-const RED: (u32, u32) = (0xcd2b31, 0xff6369);
-const AMBER: (u32, u32) = (0xad5700, 0xf1a10d);
-const BLUE: (u32, u32) = (0x006adc, 0x52a9ff);
+/// One of a theme's colours.
+type Hue = fn(&theme::Hues) -> Color;
 
-fn ink((light, dark): (u32, u32), k: &Kit) -> Color {
-    Color::srgb(if k.dark { dark } else { light })
+const GREEN: Hue = |h| h.green;
+const RED: Hue = |h| h.red;
+const AMBER: Hue = |h| h.amber;
+const BLUE: Hue = |h| h.blue;
+
+fn ink(hue: Hue, k: &Kit) -> Color {
+    hue(&theme::hues(k))
 }
 
 /// The letter for a change, its colour, and what it stands for.
-fn letter(c: char) -> (&'static str, (u32, u32), &'static str) {
+fn letter(c: char) -> (&'static str, Hue, &'static str) {
     match c {
         'A' => ("A", GREEN, "Added"),
         '?' => ("N", GREEN, "New, not tracked by Git"),
@@ -465,7 +468,7 @@ fn short(hash: &str) -> &str {
 }
 
 /// How a repository stands with the other side, and the colour for it.
-fn sync(s: &Status) -> (String, (u32, u32)) {
+fn sync(s: &Status) -> (String, Hue) {
     let gone = s.branches.iter().any(|b| b.here && b.gone);
     match (&s.head, &s.branch, &s.upstream) {
         (None, ..) => ("No commits yet".into(), AMBER),
@@ -840,6 +843,7 @@ impl Repo {
             return out.child(message(why, k));
         }
         let view = DiffView::new(move |s: &State| s.body::<Repo>(id).map_or(&s.no_diff, |r| &r.diff), move |s: &mut State| diff_of(s, id))
+            .syntax_theme(theme::syntax(k))
             .decorate_row(move |s: &State, row, line| narrow_numbers(s.body::<Repo>(id).and_then(|r| r.diff.files().get(row.file)), line));
         // A press on the line numbers selects lines, which can then be staged.
         let view = if matches!(what, What::File { new: false, .. }) { view.on_select(|_, _, _| {}) } else { view };

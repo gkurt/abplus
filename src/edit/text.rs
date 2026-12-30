@@ -245,7 +245,7 @@ impl Editor {
 impl Body for Editor {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        let amber = rune::Color::srgb(0xf5b83d).alpha(if k.dark { 0.3 } else { 0.35 });
+        let amber = crate::theme::hues(k).mark.alpha(if k.dark { 0.3 } else { 0.35 });
         let folds: Vec<FoldRange> =
             self.folds.iter().map(|f| FoldRange::new(f.line as usize, f.last as usize, self.closed.contains(&f.line))).collect();
         let digits = (thousands(self.lines()).len().max(2) as f32 * CHAR).ceil();
@@ -263,6 +263,7 @@ impl Body for Editor {
             .key(format!("editor-{id}"))
             .label("Text of the file")
             .language_opt(self.language.clone())
+            .syntax_theme(crate::theme::syntax(k))
             .indent(self.indent)
             .wrap(self.wrap)
             .plain()

@@ -24,7 +24,7 @@ use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, thousands};
 use crate::viewer::{Body, Make, Viewer};
 use crate::window::WinId;
-use crate::{State, repo};
+use crate::{State, checkouts, repo};
 use diff::{Found, How, Key as RowKey, Row, Shot, Table, What, Wish};
 
 /// Rows of a table with this many columns fit twice beside each other.
@@ -373,7 +373,7 @@ impl Compare {
     fn names(&self, id: PaneId, k: &Kit) -> El {
         let one = |i: usize| {
             let path = self.files[i].clone();
-            let place = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            let place = path.parent().map(checkouts::short).unwrap_or_default();
             let mark = el().size(8.0, 8.0).radius(2.0).fill(tone(i == 1, k)).shrink_by(0.0);
             row()
                 .key(format!("side-{i}"))
@@ -698,6 +698,7 @@ impl Body for Compare {
             Shown::Lines(d) if d.files().first().is_none_or(|f| f.hunks.is_empty()) => out.child(message("Nothing differs here.", k)),
             Shown::Lines(_) => {
                 let view = DiffView::new(move |s: &State| seen_lines(s, id), move |s: &mut State| lines_of(s, id))
+                    .syntax_theme(crate::theme::syntax(k))
                     .header_height(0.0)
                     .file_header(|_, _, _| el())
                     .decorate_row(move |s: &State, row, line| narrow_numbers(seen_lines(s, id).files().get(row.file), line));

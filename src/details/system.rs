@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{Group, size_of, when};
+use crate::checkouts::short;
 use crate::load::file_name;
 
 pub fn about(path: &Path) -> Group {
@@ -12,11 +13,11 @@ pub fn about(path: &Path) -> Group {
     g.say("Name", file_name(path));
     let Ok(m) = fs::metadata(path) else { return g };
     g.say("Size", size_of(m.len()));
-    g.say("Where", path.parent().map(|p| p.display().to_string()).unwrap_or_default());
+    g.say("Where", path.parent().map(short).unwrap_or_default());
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
         && let Ok(to) = fs::read_link(path)
     {
-        g.say("Link to", to.display().to_string());
+        g.say("Link to", short(&to));
     }
     let date = |t: std::io::Result<SystemTime>| {
         let t = t.ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;

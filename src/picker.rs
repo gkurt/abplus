@@ -21,7 +21,7 @@ use crate::preferences::{heading, line};
 use crate::repo::act::short_path;
 use crate::system::open_address;
 use crate::window::{Place, SIZE, WinId};
-use crate::{Done, State, archive};
+use crate::{Done, State, archive, demo};
 
 pub use native::WORKS;
 
@@ -141,7 +141,7 @@ impl Picking {
 impl State {
     /// Watches for dialogs, or stops, as the settings and macOS's permission say.
     pub fn watch_dialogs(&mut self) {
-        if !WORKS || cfg!(any(test, feature = "tooling")) {
+        if !WORKS || demo::is_on() || cfg!(any(test, feature = "tooling")) {
             return;
         }
         static CHANGES: Once = Once::new();

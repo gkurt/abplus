@@ -14,10 +14,12 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, ScrollBar as _};
 
 use super::draft::Draft;
 use super::file::Pdf;
+use super::marks::Point;
 use super::pages::Picture;
-use super::{BAR, Editor, Made, Task, icons, on, with};
+use super::{Editor, Made, Task, icons, on, with};
 use crate::State;
 use crate::convert::{Folder, free, native, settle};
+use crate::edit::tools::{BAR, icons as shared};
 use crate::load::file_name;
 use crate::pane::PaneId;
 use crate::system::NAME;
@@ -212,6 +214,11 @@ impl Editor {
                 self.strip.from = range.start;
                 self.strip.chosen = range.collect();
             }
+            Ok(Made::Picture(picture, page, at)) if page < self.draft.pages.len() => {
+                self.change(|d| Editor::put_picture(d, page, at, &picture));
+                self.pick_last(page);
+            }
+            Ok(Made::Picture(..)) => {}
             Ok(Made::Files(files)) => {
                 let what = match &files[..] {
                     [one] => format!("The pages are in {}.", file_name(one)),
@@ -222,6 +229,19 @@ impl Editor {
             Err(why) => self.said = Some((Tone::Problem, format!("{}.", why.trim_end_matches('.')), None)),
         }
         true
+    }
+
+    /// Reads a picture, and puts it on a page.
+    pub fn place_picture(&mut self, file: PathBuf, page: usize, at: Point) {
+        self.start("Reading the picture…", move |_| {
+            let name = file_name(&file);
+            let picture = read(&file).map(|bytes| picture_of(&bytes, crate::viewer::extension(&name) == "svg"));
+            match picture {
+                Ok(Some(p)) => Ok(Made::Picture(Box::new(p), page, at)),
+                Ok(None) => Err(format!("{NAME} can't read {name} as a picture")),
+                Err(why) => Err(format!("{name} can't be placed: {why}")),
+            }
+        });
     }
 
     fn insert_files(&mut self, files: Vec<PathBuf>, at: usize) {
@@ -290,8 +310,8 @@ impl Editor {
         let head = line("strip-a")
             .child(insert.build(k).key("pages-insert"))
             .child(act(&icons::COPY, "Duplicate", Editor::duplicate_chosen))
-            .child(act(&icons::LEFT, "Rotate left", |e| e.turn_chosen(3)))
-            .child(act(&icons::RIGHT, "Rotate right", |e| e.turn_chosen(1)))
+            .child(act(&shared::LEFT, "Rotate left", |e| e.turn_chosen(3)))
+            .child(act(&shared::RIGHT, "Rotate right", |e| e.turn_chosen(1)))
             .child(act(&icons::OUT, "Extract to a new PDF", Editor::extract_chosen))
             .child(act(&icons::SPLIT, "Split before the chosen pages", Editor::split_at_chosen))
             .child(act(&icons::BIN, "Delete", Editor::delete_chosen));
@@ -302,7 +322,7 @@ impl Editor {
             |_: &State, i| Cow::Owned(format!("page-{i}")),
             move |s: &State, i| s.body::<Editor>(id).map_or_else(el, |e| e.small_page(id, i, &kit)),
         );
-        let version = (self.mark, self.strip.list(), self.now.page, self.worker.done(), k.dark);
+        let version = (self.mark, self.strip.list(), self.now.page, self.worker.done(), crate::theme::hues(k).theme);
         let list = col()
             .key(format!("strip-{id}"))
             .w_full()
@@ -363,10 +383,7 @@ impl Editor {
 
 /// Puts the pages of a PDF or a picture into a draft.
 fn insert(draft: &mut Draft, path: &Path, at: usize) -> Result<(), String> {
-    if path.metadata().map_err(|e| e.to_string())?.len() > MOST {
-        return Err(format!("it is larger than {} MB", MOST >> 20));
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = read(path)?;
     if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
         let pdf = Pdf::open(bytes.into()).map_err(|_| "it is damaged")?;
         if pdf.trailer.has("Encrypt") {
@@ -380,6 +397,13 @@ fn insert(draft: &mut Draft, path: &Path, at: usize) -> Result<(), String> {
         .ok_or_else(|| format!("it is not a PDF or a picture that {NAME} can read"))?;
     draft.insert_picture(&picture, at);
     Ok(())
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    if path.metadata().map_err(|e| e.to_string())?.len() > MOST {
+        return Err(format!("it is larger than {} MB", MOST >> 20));
+    }
+    std::fs::read(path).map_err(|e| e.to_string())
 }
 
 /// A picture file as a PDF can hold it.

@@ -12,9 +12,12 @@ pub struct Pair {
     open: Art,
 }
 
+/// Of folders without a meaning of their own, on a light page. A theme can put its colour in place of this one.
+pub const BLUE: u32 = 0x5b9bd5;
+
 /// The mark is a hole in the front of the folder, so it needs no colour of its own.
 macro_rules! folder {
-    ($id:ident, $name:literal, $light:literal, $dark:literal, $mark:literal) => {
+    ($id:ident, $name:literal, $light:expr, $dark:literal, $mark:literal) => {
         static $id: Pair = Pair {
             closed: Art {
                 light: $light,
@@ -46,7 +49,7 @@ macro_rules! folder {
     };
 }
 
-folder!(PLAIN, "plain", 0x5b9bd5, 0x6caee6, "");
+folder!(PLAIN, "plain", BLUE, 0x6caee6, "");
 folder!(CODE, "code", 0x1a85d4, 0x4fb0ff, "M6.6 7.7l.85.85L5.95 10l1.5 1.45-.85.85L4.25 10zM9.4 7.7l2.35 2.3-2.35 2.3-.85-.85L10.05 10l-1.5-1.45z");
 folder!(TEST, "test", 0x199f43, 0x5ecc71, "M10.7 7.6l.95.95-4.25 4.2L4.6 9.95l.95-.95 1.85 1.85z");
 folder!(TEXT, "text", 0x4b7bec, 0x86a8ff, "M4.8 7.6h6.4v1.1H4.8zM4.8 9.5h6.4v1.1H4.8zM4.8 11.4h4v1.1h-4z");
@@ -55,9 +58,9 @@ folder!(FILM, "film", 0x5b57d9, 0x8f8bff, "M6.4 7.4l4.3 2.6-4.3 2.6z");
 folder!(SOUND, "sound", 0xd5325f, 0xff6f96, "M7 7.6l3.9-.8v4.3a1.4 1.4 0 1 1-1.1-1.37V8.3l-1.7.35v3.15A1.4 1.4 0 1 1 7 10.43z");
 folder!(DOWN, "down", 0x199f43, 0x5ecc71, "M7.35 7.3h1.3v2.5h1.95L8 12.8 5.4 9.8h1.95z");
 folder!(SET, "set", 0x7d7d85, 0xa5a5ad, "M8 7.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6zM8 8.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z");
-folder!(HOME, "home", 0x5b9bd5, 0x6caee6, "M8 7l3.5 2.9H10.4v2.8H8.75v-1.8h-1.5v1.8H5.6V9.9H4.5z");
-folder!(APPS, "apps", 0x5b9bd5, 0x6caee6, "M7.35 7.2h1.3l2.2 5.5H9.5l-.4-1.1H6.9l-.4 1.1H5.15zM8 8.7l-.65 1.8h1.3z");
-folder!(DESKTOP, "desktop", 0x5b9bd5, 0x6caee6, "M4.6 7.3h6.8v3.9H8.7v.6h1.4v.9H5.9v-.9h1.4v-.6H4.6z");
+folder!(HOME, "home", BLUE, 0x6caee6, "M8 7l3.5 2.9H10.4v2.8H8.75v-1.8h-1.5v1.8H5.6V9.9H4.5z");
+folder!(APPS, "apps", BLUE, 0x6caee6, "M7.35 7.2h1.3l2.2 5.5H9.5l-.4-1.1H6.9l-.4 1.1H5.15zM8 8.7l-.65 1.8h1.3z");
+folder!(DESKTOP, "desktop", BLUE, 0x6caee6, "M4.6 7.3h6.8v3.9H8.7v.6h1.4v.9H5.9v-.9h1.4v-.6H4.6z");
 folder!(BOX, "box", 0xa07a45, 0xc9a26b, "M8 7l3.3 1.6v2.9L8 13l-3.3-1.5V8.6zM8 8.1l-1.7.8L8 9.7l1.7-.8z");
 folder!(SHELL, "shell", 0x199f43, 0x5ecc71, "M5.3 7.6L7.9 10l-2.6 2.4-.8-.85L6.15 10 4.5 8.45zM8.3 11.4h3.2v1.1H8.3z");
 folder!(

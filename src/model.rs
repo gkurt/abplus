@@ -1,15 +1,15 @@
-//! 3D models, drawn by SceneKit (`model.m`).
+//! 3D models. SceneKit draws them on macOS (`model/apple.rs` and `model.m`), and elsewhere they are drawn here (`model/drawn.rs`). Both have a
+//! `Scene` and a `View` with the same functions.
 //!
 //! The file is read by this same program in a process of its own, which may write one file and reach no network. Apple's
 //! importers can crash or hang on a damaged model, and then only that process ends.
 
 use std::any::Any;
 use std::cell::Cell;
-use std::ffi::{CStr, CString, OsString, c_char, c_void};
+use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -18,9 +18,9 @@ use rune::{El, Icon, Key, KeyEvent, NativeView, Tx, Waker, el};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use crate::State;
-use crate::core::{Bytes, Listing, MemberKind, unpack};
 use crate::pane::{Pane, PaneId};
-use crate::system::{NAME, c_path, holder};
+use crate::system::NAME;
+use crate::theme::{Paint, paint};
 use crate::view::{count, thousands};
 use crate::viewer::{Body, Make, Source, extension};
 use crate::web::Broken;
@@ -33,6 +33,16 @@ const PATIENCE: Duration = Duration::from_secs(90);
 
 pub fn shows(ext: &str) -> bool {
     matches!(ext, "stl" | "obj" | "ply" | "glb" | "gltf" | "3mf" | "usdz" | "usdc" | "usda" | "usd" | "dae" | "abc" | "scn")
+}
+
+/// Whether there is a reader for a type that `shows` names. The others need Apple's.
+pub fn reads(ext: &str) -> bool {
+    crate::system::IS_MACOS || matches!(ext, "stl" | "obj" | "ply" | "glb" | "gltf" | "3mf")
+}
+
+/// Whether models can be written as this type here.
+pub fn writes(id: &str) -> bool {
+    crate::system::IS_MACOS || !matches!(id, "usdz" | "dae")
 }
 
 /// What a file of this kind is called.
@@ -51,13 +61,6 @@ pub fn format(ext: &str) -> &'static str {
 }
 
 #[repr(C)]
-pub struct File {
-    name: *const c_char,
-    bytes: *const u8,
-    length: usize,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Facts {
     size: [f32; 3],
@@ -69,83 +72,28 @@ pub struct Facts {
 }
 
 #[cfg(target_os = "macos")]
-pub const WORKS: bool = true;
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn model_convert(path: *const c_char, extension: *const c_char, files: *const File, count: usize, out: *const c_char) -> *mut c_char;
-    fn model_write(from: *const c_char, kind: *const c_char, out: *const c_char) -> *mut c_char;
-    fn model_read(path: *const c_char) -> *mut c_void;
-    fn model_drop(scene: *mut c_void);
-    fn model_about(scene: *mut c_void, out: *mut Facts) -> *mut c_char;
-    fn model_new(holder: *mut c_void, scene: *mut c_void) -> *mut c_void;
-    fn model_stand(model: *mut c_void, third: bool, dark: bool);
-    fn model_show(model: *mut c_void, on: bool, dark: bool, ground: bool, edges: i32);
-    fn model_command(model: *mut c_void, key: c_char);
-    fn model_play(model: *mut c_void, clip: i32, play: bool);
-    fn model_close(model: *mut c_void);
-}
-
+mod apple;
+// macOS has it only for the tests, which compare it with SceneKit.
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod drawn;
 #[cfg(target_os = "linux")]
 #[path = "model/linux.rs"]
 pub mod native;
 #[cfg(windows)]
 #[path = "model/windows.rs"]
 pub mod native;
+#[cfg(target_os = "macos")]
+use apple::{Scene, View, convert, rewrite, sandboxed};
 #[cfg(not(target_os = "macos"))]
-pub use native::*;
+use drawn::{Scene, convert, rewrite, view::View};
+#[cfg(not(target_os = "macos"))]
+use native::sandboxed;
 
-unsafe extern "C" {
-    fn free(what: *mut c_void);
-}
-
-/// A text of model.m, which it gives away.
-fn taken(raw: *mut c_char) -> Option<String> {
-    if raw.is_null() {
-        return None;
-    }
-    // SAFETY: it ends with a zero, and is ours to free.
-    unsafe {
-        let text = CStr::from_ptr(raw).to_string_lossy().into_owned();
-        free(raw.cast());
-        Some(text)
-    }
-}
-
-/// Reads the model at `path` into a scene at `out`.
-fn convert(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
-    let mut parts: Vec<(CString, Vec<u8>)> = Vec::new();
-    if ext == "3mf" {
-        let bytes = Bytes::read(path).map_err(|e| e.to_string())?;
-        let list = Listing::read(&bytes)?;
-        let mut room = LARGEST;
-        let mut models: Vec<_> =
-            list.members.iter().filter(|m| m.kind == MemberKind::File && m.path.to_ascii_lowercase().ends_with(".model")).collect();
-        // The main one names the unit.
-        models.sort_by_key(|m| !m.path.ends_with("3dmodel.model"));
-        for m in models {
-            room = room.checked_sub(m.size).ok_or("it is too large")?;
-            let mut text = Vec::new();
-            unpack(&bytes, list.zip, m, &mut text)?;
-            parts.push((CString::new(&*m.path).unwrap_or_default(), text));
-        }
-    }
-    let files: Vec<File> = parts.iter().map(|(name, b)| File { name: name.as_ptr(), bytes: b.as_ptr(), length: b.len() }).collect();
-    let (path, ext, out) = (c_path(path)?, c_path(ext.as_ref())?, c_path(out)?);
-    // SAFETY: all of these outlive the call.
-    taken(unsafe { model_convert(path.as_ptr(), ext.as_ptr(), files.as_ptr(), files.len(), out.as_ptr()) }).map_or(Ok(()), Err)
-}
-
-/// Writes the model at `path` as `out`, whose ending says the type. The scene between them is beside `out`.
-fn rewrite(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
-    let scene = out.with_extension("scene");
-    convert(path, ext, &scene)?;
-    let (from, kind, to) = (c_path(&scene)?, c_path(out.extension().unwrap_or_default().as_ref())?, c_path(out)?);
-    // SAFETY: all of these outlive the call.
-    let done = taken(unsafe { model_write(from.as_ptr(), kind.as_ptr(), to.as_ptr()) }).map_or(Ok(()), Err);
-    let _ = fs::remove_file(scene);
-    done
-}
+#[cfg(target_os = "macos")]
+pub use apple::WORKS;
+#[cfg(not(target_os = "macos"))]
+pub use native::WORKS;
 
 /// Writes a model as another type, in a folder that holds nothing else.
 pub fn write(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
@@ -199,26 +147,6 @@ fn converted(path: &Path, ext: &str, out: &Path) -> Result<(), String> {
     run(path, ext, out, false)
 }
 
-/// This program in a sandbox, where it may write only the file `out`, or with `folder` what is in its folder, and reach no network.
-#[cfg(target_os = "macos")]
-fn sandboxed(me: &Path, out: &Path, folder: bool) -> std::process::Command {
-    let rules = "(version 1)(allow default)(deny network*)(deny file-write* (subpath \"/\"))(allow file-write* (literal (param \"OUT\")))\
-                 (allow file-write* (subpath (param \"FOLDER\")))(allow file-write* (subpath \"/dev\"))";
-    // Where macOS puts a USDZ together, whatever `TMPDIR` says.
-    let more = if folder {
-        "(allow file-write* (regex #\"^/private/var/folders/[^/]+/[^/]+/T/(TemporaryItems($|/NSIRD_)|abplus-[0-9]+-[0-9]+[.]usd))\"))"
-    } else {
-        ""
-    };
-    let mut param = OsString::from("OUT=");
-    param.push(out);
-    let mut around = OsString::from("FOLDER=");
-    around.push(if folder { out.parent().unwrap_or(out) } else { out });
-    let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
-    command.arg("-D").arg(param).arg("-D").arg(around).args(["-p", &format!("{rules}{more}")]).arg(me);
-    command
-}
-
 /// The process may write only the file `out`, or with `folder` what is in its folder.
 fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
@@ -253,21 +181,7 @@ fn run(path: &Path, ext: &str, out: &Path, folder: bool) -> Result<(), String> {
     Err(if why.is_empty() { format!("{NAME} stopped while reading it, so it may be damaged") } else { why })
 }
 
-/// A scene on its way from the worker that read it to the window.
-struct Scene(*mut c_void);
-
-// SAFETY: only one thread has it at a time.
-unsafe impl Send for Scene {}
-
-impl Drop for Scene {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { model_drop(self.0) };
-        }
-    }
-}
-
-struct About {
+pub struct About {
     facts: Facts,
     /// Empty when the file doesn't say.
     unit: String,
@@ -282,35 +196,30 @@ fn read(path: &Path, ext: &str) -> Result<(Scene, About), String> {
     }
     let out: PathBuf = env::temp_dir().join(format!("abplus-model-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let done = converted(path, ext, &out);
-    let scene = done.and_then(|()| {
-        let name = c_path(&out)?;
-        // SAFETY: the name outlives the call.
-        let scene = Scene(unsafe { model_read(name.as_ptr()) });
-        if scene.0.is_null() { Err("it is damaged".into()) } else { Ok(scene) }
-    });
+    let scene = done.and_then(|()| Scene::open(&out).ok_or("it is damaged".into()));
     let _ = fs::remove_file(&out);
     let scene = scene.map_err(|why| format!("This model can't be shown: {}", why.trim()))?;
-    let mut facts = Facts::default();
-    let text = taken(unsafe { model_about(scene.0, &mut facts) }).unwrap_or_default();
-    let mut lines = text.lines();
-    let unit = lines.next().unwrap_or_default().to_owned();
-    let upright = lines.next() != Some("0");
-    Ok((scene, About { facts, unit, upright, clips: lines.map(str::to_owned).collect() }))
+    let about = scene.about();
+    Ok((scene, about))
+}
+
+/// A picture of a model with `side` rows of `side` pixels.
+#[cfg(not(target_os = "macos"))]
+pub fn small(path: &Path, ext: &str, side: u32) -> Option<Vec<u8>> {
+    drawn::view::small(read(path, ext).ok()?.0, side)
 }
 
 pub fn prepare(source: Source) -> Result<Make, String> {
     let read = read(&source.path, &extension(&source.name));
-    Ok(Box::new(move |_: Waker| {
-        let (mut scene, about) = match read {
+    Ok(Box::new(move |waker: Waker| {
+        let (scene, about) = match read {
             Ok(r) => r,
             Err(why) => return Box::new(Broken { why }),
         };
         let slot = NativeView::new();
-        // SAFETY: the holder is a live view, and model.m takes the scene over.
-        let raw = holder(&slot).map_or(null_mut(), |h| unsafe { model_new(h, std::mem::replace(&mut scene.0, null_mut())) });
         let playing = about.facts.clips > 0;
         let model = Model {
-            raw,
+            view: View::new(&slot, scene, waker),
             slot,
             third: !about.upright,
             about,
@@ -321,6 +230,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             on_screen: true,
             stood: Cell::new(false),
             told: Cell::new(None),
+            seen: 0,
         };
         model.play();
         Box::new(model)
@@ -328,8 +238,8 @@ pub fn prepare(source: Source) -> Result<Make, String> {
 }
 
 struct Model {
-    /// Null without a window system, as in tests. Goes before the view it is in.
-    raw: *mut c_void,
+    /// `None` without a window system, as in tests on macOS. Goes before the slot that it is in.
+    view: Option<View>,
     slot: NativeView,
     about: About,
     /// The file has its third axis up, not its second.
@@ -341,16 +251,16 @@ struct Model {
     playing: bool,
     on_screen: bool,
     stood: Cell<bool>,
-    /// What `model_show` was last told.
-    told: Cell<Option<(bool, bool, bool, i32)>>,
+    /// What `View::show` was last told.
+    told: Cell<Option<(bool, Paint, bool, i32)>>,
+    /// How many pictures of it there were when the panel was last drawn.
+    seen: u64,
 }
 
-impl Drop for Model {
-    fn drop(&mut self) {
-        if !self.raw.is_null() {
-            unsafe { model_close(self.raw) };
-        }
-    }
+/// The model of a panel.
+#[cfg(not(target_os = "macos"))]
+pub fn view_of(s: &State, id: PaneId) -> Option<&View> {
+    s.body::<Model>(id).and_then(|m| m.view.as_ref())
 }
 
 fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Model)) {
@@ -360,30 +270,27 @@ fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Model)) {
 }
 
 impl Model {
-    // SAFETY, for all below: `raw` is alive until `drop`.
     fn command(&self, key: char) {
-        if !self.raw.is_null() {
-            unsafe { model_command(self.raw, key as c_char) };
+        if let Some(v) = &self.view {
+            v.command(key);
         }
     }
 
     fn play(&self) {
-        if !self.raw.is_null() && self.about.facts.clips > 0 {
-            unsafe { model_play(self.raw, self.clip as i32, self.playing && self.on_screen) };
+        if let Some(v) = self.view.as_ref().filter(|_| self.about.facts.clips > 0) {
+            v.play(self.clip as i32, self.playing && self.on_screen);
         }
     }
 
-    fn tell(&self, dark: bool) {
-        if self.raw.is_null() {
-            return;
-        }
+    fn tell(&self, paint: Paint) {
+        let Some(v) = &self.view else { return };
         if !self.stood.replace(true) {
-            unsafe { model_stand(self.raw, self.third, dark) };
+            v.stand(self.third, paint.dark);
             self.told.set(None);
         }
-        let now = (self.on_screen, dark, self.ground, self.edges);
+        let now = (self.on_screen, paint, self.ground, self.edges);
         if self.told.replace(Some(now)) != Some(now) {
-            unsafe { model_show(self.raw, now.0, now.1, now.2, now.3) };
+            v.show(now.0, now.1, now.2, now.3);
         }
     }
 
@@ -409,14 +316,10 @@ impl Model {
 impl Body for Model {
     fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
-        self.tell(k.dark);
-        el().key("model")
-            .label("3D model")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .fill(k.c.bg_deep)
-            .native_view_under(&self.slot)
+        self.tell(paint(k));
+        let page = el().key("model").label("3D model").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_deep);
+        let page = if let Some(v) = &self.view { v.under(page, &self.slot, id, k) } else { page };
+        page
             // A click in it doesn't reach the panel.
             .on_focus_change(move |s: &mut State, on, tx: &mut Tx| {
                 if on {
@@ -555,6 +458,19 @@ impl Body for Model {
         true
     }
 
+    fn poll(&mut self) -> bool {
+        let Some(v) = &self.view else { return false };
+        if crate::pdf::is_headless() {
+            v.wait();
+        }
+        let news = v.news();
+        std::mem::replace(&mut self.seen, news) != news
+    }
+
+    fn frame(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.view.as_ref().is_some_and(|v| v.frame(now, tx))
+    }
+
     fn resume(&mut self, old: &mut dyn Any) {
         let Some(old) = old.downcast_mut::<Model>() else { return };
         (self.third, self.edges, self.ground) = (old.third, old.edges, old.ground);
@@ -565,8 +481,8 @@ impl Body for Model {
     fn shown(&mut self, on: bool) {
         self.on_screen = on;
         self.play();
-        if let Some((_, dark, ..)) = self.told.get() {
-            self.tell(dark);
+        if let Some((_, paint, ..)) = self.told.get() {
+            self.tell(paint);
         }
     }
 }
@@ -623,7 +539,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: 3D models")]
     fn models_have_their_shapes() {
         for (name, triangles, size, unit, upright) in [
             ("cube.stl", 12, [20.0, 20.0, 20.0], "", false),
@@ -644,7 +559,6 @@ mod tests {
 
     /// Only our own readers. Apple's may crash, which is why they run elsewhere.
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: 3D models")]
     fn damaged_models_end_in_a_message() {
         let dir = env::temp_dir().join(format!("abplus-models-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();

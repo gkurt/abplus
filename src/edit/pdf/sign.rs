@@ -8,7 +8,7 @@ use std::thread;
 use rune::{Drag, El, FileDialogOptions, Phase, Pixels, Shape, SurfaceFit, Tx, el, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit};
 
-use super::marks::Point;
+use super::marks::{Point, SIGNATURE};
 use super::pages::Picture;
 use super::{Editor, Tool, on, with};
 use crate::State;
@@ -167,8 +167,8 @@ impl Editor {
         self.said = None;
         let Some(picture) = self.signature.take() else { return };
         let area = self.draft.signature_area(page, at, picture.size);
-        self.change(|d| d.add_picture(page, area, &picture, "Signature"));
-        self.picked = self.draft.marks(page).last().map(|m| (page, m.index));
+        self.change(|d| d.add_picture(page, area, &picture, SIGNATURE));
+        self.pick_last(page);
     }
 
     pub fn sign_dialog(&self, id: PaneId, k: &Kit, layer: &mut Vec<El>) {

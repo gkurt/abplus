@@ -59,29 +59,37 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
+- `src/edit/tools.rs`: the bar of tools that the editors of pictures and PDFs share, with its keys, colours, sizes and `tools/icons.rs`.
 - `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
   `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what
   shows, `work.rs` draws pages on a thread, and `make.rs` makes PDFs from others and from pictures outside macOS.
 - `src/pdf.rs`: showing PDFs. `src/pdf/apple.rs` has them in PDFKit's view, and `src/pdf/drawn.rs` draws them elsewhere with the crate `hayro`: `doc.rs` opens
   a file, `guard.rs` finds what would take too much memory, `words.rs` reads text and links, `draw.rs` makes pixels, `work.rs` has the threads and
   `view.rs` what the panel shows. Both have `make.rs` for conversions and searching.
+- `src/model.rs`: showing 3D models. `src/model/apple.rs` has them in SceneKit (`model.m`), and `src/model/drawn.rs` draws them elsewhere:
+  `read.rs` and `read/` have a reader for each type, `scene.rs` is what they make and how one process hands it to the other, `draw.rs` and
+  `draw.wgsl` make pictures of it, `view.rs` is what the panel shows, and `write.rs` writes other types.
+- `src/font.rs`: showing fonts. `src/font/apple.rs` uses CoreText (`font.m`), and `src/font/drawn.rs` is for elsewhere: `file.rs` reads what is
+  in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
-  `DRAWZEE` names. Commit both. Cargo doesn't need Bun.
+  `DRAWZEE` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawzee.
 - `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
   colour profiles, `film.rs` tracks and tags, `document.rs` documents and fonts, `program.rs` Mach-O, ELF and PE, `sums.rs` checksums, and
   `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
+- `src/palette.rs`: the command menu: commands, files after a `-`, and help after a `?`. What was run is in `commands.txt` beside the settings, by name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
-- `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
+- `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: finds files by their names.
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
   `src/folder_icons.rs` has the icons of folders, `src/crumbs.rs` draws every path, and `src/checkouts.rs` lists the Git repositories.
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files: from macOS, or from the cache that
-  Linux desktops share, and `thumbs/ours.rs` makes those of pictures.
+  Linux desktops share, and `thumbs/ours.rs` makes those of pictures, fonts and models.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/picker.rs`: a window that chooses a file for a dialog of another app, its strip and its settings. `src/picker.m` finds the dialogs and
   puts paths in them, through macOS's Accessibility functions.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
+- `src/theme.rs`: the themes as data, and all colours that follow from one. `src/theme/view.rs` is their choice in the settings.
 - `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
 - `src/system/freedesktop.rs`: the types of files, the apps and the default apps of a Linux desktop.
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
@@ -96,6 +104,12 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `finder/`: the extension for Finder's right-click menu, which hands files to the app. `src/menubar.rs`: the icon in the menu bar.
 - `src/*.m`: Objective-C for what only macOS's own frameworks can do.
 - `samples/`: a small file for each format. Tests read them, so don't reformat them.
+- `src/demo.rs`: the demo mode (`ABP_DEMO`), which `demo/open.sh` sets. Whatever shows something of the computer or its account, such as
+  installed apps, asks it first.
+- `demo/`: makes the home folder of an invented person, for videos and tests by hand. `demo/README.md` has its story. `maker/world.py` holds the people and
+  invoices, `maker/notes.py` the texts, `maker/repos.py` the repositories, and `maker/build.py` starts everything. Nothing in it may be about a
+  real person, and nobody's pictures, fonts or music may go in. Dates are written `{{2026-11-12}}`, so that `--today` can move them. After a change run
+  `demo/make.sh`, `demo/check.sh` and `shellcheck demo/*.sh`. For a new format add a file where Maya would have one.
 
 ## Architecture
 
@@ -142,11 +156,18 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   `edit/picture.m`. It talks to the app with requests to `abplus-edit://picture/app/…`, which `Inbox::hear` checks.
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
+- Pictures and PDFs are to feel like one editor. A tool that both have goes in `TOOLS` of `tools.rs`, and one that only one of them has in
+  `Marks::own` of its editor. The editor of PDFs follows what drawzee does: a tool stays in use, a new shape is selected, a press beside
+  text only ends it, sizes are thousandths of the width, and a run of changes to one mark is one step to undo.
+- The page of the picture editor has no bar. It says what is in use with `bar/…` and `crop/…`, and the app calls `ab.tool`, `ab.color`,
+  `ab.size` and `ab.act`. Its bar over a selection stays in the page, because on Linux nothing of Rune can be above a page.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
 - The PDF editor writes with Rust of our own, and a view of pages only shows the result. The editor asks the
   `View` of either system only for places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
 - A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and `Read` read
   the new bytes before they replace the file. A file that `file.rs` can't read exactly is refused, never repaired.
+- `Look` in `marks.rs` is all that a mark is made of. `look_of` gives none for a mark with something that `drawn` can't draw, and then it
+  can only be moved, copied and removed. When `drawn` learns something, `look_of` has to let it through, and the tests list what it refuses.
 - Every mark and field gets an appearance, or other programs show nothing. PDFKit draws notes at 24 points whatever their size, and draws
   fields in its own way, so check a change to `forms.rs` in Chrome too.
 - A `PDFView` has no size when it is made, so `pdf_return` waits for one before it goes to a place.
@@ -187,7 +208,6 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   and remembers the answer in `trusted.txt` beside the settings. A new `Op` that can run a hook names it in `Op::hooks`.
 - An operation that depends on what the person saw, such as dropping `stash@{0}`, checks the hash first.
 - A viewer with workers of its own waits for them in `poll` in headless runs. `Body::busy` is for viewers that wait for `State`.
-- Selectable text needs `.selection_color(selection())`, because Rune's own colour can't be seen on a light page.
 - Workers wake the app through its `AppHandle`, not a window's waker, because the first window can close before the others.
 - The tabs are in the titlebar, so every window needs `.titlebar(…)`. Without it macOS moves the window from a press on a tab.
 - macOS reports where a dragged window is only about every 0.1 seconds. Rune takes that for a refusal and moves the window too, which
@@ -252,7 +272,16 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - `office/plain.rs` reads RTF, DOC and ODT to a `Paper`, and `write.rs` writes that. `samples/old.doc` and `old.odt` were made by LibreOffice.
   To check what is written, open it in LibreOffice and compare the text with `textutil -convert txt`.
 - After a file is changed on the Mac, the container can see it cut short or not at all for a while. `docker restart` helps.
-- A model has to be read in a sandbox. `sandboxed` in `model/linux.rs` and `model/windows.rs` doesn't make one yet, and has to before `WORKS` is true.
+- `model/linux.rs` shuts in the process that reads a model. Landlock keeps it from files, except those beside a glTF or OBJ file for reading, and seccomp
+  has a list of the few calls that it may make. Both must hold, or nothing is read. What the process does before `shut_in` must not depend on what is in the
+  model, and a new call that reading needs goes in the list. `a_reader_reaches_nothing_else` tries what must fail. Windows has no such thing yet, so
+  `WORKS` is false there.
+- What the process hands back is untrusted too. `Scene::read` checks every number and place in it before anything is drawn.
+- A model is drawn on a thread with a device of the graphics card of its own, and read back as pixels, so a large one never holds up the window. While it
+  turns, a large shape has fewer triangles and the picture is made smaller until it is quick enough, and a full one follows. This works without a window, so small pictures and tests use it too.
+- The drawn models and fonts also run in the tests on macOS. `ABP_TRY=list ABP_OUT=folder cargo test --release -- --ignored --nocapture model::drawn::tests::try_files`
+  draws a list of models into a folder and says how long that takes.
+- The letters in the font viewer are drawn by Rune from the file itself (`El::glyph_run`), after `layout.rs` has placed them.
 - `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
   Without `LIB`, a check for Windows leaves the core out with a warning.
 - SQLite files are written by the system's library on macOS, by one that Cargo compiles on Linux, and by `winsqlite3.dll` on Windows.
@@ -287,6 +316,21 @@ Updates use `rune-update`, but not its `UpdaterService`, which downloads before 
 - The new version runs with `--stage-warm` before it is installed and with `--apply-update` to take the old one's place. `help_if_asked`
   handles both and has to stay before anything else that starts the app.
 - After a change here or in how AB+ starts and quits, run `release/try.py`, whose first lines say how.
+
+## Colours
+
+Nothing outside `src/theme.rs` names a colour for one theme, or asks which theme it is.
+
+- Take surfaces, text, lines and buttons from the kit (`k.c.text_muted`). Take what has a meaning from `theme::hues(k)`: `red` for deleted and
+  failed, `green` for added, `amber` for changed, `mark` behind what was found. `k.dark` is only for strengths, such as an `alpha`.
+- Rune's views of code don't know our colours: give `CodeEditor` and `DiffView` `.syntax_theme(theme::syntax(k))`, and `Markdown`
+  `.style(theme::markdown(k))`. Selectable text needs `.selection_color(view::selection())`.
+- A page that we write uses CSS variables, and gets them with the script `theme::dress_page(k)`. Views that macOS draws get
+  `theme::paint(k)`. Both are told again when `hues(k).theme` or the `Paint` is another one, not when `k.dark` is.
+- White is for what is a sheet of paper: PDFs, slides, documents, a signature. What belongs to a file keeps its colours.
+- A colour with a new meaning is a field of `Hues`, with its values for the light and the dark theme in `derive`. The tests hold every theme to
+  the contrast of its text, and added and deleted apart for people who don't see red and green.
+- Don't show a meaning by colour alone: a sign, a letter or a word goes with it.
 
 ## Testing on someone's Mac
 

@@ -32,9 +32,12 @@ tar xf abplus-0.1.0-linux-x86_64.tar.gz && abplus-0.1.0-linux-x86_64/install.sh 
 On other distributions AB+ needs Vulkan with a driver (Mesa has one that works without a graphics card), `libxkbcommon`, for X11 also
 `libxkbcommon-x11`, and `xdg-utils` and `shared-mime-info`. The window for picking files comes from `xdg-desktop-portal`, which desktops have.
 
-Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
-bytes, with a note that says so: 3D models and fonts. Conversions that go through them are missing too. The rest is there, with these differences:
+Nearly everything is there on Linux and Windows too, with these differences:
 
+- **3D models** open on Linux as glTF, STL, OBJ, PLY and 3MF, drawn by AB+ itself. USD, Collada, Alembic and SceneKit files need macOS, and
+  open as text, as the files in them or as bytes, with a note that says so. A model is read only where the process that reads it can be shut in,
+  which takes Linux 5.13 or newer with Landlock turned on. Elsewhere a message says that. They don't open on Windows.
+- **Fonts** are read and drawn by AB+ itself.
 - **PDFs** are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some
   of a page can't be drawn, such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much
   memory, has a message in its place. PDFs with a password don't open, and the text in scanned pages can't be recognized.
@@ -100,7 +103,7 @@ windows/package.sh        # the same as a ZIP file, in dist/
 | Notebook | Jupyter (`.ipynb`) |
 | Book | EPUB, unless it is protected |
 | 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
-| Font | TrueType, OpenType, collections of them, and WOFF |
+| Font | TrueType, OpenType, collections of them, WOFF and WOFF2 |
 | Slides | PowerPoint (`.pptx`, `.ppsx`, `.potx`, and `.ppt` from PowerPoint 97 on) and OpenDocument presentations (`.odp`) |
 | The preview in the file | Pages, Numbers and Keynote (`.pages`, `.numbers`, `.key`) |
 | Document | Word (`.docx`, `.dotx`), and more simply `.doc`, RTF and OpenDocument text (`.odt`) |
@@ -252,19 +255,36 @@ looking. Nothing moves when you do: text, code, PDFs and bytes look the same in 
 Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
 file and its permissions stay, too. Tables can have up to 200 MB.
 
-**Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can be drawn on, cropped, rotated, flipped and resized. The tools are those of
-[drawzee](https://github.com/gkurt/drawzee): pens, a highlighter, arrows, shapes, text, counters, stamps, blur, a spotlight, a magnifier,
-other pictures and an eraser. Hold a button with a corner mark for the tools behind it. What is drawn can be moved and changed until the
-picture is rotated, flipped or resized, which makes it part of the picture. Undo brings it back.
+**Pictures and PDFs** are marked with the same bar of tools. Its left part is the same for both: the tools, the colours and the size of lines
+and text. What only one of them has comes after it. In a narrow panel the rest is behind a button.
 
 | Keys | |
 | --- | --- |
-| V, P, H, A, R, O, T, M, E | Select, pen, highlighter, arrow, rectangle, ellipse, text, blur, eraser. Tooltips show the others |
+| V | Select. Drag a mark to move it, its handles to change it, and double-click text to write in it |
+| P, H | Pen, highlighter |
+| Shift-A, A, R, O | Line, arrow, rectangle, ellipse. Shift keeps them straight, square or round |
+| T, K | Text, a picture from a file |
+| D | Delete marks: click them, or drag across them |
+| 1 to 7, `[` and `]` | The colours, a smaller and a larger size |
+| The arrows, with Shift for more | Move the selected mark |
+| Return, Cmd-D, Backspace | Edit, duplicate, delete the selected mark |
+| Esc | Back to selecting |
+
+A colour or a size goes to the selected mark, or else to the next one. The size of a line is in thousandths of the width of the picture or
+page, so 4 looks the same on a photo and on a letter.
+
+**Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can also be cropped, rotated, flipped and resized. The tools are those of
+[drawzee](https://github.com/gkurt/drawzee). What is drawn can be changed until the picture is rotated, flipped or resized, which makes it part
+of the picture. Undo brings it back.
+
+| Keys | |
+| --- | --- |
+| B, Shift-T, C, Shift-C | Brush, callout, counter, stamp |
+| M, Shift-R, Shift-K, E | Blur, spotlight, magnifier, eraser |
 | X, then Return or Esc | Crop, or not |
 | Cmd-L, Cmd-R | Rotate left or right |
 | Shift-H, Shift-V | Flip horizontally or vertically |
 | I | Resize |
-| 1 to 7, `[` and `]` | The colours, a smaller and a larger line |
 | Pinch, or Cmd with the wheel; Cmd-plus and Cmd-minus | Zoom |
 | 0, Cmd-0 | The whole picture, its actual size |
 | Two fingers, the wheel, or Space and a drag | Move the view |
@@ -275,17 +295,19 @@ only rotated or flipped, which changes no pixels. WebP is written without loss, 
 colours. Drawing on a photo leaves out its HDR and depth data. Pictures of up to 64 megapixels can be edited. Animations, files with
 many pages, RAW, Photoshop, AVIF, CMYK and HDR pictures can't, but a copy as PNG can.
 
-**PDFs** can get marks, new text on their pages, and a picture of a signature. Their forms can be filled in and their pages arranged.
+**PDFs** can also get marks on their text, notes, and a picture of a signature. Their forms can be filled in and their pages arranged.
 
 | Keys | |
 | --- | --- |
-| V | Select text, marks and form fields. Drag a mark to move it, and press Backspace to remove it |
-| H, U, S | Highlight, underline or strike out text |
-| N, T | A note, or text on the page |
-| P, R, A | Draw by hand, a rectangle, an arrow |
+| V | Also selects text and fills in form fields |
+| L, U, S | Highlight, underline or strike out text. H does the first with text that is selected |
+| N | A note |
 | G | Place a signature |
 
-The button at the left shows the pages. Drag them to another place, or duplicate, rotate and delete them. Drop PDFs or pictures between
+Marks are annotations, which other programs show and can change. Those that another program made can be moved and removed. They can get another
+size and colour when AB+ can draw all of them, but not with dashes, clouds or other ends of lines, for example.
+
+"Show the pages" opens a list of the pages. Drag them to another place, or duplicate, rotate and delete them. Drop PDFs or pictures between
 them to insert these. "Extract" puts the chosen pages into a new PDF beside the file, and "Split" makes a new PDF of each part.
 
 A signature is drawn or taken from a picture. It is a picture on the page, not a digital signature with a certificate. It is kept, in
@@ -544,11 +566,17 @@ same way. A tab dropped on the desktop, or where files are not accepted, opens i
 The buttons at the right of the tabs are for the file in the selected panel: save, edit, convert, open in another app, maximize (M or Shift-Cmd-M)
 and full screen (F or Shift-Cmd-F). F and M work while no text is being edited and the side panel is not in use. In the player, M mutes the sound. Escape goes back.
 
-F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file.
+F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file. The commands used last
+come first. What is typed first says what it finds:
 
-Tabs, splits and windows are restored at the next start, unless this is turned off in Settings. Cmd-P finds a file in the side panel's
-folder by a few letters of its name or path, and lists recent files first. Build output such as
-`node_modules` is left out.
+| Typed | Finds |
+|---|---|
+| Words | Commands. Under them, the menu offers to look for files or text with these words |
+| `-` and words | Files in the side panel's folder, by letters of their name or path, recent files first. Cmd-P opens the menu like this. `- ~/` and a whole path opens any file |
+| `?` | Help |
+
+Tabs, splits and windows are restored at the next start, unless this is turned off in Settings. The search for
+files leaves out build output such as `node_modules`.
 
 When a file changes on disk, it is reloaded with the same search, order, folds and position. A log that is scrolled to its end stays at
 the end. Playing media are not reloaded.
@@ -562,8 +590,8 @@ there. Files and folders have the same path above them. The arrow before a path 
 Click a folder to expand or collapse it in the tree. Double-click it to show its contents as a grid on the right. A single click does that, too,
 when no file or folder is open. A click on the vertical line beside the contents of a folder collapses it. In the grid, a click selects and a double click opens the file or folder in the same panel. The back button or the
 path returns to the folder. Option-double-click opens a new tab. The arrow keys, Return and Cmd-Up work, too. In the tree, the up and
-down keys also show the selected file in the panel, and typing goes to the name that starts with those letters, which show at the top while you
-type. The list of repositories has the same keys. Pictures, films, PDFs and
+down keys also show the selected file in the panel, and typing goes to the name that starts with those letters. They show at the top, with how many names have them. The same letter again goes to
+the next one. The list of repositories has the same keys. Pictures, films, PDFs and
 documents have previews.
 
 Drop a folder on the tree to show it there.
@@ -597,7 +625,7 @@ show its files. The number beside a name is the count of its other worktrees, an
 list is opened, and the results are saved. Desktop, Documents, Downloads, Movies, Music and Pictures are left out unless AB+ has full access.
 
 Cmd-B hides the panel and Cmd-Shift-O opens a folder. The buttons at the top open the settings and switch between
-the light and dark theme (Shift-Cmd-L).
+the light and the dark [theme](#themes) (Shift-Cmd-L).
 
 ## Open in
 
@@ -616,6 +644,30 @@ for each folder. Choose Full Disk Access there, press + under the list and pick 
 `ABP_SIGN="Apple Development" ./bundle.sh`.
 
 Settings are kept in `~/Library/Application Support/AB+/settings.txt`.
+
+### Themes
+
+| Theme | |
+|---|---|
+| System | Light or dark, as the system is |
+| Light, Dark | Grey, with blue |
+| Blood | Dark: arterial red on almost black |
+| Plasma | Light: the straw yellow of plasma |
+| Serum | Light: pale and clinical, with teal |
+| Drug | Dark: neon pink and cyan on violet |
+| Virus | Dark: toxic green, with magenta |
+| Vein | Dark: blue |
+| Marrow | Dark: bone on warm brown |
+| Platelet | Light: the violet of a stain |
+| Donor | Light: red on white |
+
+Choose one in Settings, or type "theme" in the command menu (F1). It applies to all windows at once. With System, Settings also asks which theme
+to show while the system is light and which while it is dark. The button in the side panel and Shift-Cmd-L switch between the light and the
+dark theme that were used last.
+
+Themes colour the app, code, Markdown, notebooks and the text of books. Web pages, PDFs, pictures, slides and documents keep their own colours.
+Previews in Finder are light or dark, as the system is. From Blood to Donor, deleted lines are orange-red and added ones teal, which also differ
+for people who don't see red and green apart.
 
 ## Updates
 
@@ -643,7 +695,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
   `window.rs` and `tabs.rs` are windows and tabs, `pane.rs` is one open file, and `viewer.rs` says which viewers suit it.
   `archive.rs`, `code.rs`, `data.rs`, `logs.rs`, `picture.rs`, `pdf.rs`, `web.rs`, `office.rs`, `media.rs` and `repo.rs` are the
   viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs`, `files.rs` and `checkouts.rs` are the side
-  panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
+  panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", `theme.rs` has the themes, and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `src/system.rs` and `src/system/` hold what differs between systems, and `linux.rs` and `windows.rs` in the folder of a viewer are its side of them.
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
@@ -668,6 +720,19 @@ The `tooling` feature turns on Rune's headless flags:
 ```sh
 cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
 ```
+
+## Demo folder
+
+For screenshots, videos and tests by hand there is the home folder of an invented person, with a file of nearly every format, repositories, a large log and
+a story that they all tell. Nothing in it is personal or downloaded.
+
+```sh
+demo/make.sh      # writes it, in some minutes, to /Users/Shared/AB+ Demo/maya
+demo/check.sh     # looks in all of it for your name, real addresses and keys
+demo/open.sh      # starts AB+ in it
+```
+
+[demo/README.md](demo/README.md) has the story, a map and a list of scenes to record.
 
 ## Signed builds on GitHub
 
@@ -698,4 +763,5 @@ The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), und
 licence, and those of the libraries and the font that come with it.
 
 On Linux and Windows, [hayro](https://github.com/LaurenzV/hayro) draws PDFs, under the MIT License or the Apache License 2.0. The fonts in it, for PDFs
-without their own, are those of PDFium, under the BSD License.
+without their own, are those of PDFium, under the BSD License. The names of characters come from Unicode through
+[unicode_names2](https://github.com/progval/unicode_names2), under the MIT License or the Apache License 2.0, and the Unicode License.

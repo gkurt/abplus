@@ -104,7 +104,7 @@ pub fn strip(s: &State, w: WinId, k: &Kit) -> Option<El> {
             .px(12.0)
             .pt(10.0)
             .scrolls()
-            .child(col().w_full().max_w(720.0).child(Markdown::new(n).selectable(true).build(k)))
+            .child(col().w_full().max_w(720.0).child(Markdown::new(n).style(crate::theme::markdown(k)).selectable(true).build(k)))
     });
     let edge = el().w_full().h(1.0).shrink_by(0.0).fill(k.c.border_base);
     Some(col().key("update").w_full().shrink_by(0.0).fill(k.c.bg_base).child(edge).children(notes).child(line))

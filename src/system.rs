@@ -3,13 +3,19 @@
 //! What only macOS's frameworks can do is declared where it is used. For the other systems a file named `other.rs` beside
 //! it has functions of the same names.
 
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
+#[cfg(target_os = "macos")]
+use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use rune::{FileDialogError, NativeView};
+use rune::FileDialogError;
+#[cfg(target_os = "macos")]
+use rune::{
+    NativeView,
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+};
 
 #[cfg(target_os = "linux")]
 pub mod freedesktop;
@@ -52,17 +58,13 @@ pub fn c_path(path: &Path) -> Result<CString, String> {
     CString::new(bytes).map_err(|e| e.to_string())
 }
 
-/// The container that a viewer of the system's own goes in: an `NSView`, a window of X11 or a surface of Wayland, or an
-/// `HWND`. `None` without a window system, as in tests. Linux has none either until the slot has been drawn once.
+/// The `NSView` that a viewer of macOS's own goes in. `None` without a window system, as in tests.
+#[cfg(target_os = "macos")]
 pub fn holder(slot: &NativeView) -> Option<*mut c_void> {
-    Some(match slot.window_handle().ok()?.as_raw() {
-        RawWindowHandle::AppKit(h) => h.ns_view.as_ptr(),
-        RawWindowHandle::Win32(h) => h.hwnd.get() as *mut c_void,
-        RawWindowHandle::Wayland(h) => h.surface.as_ptr(),
-        RawWindowHandle::Xlib(h) => h.window as usize as *mut c_void,
-        RawWindowHandle::Xcb(h) => h.window.get() as usize as *mut c_void,
-        _ => return None,
-    })
+    match slot.window_handle().ok()?.as_raw() {
+        RawWindowHandle::AppKit(h) => Some(h.ns_view.as_ptr()),
+        _ => None,
+    }
 }
 
 /// A text that is made as C does, for a caller that frees it.

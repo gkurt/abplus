@@ -2,6 +2,7 @@
 // here runs on the main thread.
 #import <AppKit/AppKit.h>
 #import <PDFKit/PDFKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 typedef void (*Wake)(void *);
 
@@ -20,10 +21,51 @@ typedef struct {
     double x, y, zoom;
 } PdfSpot;
 
+/// No side of a mark's layer gets more pixels than this.
+static const CGFloat SHARPEST = 4096;
+
+/// PDFKit draws the annotations of a page in layers of their own, always for a page at its natural size, so they get coarse when it is
+/// larger. This gives those layers as many pixels as the page has.
+static void sharpen(CALayer *layer, CGFloat scale) {
+    if ([NSStringFromClass(layer.class) containsString:@"Annotation"]) {
+        CGFloat side = MAX(layer.bounds.size.width, layer.bounds.size.height);
+        CGFloat to = MAX(1, MIN(scale, SHARPEST / MAX(side, 1)));
+        if (fabs(layer.contentsScale - to) > 0.01) {
+            layer.contentsScale = to;
+            [layer setNeedsDisplay];
+        }
+    }
+    for (CALayer *one in layer.sublayers) sharpen(one, scale);
+}
+
 @interface AbPdfView : PDFView
+- (void)sharpenSoon;
 @end
 
 @implementation AbPdfView
+- (void)sharpenMarks {
+    if (self.layer && self.window) sharpen(self.layer, self.scaleFactor * self.window.backingScaleFactor);
+}
+
+/// PDFKit makes the layers a little after a page comes into view, so this looks twice.
+- (void)sharpenSoon {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(sharpenMarks) object:nil];
+    for (NSNumber *after in @[ @0, @0.3 ])
+        [self performSelector:@selector(sharpenMarks) withObject:nil afterDelay:after.doubleValue inModes:@[ NSRunLoopCommonModes ]];
+}
+
+// Called on any thread, for each part of a page.
+- (void)drawPage:(PDFPage *)page toContext:(CGContextRef)context {
+    [super drawPage:page toContext:context];
+    __weak AbPdfView *me = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [me sharpenSoon]; });
+}
+
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self sharpenSoon];
+}
+
 // Files dragged from Finder are for the panels under this view.
 - (void)registerForDraggedTypes:(NSArray *)types {
 }
@@ -93,10 +135,12 @@ static NSScrollView *scroller(PDFView *view) { return view.documentView.enclosin
 }
 
 - (void)moved {
+    [view sharpenSoon];
     if (follows) [self changed];
 }
 
 - (void)changed {
+    [view sharpenSoon];
     if (wake) wake(context);
 }
 
@@ -182,10 +226,12 @@ void *pdf_new(void *holder, void *document, Wake wake, void *context) {
     }
 }
 
-void pdf_shown(void *pdf, bool on, bool dark) {
+/// `back` is a colour as `0xRRGGBB`, or 0 for the usual one.
+void pdf_shown(void *pdf, bool on, bool dark, uint32_t back) {
     AbPdf *p = (__bridge AbPdf *)pdf;
     p->view.hidden = !on;
-    p->view.backgroundColor = [NSColor colorWithWhite:dark ? 0.09 : 0.91 alpha:1];
+    p->view.backgroundColor = back ? [NSColor colorWithSRGBRed:(back >> 16) / 255.0 green:(back >> 8 & 255) / 255.0 blue:(back & 255) / 255.0 alpha:1]
+                                   : [NSColor colorWithWhite:dark ? 0.09 : 0.91 alpha:1];
 }
 
 /// `+` and `-` zoom, `0` fits the width. The other keys scroll: `u` and `d` a page, `k` and `j` a line, `h` and `e` to the
@@ -262,6 +308,7 @@ void pdf_mark(void *pdf, int number, const double *places, size_t count) {
         [page addAnnotation:mark];
         [p->marks addObject:mark];
     }
+    [p->view sharpenSoon];
 }
 
 void pdf_state(void *pdf, PdfState *out) {

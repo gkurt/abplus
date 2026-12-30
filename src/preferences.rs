@@ -2,16 +2,16 @@
 
 use rune::tok::type_;
 use rune::{El, col, el, icon as glyph, row, text};
-use rune_kit::{Button, Kit, SegmentedControl, Switch};
+use rune_kit::{Button, Kit, Switch};
 
 use std::path::PathBuf;
 
 use crate::keys::in_words;
-use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
+use crate::settings::{self, GROUPS, Group, all_extensions};
 use crate::system::{IS_MACOS, open_address};
 use crate::view::{Fades, notice};
 use crate::window::WinId;
-use crate::{State, access, openin, picker, update};
+use crate::{State, access, demo, openin, picker, theme, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -22,10 +22,10 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .gap(28.0)
         .child(looks(s, k))
         .child(if IS_MACOS { mac(s, k) } else { tray(s, k) })
-        .children(picker::WORKS.then(|| picker::section(s, w, k)))
+        .children((picker::WORKS && !demo::is_on()).then(|| picker::section(s, w, k)))
         .child(update::view::section(s, w, k))
-        .children(IS_MACOS.then(|| file_access(s, w, k)))
-        .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
+        .children((IS_MACOS && !demo::is_on()).then(|| file_access(s, w, k)))
+        .children((settings::SETS_DEFAULTS && !demo::is_on()).then(|| defaults(s, k)))
         .children(settings::DEFAULTS_PAGE.map(|page| defaults_page(w, page, k)))
         .child(tips(k));
     col().key("settings-page").w_full().grow(1.0).min_h(0.0).scrolls().child(col().w_full().items_center().child(page))
@@ -292,25 +292,12 @@ fn file_access(s: &State, w: WinId, k: &Kit) -> El {
 }
 
 fn looks(s: &State, k: &Kit) -> El {
-    const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-    let picked = THEMES.iter().position(|t| *t == s.settings.theme);
     col()
         .key("looks")
         .w_full()
         .gap(12.0)
         .child(heading("Appearance and files", k))
-        .child(
-            row().w_full().center_y().child(text("Theme").font(k.ty.text_small).color(k.c.text_base).grow(1.0)).child(
-                SegmentedControl::new(&["System".to_owned(), "Light".to_owned(), "Dark".to_owned()], picked)
-                    .label("Theme")
-                    .fit()
-                    .on_pick(|s: &mut State, i, _| {
-                        s.settings.theme = THEMES[i];
-                        s.save_settings();
-                    })
-                    .build(k),
-            ),
-        )
+        .child(theme::view::choice(s, k))
         .child(
             Switch::new(s.settings.hidden)
                 .key("hidden")

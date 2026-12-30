@@ -15,7 +15,7 @@ use crate::viewer::extension;
 /// Longer code gets no colours.
 const MOST_COLOURED: usize = 1 << 20;
 
-const KINDS: [Syntax; 17] = [
+pub const KINDS: [Syntax; 17] = [
     Syntax::Keyword,
     Syntax::String,
     Syntax::Number,
@@ -54,30 +54,23 @@ fn class(kind: Syntax) -> usize {
     kind as usize
 }
 
-/// A part of a colour as CSS has it, from linear light.
-fn channel(v: f32) -> u8 {
-    let v = v.clamp(0.0, 1.0);
-    let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    (v * 255.0).round() as u8
-}
-
-/// The colours of `code`, for a light and a dark page.
+/// The colours of `code`, for a light and a dark page. A theme puts its own in place of the variables (`theme::page_colours`).
 pub fn colours() -> String {
     let mut out = String::new();
     for dark in [false, true] {
         let theme = SyntaxTheme::from_kit(&rune_kit::Kit::neutral(dark));
+        out += if dark { ":root.dark{" } else { ":root{" };
         for kind in KINDS {
-            let c = theme.color(kind);
-            let [r, g, b] = [c.r, c.g, c.b].map(channel);
-            let _ = write!(out, "--{}s{}:#{r:02x}{g:02x}{b:02x};", if dark { "d" } else { "l" }, class(kind));
+            let hex = theme.color(kind).hex();
+            let _ = write!(out, "--s{}:{};", class(kind), &hex[..7]);
         }
+        out.push('}');
     }
-    let mut rules = format!(":root{{{out}}}");
     for kind in KINDS {
         let n = class(kind);
-        let _ = write!(rules, ".s{n}{{color:var(--ls{n})}}:root.dark .s{n}{{color:var(--ds{n})}}");
+        let _ = write!(out, ".s{n}{{color:var(--s{n})}}");
     }
-    rules
+    out
 }
 
 /// Source code in spans of `colours`.
