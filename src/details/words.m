@@ -56,7 +56,14 @@ char *words_find(const uint8_t *bytes, size_t length, int page) {
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
         request.usesLanguageCorrection = YES;
         request.automaticallyDetectsLanguage = YES;
-        BOOL done = [[[VNImageRequestHandler alloc] initWithCGImage:image options:@{}] performRequests:@[ request ] error:nil];
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+        BOOL done = [handler performRequests:@[ request ] error:nil];
+        if (!done) {
+            // The accurate way needs a model that macOS sometimes can't load. The fast way needs none, and reads a little worse.
+            request = [VNRecognizeTextRequest new];
+            request.recognitionLevel = VNRequestTextRecognitionLevelFast;
+            done = [handler performRequests:@[ request ] error:nil];
+        }
         CGImageRelease(image);
         if (!done) return NULL;
         NSMutableString *out = [NSMutableString new];

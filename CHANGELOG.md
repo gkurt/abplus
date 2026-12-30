@@ -17,4 +17,5 @@ The first release.
 - Shows the details of a file, such as the camera and place of a photo, and finds the text in a picture
 - Previews for Quick Look and commands in Finder's menu
 - Updates itself from the releases on GitHub, on a Mac
+- One menu runs commands, with the last ones first, and finds files by their names
 - Runs on Linux too, as a `.deb` package and a `.tar.gz` file. 3D models and fonts don't open there yet

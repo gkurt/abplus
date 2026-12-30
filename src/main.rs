@@ -38,6 +38,7 @@ mod model;
 mod notebook;
 mod office;
 mod openin;
+mod palette;
 mod pane;
 mod pdf;
 mod picture;
@@ -225,6 +226,8 @@ pub struct State {
     pub apps: openin::Apps,
     /// The files opened last, newest first.
     pub recent: Vec<PathBuf>,
+    /// The commands that were run from the command menu, the last one first.
+    pub ran: Vec<String>,
     /// The session as it was last written. `None` keeps it from being written.
     saved: Option<String>,
     /// Windows of the last session that are yet to open.
@@ -289,6 +292,7 @@ impl State {
             change_result: None,
             apps: openin::Apps::default(),
             recent: Vec::new(),
+            ran: palette::ran(),
             saved: None,
             to_restore: Vec::new(),
             quitting: false,

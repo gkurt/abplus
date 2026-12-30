@@ -72,8 +72,9 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
 - `src/links.rs`: finds and opens links. `src/keys.rs`: shortcuts that both a menu and a tooltip name.
 - `src/commands.rs`: every command, for the menu bar and the command menu (F1). A new command goes in `ALL`, and its number in `runs!`.
+- `src/palette.rs`: the command menu: commands, files after a `-`, and help after a `?`. What was run is in `commands.txt` beside the settings, by name.
 - `src/live.rs`: reads open files again when they change. `Body::reload` and `Body::resume` keep a viewer's state.
-- `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
+- `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: finds files by their names.
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
   `src/folder_icons.rs` has the icons of folders, `src/crumbs.rs` draws every path, and `src/checkouts.rs` lists the Git repositories.
 - `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files: from macOS, or from the cache that

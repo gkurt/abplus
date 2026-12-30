@@ -24,8 +24,8 @@ use crate::system::IS_MACOS;
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
 use crate::{
-    Dragged, State, archive, commands, convert, details, edit, fileops, files, finder, icons, keys, links, media, openin, preferences, repo, side,
-    tabs, update,
+    Dragged, State, archive, convert, details, edit, fileops, files, icons, keys, links, media, openin, palette, preferences, repo, side, tabs,
+    update,
 };
 
 /// The height of the strip at the top of each panel.
@@ -82,8 +82,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> (El, bool) {
     } else {
         main
     };
-    layer.extend(finder::view(s, w, &k));
-    layer.extend(commands::view(s, w, &k));
+    layer.extend(palette::view(s, w, &k));
     convert::dialog::view(s, w, &k, &mut layer);
     fileops::view(s, w, &k, &mut layer);
     edit::view(s, w, &k, &mut layer);

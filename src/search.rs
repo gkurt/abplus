@@ -926,6 +926,21 @@ impl State {
         self.show_in(w, &folder, Some(Viewer::Search), None, false);
     }
 
+    /// Opens the search page with everything that has `words`.
+    pub fn search_for(&mut self, w: WinId, words: &str, tx: &mut Tx) {
+        let folder = self.win(w).files.root.clone();
+        let old = LAST.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let (query, which) = old.map_or_else(Default::default, |(_, q, w, _)| (q, w));
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder.clone(), Query { text: words.to_owned(), ..query }, which, Part::All));
+        self.search(w, Some(&folder), Some(Part::All), tx);
+        on(self, self.focused(self.front), |p| {
+            if p.query.text != words {
+                p.query = TextEdit::new(words);
+                p.begin(Duration::ZERO);
+            }
+        });
+    }
+
     /// The list of repositories is another one.
     pub fn repos_changed(&mut self) {
         let ids: Vec<PaneId> = self.panes.iter().map(|p| p.id).collect();

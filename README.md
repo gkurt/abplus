@@ -519,11 +519,17 @@ same way. A tab dropped on the desktop, or where files are not accepted, opens i
 The buttons at the right of the tabs are for the file in the selected panel: save, edit, convert, open in another app, maximize (M or Shift-Cmd-M)
 and full screen (F or Shift-Cmd-F). F and M work while no text is being edited and the side panel is not in use. In the player, M mutes the sound. Escape goes back.
 
-F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file.
+F1 or Shift-Cmd-P opens the command menu, which has every command of the app and the viewers and apps for the open file. The commands used last
+come first. What is typed first says what it finds:
 
-Tabs, splits and windows are restored at the next start, unless this is turned off in Settings. Cmd-P finds a file in the side panel's
-folder by a few letters of its name or path, and lists recent files first. Build output such as
-`node_modules` is left out.
+| Typed | Finds |
+|---|---|
+| Words | Commands. Under them, the menu offers to look for files or text with these words |
+| `-` and words | Files in the side panel's folder, by letters of their name or path, recent files first. Cmd-P opens the menu like this. `- ~/` and a whole path opens any file |
+| `?` | Help |
+
+Tabs, splits and windows are restored at the next start, unless this is turned off in Settings. The search for
+files leaves out build output such as `node_modules`.
 
 When a file changes on disk, it is reloaded with the same search, order, folds and position. A log that is scrolled to its end stays at
 the end. Playing media are not reloaded.

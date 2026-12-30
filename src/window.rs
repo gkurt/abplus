@@ -7,11 +7,10 @@ use rune::{SharedWindowSpec, Tx, WindowHandle, WindowOptions, WindowPlacement};
 use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome, MenuState};
 
 use crate::State;
-use crate::commands::Palette;
 use crate::edit::Then;
 use crate::fileops::{Doing, FileMenu};
 use crate::files::Files;
-use crate::finder::Finder;
+use crate::palette::Palette;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
 
@@ -85,7 +84,6 @@ pub struct Win {
     pub full: bool,
     /// Where a dragged tab or file would go in the strip of tabs.
     pub strip_drop: Option<usize>,
-    pub finder: Option<Finder>,
     pub palette: Option<Palette>,
     pub convert: Option<crate::convert::dialog::Convert>,
     pub menu: Option<FileMenu>,
@@ -125,7 +123,6 @@ impl Win {
             files: Files::new(root),
             full: false,
             strip_drop: None,
-            finder: None,
             palette: None,
             convert: None,
             menu: None,

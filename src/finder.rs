@@ -1,26 +1,20 @@
-//! "Go to File": finds a file by a few letters of its name or path.
+//! Finds a file by a few letters of its name or path, for the command menu and the search page.
 
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Kit, TextInput};
-
+use crate::State;
 use crate::load::file_name;
-use crate::pane::{Pane, next_version};
+use crate::pane::Pane;
 use crate::system::home;
-use crate::view::Fades;
 use crate::window::WinId;
-use crate::{Done, State, icons, side};
 
 /// A folder with more files than this, or that takes longer to go through, is listed in part.
 const MAX_FILES: usize = 300_000;
 const MAX_TIME: Duration = Duration::from_secs(8);
 const SHOWN: usize = 100;
-const ROW: f32 = 40.0;
 
 /// Folders full of files that nobody opens by name.
 pub const SKIP: [&str; 6] = ["node_modules", "__pycache__", "DerivedData", "Pods", "bower_components", "venv"];
@@ -40,15 +34,15 @@ pub struct Hit {
     pub name: String,
     /// The folder, as it is shown.
     pub place: String,
+    /// It was open lately.
+    pub recent: bool,
 }
 
-pub struct Finder {
-    query: TextEdit,
-    index: Option<Arc<Index>>,
-    pub hits: Vec<Hit>,
-    at: usize,
-    /// The search under way.
-    ticket: u64,
+impl Index {
+    /// How many files of the folder there are.
+    pub fn len(&self) -> usize {
+        self.paths.len() - self.recent
+    }
 }
 
 /// Lists the files under `root`, nearest folders first.
@@ -172,49 +166,15 @@ pub fn find_among(index: &Index, query: &str, takes: impl Fn(&Path) -> bool) -> 
                 Ok(p) => p.display().to_string(),
                 Err(_) => folder.strip_prefix(home()).map_or_else(|_| folder.display().to_string(), |p| format!("~/{}", p.display())),
             };
-            out.push(Hit { path: path.clone(), name: file_name(path), place });
+            out.push(Hit { path: path.clone(), name: file_name(path), place, recent: index.paths[..index.recent].contains(path) });
         }
     }
     out
 }
 
 impl State {
-    pub fn open_finder(&mut self, w: WinId) {
-        let ticket = next_version();
-        let root = self.win(w).files.root.clone();
-        self.win_mut(w).palette = None;
-        self.win_mut(w).finder = Some(Finder { query: TextEdit::new(""), index: None, hits: Vec::new(), at: 0, ticket });
-        let (recent, hidden) = (self.recent.clone(), self.settings.hidden);
-        self.finding += 1;
-        self.work(move || Done::Indexed { win: w, index: Arc::new(read(root, recent, hidden)) });
-    }
-
-    pub fn indexed(&mut self, w: WinId, index: Arc<Index>) {
-        self.finding -= 1;
-        if let Some(f) = &mut self.win_mut(w).finder {
-            f.index = Some(index);
-            self.search_files(w);
-        }
-    }
-
-    fn search_files(&mut self, w: WinId) {
-        let Some(f) = &mut self.win_mut(w).finder else { return };
-        f.ticket = next_version();
-        let (Some(index), query, ticket) = (f.index.clone(), f.query.text.to_owned(), f.ticket) else { return };
-        self.finding += 1;
-        self.work(move || Done::FoundFiles { win: w, ticket, hits: find(&index, &query) });
-    }
-
-    pub fn found_files(&mut self, w: WinId, ticket: u64, hits: Vec<Hit>) {
-        self.finding -= 1;
-        if let Some(f) = self.win_mut(w).finder.as_mut().filter(|f| f.ticket == ticket) {
-            (f.hits, f.at) = (hits, 0);
-        }
-    }
-
     /// Goes to the tab that has the file, or opens one.
     pub fn go_to(&mut self, w: WinId, path: &Path) {
-        self.win_mut(w).finder = None;
         // A folder goes in the side panel, also when its repository is in a tab.
         if path.is_dir() || !self.show_open(w, path) {
             self.load_in_tab(w, path);
@@ -242,97 +202,6 @@ impl State {
         }
         true
     }
-
-    fn finder_key(&mut self, w: WinId, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let Some(f) = &mut self.win_mut(w).finder else { return false };
-        let last = f.hits.len().saturating_sub(1);
-        match ev.key {
-            Key::Escape => self.win_mut(w).finder = None,
-            Key::Enter => {
-                if let Some(path) = f.hits.get(f.at).map(|h| h.path.clone()) {
-                    self.go_to(w, &path);
-                }
-            }
-            Key::Down | Key::Up => {
-                f.at = match ev.key {
-                    Key::Down if f.at >= last => 0,
-                    Key::Down => f.at + 1,
-                    _ => f.at.checked_sub(1).unwrap_or(last),
-                };
-                tx.scroll_into_view_in("finder-list", format!("found-{}", f.at));
-            }
-            _ => return false,
-        }
-        true
-    }
-}
-
-/// A field and what it finds, over the window. `say` is a line under them.
-pub fn card(key: &str, input: El, list: El, say: &str, k: &Kit) -> El {
-    let mut card = col()
-        .key("card")
-        .w_full()
-        .max_w(560.0)
-        .padding(8.0)
-        .gap(6.0)
-        .radius(12.0)
-        .fill(k.c.page)
-        .border(1.0, k.c.border_base)
-        .shadow(12.0, 40.0, rune::Color::BLACK.alpha(0.35))
-        .child(input)
-        .child(list);
-    if !say.is_empty() {
-        card = card.child(text(say).font(k.ty.text_small).color(k.c.text_muted).px(8.0).py(4.0).wrap().w_full().role("status"));
-    }
-    el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().child(col().w_full().h_full().px(24.0).pt(64.0).items_center().child(card))
-}
-
-pub fn view(s: &State, w: WinId, k: &Kit) -> Option<El> {
-    let f = s.win(w).finder.as_ref()?;
-    let input = TextInput::new(&f.query)
-        .placeholder("Go to file")
-        .leading_icon(&rune_kit::glyphs::SEARCH)
-        .leading_icon_size(14.0)
-        .width(None)
-        .on_edit_opt(move |s: &mut State| s.win_mut(w).finder.as_mut().map(|f| &mut f.query))
-        .on_change(move |s: &mut State, _| s.search_files(w))
-        .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx| s.finder_key(w, ev, tx))
-        .build(k)
-        .key("finder-query")
-        .autofocus();
-    let mut list = col().key("finder-list").w_full().max_h(ROW * 9.0).scrolls();
-    for (i, h) in f.hits.iter().enumerate() {
-        let on = i == f.at;
-        let mut names = col().grow(1.0).min_w(0.0).child(text(h.name.clone()).font(k.ty.text_small).color(k.c.text_base).w_full().truncate_middle());
-        if !h.place.is_empty() {
-            names = names.child(text(h.place.clone()).font(k.ty.text_xsmall).color(k.c.text_muted).w_full().truncate_middle());
-        }
-        let line = row()
-            .key(format!("found-{i}"))
-            .w_full()
-            .h(ROW)
-            .px(8.0)
-            .gap(10.0)
-            .center_y()
-            .radius(6.0)
-            .role("option")
-            .label(h.name.clone())
-            .child(side::file_icon(icons::of(&h.name), k))
-            .child(names)
-            .on_press(move |s: &mut State| {
-                if let Some(path) = s.win(w).finder.as_ref().and_then(|f| f.hits.get(i)).map(|h| h.path.clone()) {
-                    s.go_to(w, &path);
-                }
-            });
-        list = list.child(if on { line.fill(side::chosen(k)) } else { line.hover_fill(k.c.bg_base) });
-    }
-    let say = match &f.index {
-        None => "Searching for files…".to_owned(),
-        Some(_) if f.hits.is_empty() => "No file has this name.".into(),
-        Some(i) if i.cut => format!("This folder is very large. Only {} files are searched.", crate::view::thousands(i.paths.len() - i.recent)),
-        Some(_) => String::new(),
-    };
-    Some(card("finder", input, list, &say, k).modal(true, move |s: &mut State| s.win_mut(w).finder = None))
 }
 
 #[cfg(test)]
