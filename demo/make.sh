@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes the home folder of Maya Halvorsen, who doesn't exist: demo/make.sh [--today 2027-03-05] [--jobs 6] [--no-films] [FOLDER]
-# It takes a few minutes and about 400 MB. A folder that is there is replaced, if this script has made it.
+# It takes a few minutes and about 250 MB. A folder that is there is replaced, if this script has made it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 

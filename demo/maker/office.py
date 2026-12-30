@@ -1,6 +1,7 @@
 """Spreadsheets, documents and slides."""
 
 import io
+import re
 import shutil
 from datetime import date, datetime, timedelta
 from html import escape
@@ -34,6 +35,10 @@ def written(when):
 
 def ledger(year):
     """What was spent, month by month: date, what, who, amount."""
+    return [x for story in (2024, 2025, 2026) for x in costs(story) if x[0].year == year]
+
+
+def costs(year):
     r = rng(f"ledger{year}")
     shops = {"Rent, Ropewalk Lane": "Ropewalk Trust", "Internet and phone": "Sound Telecom", "Hosting": "Kelp Cloud", "Software": "Darkroom Tools", "Paper and printing": "Pike & Daughter, printers", "Travel": "Skerrow Ferries", "Coffee and biscuits": "The Corner House", "Insurance": "Lantern Mutual"}
     rows = []
@@ -50,7 +55,7 @@ def ledger(year):
 
 
 def tables():
-    y = D("2026-06-01").year
+    y = D("2026-12-14").year
     head = "number,date,customer,customer_id,net,vat,total,due,paid,status\n"
     every = invoices()
     row = lambda i: f'{i.number},{i.day},{i.customer[1]},{i.customer[0]},{i.net:.2f},{i.vat:.2f},{i.total:.2f},{i.due},{i.paid or ""},{i.status}\n'
@@ -170,7 +175,7 @@ def budget():
     for i in range(13):
         inc.write_formula(last, 1 + i, f"=SUM({col(1 + i)}{top + 2}:{col(1 + i)}{last})", b.total, in_month[i] if i < 12 else sum(in_month))
     spent = {}
-    for when, what, _, amount in ledger(D("2026-06-01").year):
+    for when, what, _, amount in costs(2026):
         spent.setdefault(what, []).append(amount)
     out_month, rows = [0.0] * 12, [c for c in COSTS]
     for r, (what, *_) in enumerate(rows):
@@ -424,9 +429,11 @@ def clean(data, when):
         if "thumbnail" in name:
             return None
         if name == "_rels/.rels":
-            import re
-
             return re.sub(rb"<Relationship [^>]*thumbnail[^>]*/>", b"", part)
+        if name.endswith(".xlsx"):
+            # The numbers of a chart, in a workbook with the time at which it was made.
+            stamped = written(when).strftime("%Y-%m-%dT%H:%M:%SZ").encode()
+            return repack(part, when, lambda n, d: re.sub(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamped, d) if n == "docProps/core.xml" else d)
         return part
 
     return repack(data, when, change)

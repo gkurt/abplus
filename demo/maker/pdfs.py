@@ -62,7 +62,8 @@ def begin(path, title, subject="", author=MAYA, size=A4):
     return c
 
 
-def invoice_pdf(path, inv, when, note="", lines=None):
+def invoice_pdf(path, inv, when, note="", lines=None, day=None):
+    day = day or inv.day
     lines = lines or inv.lines
     net = round(sum(round(q * p, 2) for _, q, p in lines), 2)
     vat = round(net * 0.2, 2)
@@ -89,7 +90,7 @@ def invoice_pdf(path, inv, when, note="", lines=None):
     c.setFont("Times-Bold", 20)
     c.drawString(20 * mm, h - 92 * mm, "Invoice")
     c.setFont("Helvetica", 9.4)
-    for i, (k, v) in enumerate((("Number", inv.number), ("Date", inv.day.strftime("%-d %B %Y")), ("Due", inv.due.strftime("%-d %B %Y")), ("Customer", inv.customer[0]))):
+    for i, (k, v) in enumerate((("Number", inv.number), ("Date", day.strftime("%-d %B %Y")), ("Due", (day + timedelta(days=30)).strftime("%-d %B %Y")), ("Customer", inv.customer[0]))):
         c.setFillColor(GREY)
         c.drawString(125 * mm, h - (74 + i * 5.6) * mm, k)
         c.setFillColor(INK)
@@ -141,7 +142,7 @@ def all_invoices():
         invoice_pdf(f"{inv.folder}/{inv.number} {name}.pdf", inv, back(inv.day), T(note))
     inv = ferry_invoice()
     first = [(inv.lines[0][0], 10.5, inv.lines[0][2]), *inv.lines[1:]]
-    invoice_pdf("Downloads/invoice.pdf", inv, "2026-11-25 16:40", lines=first)
+    invoice_pdf("Downloads/invoice.pdf", inv, "2026-11-25 16:40", lines=first, day=D("2026-11-25"))
     invoice_pdf("Downloads/invoice (1).pdf", inv, "2026-11-27 10:06", T("This replaces the invoice of the same number from {{2026-11-25|%-d %B}}."))
 
 

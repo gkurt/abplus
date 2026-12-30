@@ -270,9 +270,9 @@ def all_fonts():
     put(B + "TernhollowSans[wght].ttf", variable, "2026-04-09 12:10")
     put(B + "TernhollowSans-Regular.ttf", regular, "2026-04-09 12:11")
     put(B + "TernhollowSans-Heavy.ttf", heavy, "2026-04-09 12:11")
-    put(F + "TernhollowSans-Regular.woff", saved(TTFont(io.BytesIO(regular)), "woff"), "2026-04-09 12:12")
+    put(F + "TernhollowSans-Regular.woff", saved(TTFont(io.BytesIO(regular), recalcTimestamp=False), "woff"), "2026-04-09 12:12")
     both = TTCollection()
-    both.fonts = [TTFont(io.BytesIO(x)) for x in (regular, heavy)]
+    both.fonts = [TTFont(io.BytesIO(x), recalcTimestamp=False) for x in (regular, heavy)]
     out = io.BytesIO()
     both.save(out)
     put(B + "TernhollowSans.ttc", out.getvalue(), "2026-04-09 12:14")

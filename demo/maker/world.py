@@ -37,7 +37,7 @@ JOBS = {
 }
 
 # What the last weeks are about. The mails, the notes and the comparison of two lists speak of these.
-FERRY = "INV-{y}-041"
+FERRY = 27 + 38 + 41  # its place among all invoices
 FERRY_LINES = [("Timetable map, phase 2", 9.5, DAY), ("Route diagram for the ships' screens", 2, DAY), ("Web map maintenance, one quarter", 1, 620.0)]
 
 
@@ -68,7 +68,7 @@ def invoices():
     for year, count in ((2024, 27), (2025, 38), (2026, 43)):
         last = 351 if year == 2026 else 362
         days += sorted((D(f"{year}-01-04") + timedelta(days=int(x))) for x in np_choice(r, last - 8, count))
-    out, seen = [], {}
+    out = []
     for day in days:
         while day.weekday() > 4:
             day += timedelta(days=1)
@@ -81,24 +81,22 @@ def invoices():
             if price == DAY:
                 q = max(1, q + int(r.integers(-2, 3)) / 2)
             lines.append((what, q, price))
-        seen[day.year] = seen.get(day.year, 0) + 1
-        number = f"INV-{day.year}-{seen[day.year]:03}"
-        out.append([number, customer, day, lines])
+        out.append([customer, day, lines])
     # The one that the mails are about.
-    y = D("2026-11-27").year
-    for i, inv in enumerate(out):
-        if inv[0] == FERRY.format(y=y):
-            inv[1:] = [BY_ID["C-103"], D("2026-11-27"), FERRY_LINES]
-            for later in out[i + 1 :]:
-                later[2] = max(later[2], D("2026-12-04"))
-            for before in out[:i]:
-                before[2] = min(before[2], D("2026-11-25"))
-    end, done = D("2026-12-18"), []
-    for number, customer, day, lines in out:
+    at = FERRY - 1
+    out[at] = [BY_ID["C-103"], D("2026-11-27"), FERRY_LINES]
+    for later in out[at + 1 :]:
+        later[1] = max(later[1], D("2026-12-04"))
+    for before in out[:at]:
+        before[1] = min(before[1], D("2026-11-25"))
+    end, done, seen = D("2026-12-18"), [], {}
+    for i, (customer, day, lines) in enumerate(out):
+        # Numbers start again each year, also when `--today` has moved the story.
+        seen[day.year] = seen.get(day.year, 0) + 1
         after = int(r.integers(6, 41))
         paid = day + timedelta(days=after)
-        settled = paid < end - timedelta(days=9) and number != FERRY.format(y=y)
-        done.append(Invoice(number, customer, day, lines, paid if settled else None))
+        settled = paid < end - timedelta(days=9) and i != at
+        done.append(Invoice(f"INV-{day.year}-{seen[day.year]:03}", customer, day, lines, paid if settled else None))
     return done
 
 
@@ -106,9 +104,5 @@ def np_choice(r, upto, count):
     return r.permutation(upto)[:count]
 
 
-def invoice(number):
-    return next(i for i in invoices() if i.number == number)
-
-
 def ferry_invoice():
-    return invoice(FERRY.format(y=D("2026-11-27").year))
+    return invoices()[FERRY - 1]

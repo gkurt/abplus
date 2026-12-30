@@ -6,12 +6,14 @@ its favorites, its recent files and its repositories in place of yours.
 
 ```sh
 demo/make.sh                          # writes "/Users/Shared/AB+ Demo/maya"; elsewhere $TMPDIR/abplus-demo/maya
-demo/make.sh --today 2027-03-05       # the same story, ending in that week
+demo/make.sh --today "$(date +%F)"    # the same story, ending this week, so that AB+ says "2 days ago"
 demo/check.sh --forbid "my employer"  # looks for your name in all of it, also inside archives and Git objects
 demo/open.sh                          # starts AB+ in it; ABP=path/to/abp names another program
 demo/open.sh "Desktop/This week.md"   # with a file
 demo/grow.sh --trouble                # lets the large log grow, with errors now and then
 ```
+
+It takes about 250 MB. Most of the time goes into the frames of the films, so `--no-films` is much faster: about two minutes, and three to five times as long with them.
 
 It needs Python 3.12 or newer and Git. The packages in `requirements.txt` go into `demo/.venv`, from PyPI. `ffmpeg` makes the films and packs the
 music; without it the films are missing. A few kinds of files need other programs: `.doc` and USDZ those of macOS, 7-Zip `bsdtar`, and `.zst` files `zstd`.
@@ -79,7 +81,8 @@ worktree: make the folder again where you want it, and don't move it.
 
 ## Scenes
 
-Start each one with `demo/open.sh`, light or dark (Shift-Cmd-L). Make the folder again before a recording if the last one changed it.
+Start each one with `demo/open.sh`, light or dark (Shift-Cmd-L). Start comparisons in AB+ itself: on a Mac `abp --compare` hands them to the AB+ that is
+installed, with your own settings. Make the folder again before a recording if the last one changed it.
 
 | | Scene | Open | It shows |
 |---:|---|---|---|
@@ -111,6 +114,7 @@ The scripts can't hide these. They need a change in the app, or care while recor
 - The panels for opening and saving files are macOS's own, with its sidebar, recent places and iCloud.
 - The path of the folder starts at `/`, so its parents can be opened: the disk, `/Users` and the account's name in it.
 - A file opened from an archive is unpacked under `$TMPDIR`.
+- The list of repositories and a search from the home folder leave out Desktop, Documents and others, and say that AB+ has no full disk access.
 - Copied files that wait on the clipboard are named in "Paste".
 - "Show on a Map" and links open in the real browser.
 
