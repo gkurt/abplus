@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowOptions, WindowPlacement};
-use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome};
+use rune::{SharedWindowSpec, Tx, WindowHandle, WindowOptions, WindowPlacement};
+use rune_kit::{DockDropTarget, DockEdge, DockLayout, DockOutcome, MenuState};
 
 use crate::State;
 use crate::commands::Palette;
@@ -14,7 +14,6 @@ use crate::files::Files;
 use crate::finder::Finder;
 use crate::pane::{Pane, PaneId, next_version};
 use crate::settings::Settings;
-use crate::tabs::STRIP;
 
 pub type WinId = u64;
 pub type TabId = u64;
@@ -36,6 +35,13 @@ pub enum Place {
     Points((f64, f64)),
     /// A place and a size, in points.
     Frame([f64; 4]),
+}
+
+/// Where the corner of a window goes, in pixels or in points.
+#[derive(Clone, Copy)]
+pub enum Corner {
+    Pixels((i32, i32)),
+    Points((f64, f64)),
 }
 
 /// Panels side by side.
@@ -91,6 +97,10 @@ pub struct Win {
     pub acting: Vec<Doing>,
     /// Its place and size on the screen, in points.
     pub at: [f64; 4],
+    /// Where it still has to go.
+    pub wanted: Option<Corner>,
+    /// The menu of the app, where the system has no bar for it.
+    pub main_menu: MenuState,
     /// Its last tab is gone, so it closes.
     pub closing: bool,
     handle: Option<WindowHandle>,
@@ -121,6 +131,8 @@ impl Win {
             deleting: None,
             acting: Vec::new(),
             at: [120.0, 80.0, SIZE.0 as f64, SIZE.1 as f64],
+            wanted: None,
+            main_menu: MenuState::new(),
             closing: false,
             handle: None,
             title: String::new(),
@@ -346,26 +358,42 @@ impl State {
         options.min_size = Some(MIN_SIZE);
         // The pointer ends up on the tab.
         if let Place::Pixels((x, y)) = at {
-            options.position = Some((x - 160, y - 40));
+            let at = (x - 160, y - 40);
+            options.position = Some(at);
+            self.place_again(w, Corner::Pixels(at));
         }
         let mut spec = SharedWindowSpec::new(self.win(w).key.clone(), "AB+", size, crate::view::view)
             .options(options)
-            .titlebar(Titlebar::new(STRIP))
+            .titlebar(crate::tabs::titlebar())
             .poll(crate::poll)
             .on_key(crate::on_key)
             .on_focus(crate::on_focus)
             .on_placement(on_placement)
             .on_close(on_close);
+        #[cfg(not(target_os = "macos"))]
+        {
+            spec = spec.on_mods(crate::fileops::native::on_modifiers);
+        }
         match at {
-            Place::Beside => spec = spec.logical_position((x + 28.0, y + 28.0)),
-            Place::Points((x, y)) => spec = spec.logical_position((x - 80.0, y - 20.0)),
-            Place::Frame([x, y, ..]) => spec = spec.logical_position((x, y)),
+            Place::Beside => spec = self.placed(w, spec, (x + 28.0, y + 28.0)),
+            Place::Points((x, y)) => spec = self.placed(w, spec, (x - 80.0, y - 20.0)),
+            Place::Frame([x, y, ..]) => spec = self.placed(w, spec, (x, y)),
             Place::Pixels(_) => {}
         }
         self.win_mut(w).handle = Some(tx.open_shared_window(spec));
         self.refresh(w);
         self.follow(w);
         w
+    }
+
+    fn placed(&mut self, w: WinId, spec: SharedWindowSpec<State>, at: (f64, f64)) -> SharedWindowSpec<State> {
+        self.place_again(w, Corner::Points(at));
+        spec.logical_position(at)
+    }
+
+    /// X11 leaves the first place of a window to the window manager, so it is asked again once the window is there.
+    pub fn place_again(&mut self, w: WinId, at: Corner) {
+        self.win_mut(w).wanted = cfg!(target_os = "linux").then_some(at);
     }
 
     fn add_window(&mut self, tab: Option<TabId>) -> WinId {
@@ -460,6 +488,14 @@ impl State {
 
 pub fn on_placement(s: &mut State, at: WindowPlacement, tx: &mut Tx) -> bool {
     let w = s.window_of(tx.window_key());
+    if let Some(at) = s.win_mut(w).wanted.take()
+        && let Some(h) = s.handle(w)
+    {
+        match at {
+            Corner::Pixels(at) => h.set_position(at),
+            Corner::Points(at) => h.set_logical_position(at),
+        }
+    }
     // Full screen is not a size to come back to.
     if !at.full_screen && !at.minimized {
         let ((x, y), (width, height)) = (at.logical_position(), at.content_size);
@@ -478,7 +514,7 @@ pub fn on_close(s: &mut State, tx: &mut Tx) {
     let key = tx.window_key().unwrap_or(MAIN).to_owned();
     let Some(at) = s.windows.iter().position(|w| w.key == key) else { return };
     // The last window comes back at the next start, so it is saved while it is still here.
-    let stays = s.settings.menu_bar && !s.quitting;
+    let stays = s.stays() && !s.quitting;
     if s.windows.len() == 1 {
         if stays { s.save_session() } else { s.quit() }
     }

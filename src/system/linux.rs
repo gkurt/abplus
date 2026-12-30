@@ -12,7 +12,7 @@ use super::{c_path, home, tool};
 pub const NAME: &str = "Linux";
 /// A locale that every such system has, for programs that otherwise read names as ASCII.
 pub const UTF8: &str = "C.UTF-8";
-pub const REVEAL: &str = "Show in File Manager";
+pub const REVEAL: &str = "Show in Files";
 pub const TRASH: &str = "Trash";
 
 const ARM: bool = cfg!(any(target_arch = "aarch64", target_arch = "arm"));

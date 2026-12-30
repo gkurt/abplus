@@ -20,11 +20,8 @@ unsafe extern "C" {
     fn ab_pointer(x: *mut f64, y: *mut f64);
 }
 
-#[cfg(target_os = "linux")]
-#[path = "drag/linux.rs"]
-pub mod native;
-#[cfg(windows)]
-#[path = "drag/windows.rs"]
+#[cfg(not(target_os = "macos"))]
+#[path = "drag/other.rs"]
 pub mod native;
 #[cfg(not(target_os = "macos"))]
 pub use native::*;

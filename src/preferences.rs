@@ -7,12 +7,11 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch};
 use std::path::PathBuf;
 
 use crate::keys::in_words;
-use crate::load::file_name;
 use crate::settings::{self, GROUPS, Group, Theme, all_extensions};
-use crate::system::IS_MACOS;
+use crate::system::{IS_MACOS, open_address};
 use crate::view::notice;
 use crate::window::WinId;
-use crate::{State, access, update};
+use crate::{State, access, openin, update};
 
 pub fn view(s: &State, w: WinId, k: &Kit) -> El {
     let page = col()
@@ -22,10 +21,11 @@ pub fn view(s: &State, w: WinId, k: &Kit) -> El {
         .py(20.0)
         .gap(28.0)
         .child(looks(s, k))
-        .children(IS_MACOS.then(|| mac(s, k)))
+        .child(if IS_MACOS { mac(s, k) } else { tray(s, k) })
         .child(update::view::section(s, w, k))
         .children(IS_MACOS.then(|| file_access(s, w, k)))
         .children(settings::SETS_DEFAULTS.then(|| defaults(s, k)))
+        .children(settings::DEFAULTS_PAGE.map(|page| defaults_page(w, page, k)))
         .child(tips(k));
     col().key("settings-page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().items_center().child(page))
 }
@@ -64,7 +64,7 @@ fn tips(k: &Kit) -> El {
             .gap(12.0)
             .items_start()
             .child(text(in_words(what)).font(k.ty.text_small_medium).color(k.c.text_base).w(220.0).shrink_by(0.0).wrap())
-            .child(text(*does).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
+            .child(text(in_words(does)).font(k.ty.text_small).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
     };
     col().key("tips").w_full().gap(8.0).child(heading("Tips", k)).children(TIPS.iter().map(one))
 }
@@ -77,18 +77,14 @@ fn defaults(s: &State, k: &Kit) -> El {
     let app = settings::bundle();
     let out = col().key("defaults").w_full().gap(12.0).child(heading("Default app", k));
     let Some(app) = app else {
-        return out.child(notice("Run AB+ from its app bundle to change default apps.", k));
+        return out.child(notice(settings::NOT_INSTALLED, k));
     };
     let Some(now) = &s.defaults else {
         return out.child(text("Checking…").font(k.ty.text_small).color(k.c.text_muted));
     };
     let ours = |ext: &str| now.get(ext) == Some(&app);
     let (have, all) = (all_extensions().filter(|e| ours(e)).count(), all_extensions().count());
-    let mut out = out
-        .child(
-            text("Open files in AB+ when you double-click them. macOS may ask you to confirm. The types can be given back to their previous apps. The button for all types does not include source code.")
-                .font(k.ty.text_small).color(k.c.text_muted).wrap().w_full(),
-        );
+    let mut out = out.child(text(settings::ABOUT_DEFAULTS).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full());
     let mut buttons = row().key("buttons").gap(8.0).center_y().child(
         Button::new(if have == all { "AB+ is the default for all types" } else { "Make AB+ the default for all types" })
             .disabled(s.changing || have == all)
@@ -119,7 +115,7 @@ fn defaults(s: &State, k: &Kit) -> El {
         for ext in *extensions {
             let opens = now.get(*ext);
             let help = match opens {
-                Some(a) => format!("Opens in {}", file_name(a).trim_end_matches(".app")),
+                Some(a) => format!("Opens in {}", openin::app_name(a)),
                 None => "No default app".into(),
             };
             let chip =
@@ -160,20 +156,58 @@ fn defaults(s: &State, k: &Kit) -> El {
     out
 }
 
-/// Where AB+ is on the Mac besides its windows.
-fn mac(s: &State, k: &Kit) -> El {
-    let line = |name: &str, more: &str| {
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base))
-            .child(text(more).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+/// For a system where only its own settings can change the default apps.
+fn defaults_page(w: WinId, page: &'static str, k: &Kit) -> El {
+    let open = move |s: &mut State| {
+        if !open_address(page).is_ok_and(|done| done) {
+            s.tell(w, "The settings of the system can't be opened.".into());
+        }
     };
-    let bar = Switch::new(s.settings.menu_bar).label("Icon in the menu bar").hide_label().on_toggle(|s: &mut State| {
+    col()
+        .key("defaults")
+        .w_full()
+        .gap(12.0)
+        .child(heading("Default app", k))
+        .child(text(settings::ABOUT_DEFAULTS).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+        .child(row().child(Button::new("Open Settings…").on_press(open).build(k).key("defaults-page")))
+}
+
+fn icon_switch(s: &State, label: &str) -> Switch {
+    Switch::new(s.settings.menu_bar).label(label).hide_label().on_toggle(|s: &mut State| {
         s.settings.menu_bar = !s.settings.menu_bar;
         s.save_settings();
-    });
+    })
+}
+
+fn line(name: &str, more: &str, k: &Kit) -> El {
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base))
+        .child(text(more).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+}
+
+/// The icon among those of the system, outside macOS.
+fn tray(s: &State, k: &Kit) -> El {
+    let more = if s.settings.menu_bar && !s.stays() {
+        "This desktop shows no such icons. GNOME needs an extension for them."
+    } else {
+        "It opens recent files and favorites. AB+ keeps running when its windows are closed."
+    };
+    col().key("tray").w_full().gap(16.0).child(heading("Tray", k)).child(
+        row()
+            .key("menu-bar")
+            .w_full()
+            .gap(10.0)
+            .items_start()
+            .child(line("Icon in the tray", more, k))
+            .child(icon_switch(s, "Icon in the tray").build(k)),
+    )
+}
+
+/// Where AB+ is on the Mac besides its windows.
+fn mac(s: &State, k: &Kit) -> El {
     let finder = if s.in_finder {
         "Right-click files or folders in Finder to open them or their repository in AB+."
     } else {
@@ -194,8 +228,9 @@ fn mac(s: &State, k: &Kit) -> El {
                 .child(line(
                     "Icon in the menu bar",
                     "It opens recent files and favorites, and files that you drop on it. AB+ keeps running when its windows are closed.",
+                    k,
                 ))
-                .child(bar.build(k)),
+                .child(icon_switch(s, "Icon in the menu bar").build(k)),
         )
         .children(has_bundle.then(|| {
             row()
@@ -203,7 +238,7 @@ fn mac(s: &State, k: &Kit) -> El {
                 .w_full()
                 .gap(10.0)
                 .items_start()
-                .child(line(if s.in_finder { "AB+ is in Finder's menu" } else { "AB+ in Finder's menu" }, finder))
+                .child(line(if s.in_finder { "AB+ is in Finder's menu" } else { "AB+ in Finder's menu" }, finder, k))
                 .child(
                     Button::new(if s.in_finder { "Change…" } else { "Turn on…" })
                         .on_press(|_: &mut State| settings::show_finder_settings())

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>local.lab.abplus</id>
+  <name>AB+</name>
+  <summary>Opens any file and shows what is in it</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.gkurt"><name>AB+</name></developer>
+  <description>
+    <p>AB+ shows tables, data, logs, code, Markdown, pictures, archives, Git repositories and the bytes of everything else. It converts, compares and edits files, and searches in them.</p>
+  </description>
+  <launchable type="desktop-id">local.lab.abplus.desktop</launchable>
+  <url type="homepage">https://github.com/gkurt/abplus</url>
+  <provides><binary>abp</binary></provides>
+  <releases><release version="@VERSION@"/></releases>
+  <content_rating type="oars-1.1"/>
+</component>

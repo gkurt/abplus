@@ -44,7 +44,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.help_look(help_look(&k));
     let w = s.window_of(cx.window_key());
     let (width, height) = cx.window_size();
-    let inset = cx.titlebar_inset();
+    let ends = cx.chrome_insets();
+    let inset = ends.leading;
     let mut layer = Vec::new();
     let solo = s.win(w).tab().and_then(Tab::solo).is_some();
     let full = cx.is_full_screen();
@@ -58,9 +59,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let main = if alone {
         main
     } else if bare {
-        el().w_full().h_full().child(main).child(tabs::no_strip(w, with_side, left, &k))
+        el().w_full().h_full().child(main).child(tabs::no_strip(s, w, with_side, left, &k, &mut layer))
     } else {
-        tabs::with_strip(tabs::strip(s, w, width - side, with_side, left, &k, &mut layer), main)
+        tabs::with_strip(tabs::strip(s, w, width - side, with_side, [left, ends.trailing], &k, &mut layer), main)
     };
     let body = if with_side {
         SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
@@ -89,7 +90,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let folder = if in_tree { s.win(w).files.tree.cursor().map(std::path::PathBuf::from) } else { s.folder_in_front(w) };
         if let Some(path) = folder {
             let into = if path.is_dir() { path } else { path.parent().map_or(path.clone(), std::path::Path::to_owned) };
-            return s.paste_files(w, &into, false);
+            return s.paste_files(w, &into, false, tx);
         }
         if let Some(b) = s.pane_mut(id).and_then(|p| p.open.as_mut()).and_then(|o| o.body.as_mut()) {
             b.paste(what.text());

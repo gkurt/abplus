@@ -1,6 +1,5 @@
 //! What can be done to a file or folder: its menu, the clipboard, copying, moving, the Trash and deleting.
 
-use std::ffi::{CStr, c_char};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,33 +13,18 @@ use crate::convert::{Folder, settle};
 use crate::files::{self, Kind, id};
 use crate::load::file_name;
 use crate::pane::{Pane, PaneId, next_version};
-use crate::system::{REVEAL, TRASH, c_path as c, disk, home, os_string};
+use crate::system::{IS_MACOS, REVEAL, TRASH, disk, home};
 use crate::window::{Place, TabId, WinId};
 use crate::{APP, Done, Dragged, State, archive, keys};
 
 #[cfg(target_os = "macos")]
-unsafe extern "C" {
-    safe fn ab_alt_down() -> bool;
-    safe fn ab_clipboard_change() -> std::ffi::c_long;
-    safe fn ab_clipboard_count() -> std::ffi::c_long;
-    fn ab_copy_file(path: *const c_char) -> std::ffi::c_long;
-    fn ab_clipboard_files(ask: bool, length: *mut usize) -> *mut c_char;
-    fn ab_copy_to(from: *const c_char, to: *const c_char) -> *mut c_char;
-    fn ab_trash(path: *const c_char) -> *mut c_char;
-}
-
-#[cfg(target_os = "linux")]
-#[path = "fileops/linux.rs"]
-pub mod native;
-#[cfg(windows)]
-#[path = "fileops/windows.rs"]
-pub mod native;
+#[path = "fileops/macos.rs"]
+mod native;
 #[cfg(not(target_os = "macos"))]
-pub use native::*;
-
-unsafe extern "C" {
-    fn free(what: *mut std::ffi::c_void);
-}
+#[path = "fileops/other.rs"]
+pub mod native;
+pub use native::trash;
+use native::{CUTS, ab_alt_down, copy_file, copy_to, with_clip};
 
 /// Where a menu was asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,10 +53,12 @@ pub struct FileMenu {
 
 /// The files on the clipboard.
 #[derive(Default)]
-struct Clip {
+pub struct Clip {
     count: usize,
     /// Unless macOS would have to ask the person first.
     names: Option<Vec<PathBuf>>,
+    /// They go away from where they are when they are pasted.
+    cut: bool,
 }
 
 /// The menu whose Option key is being watched. 0 when there is none.
@@ -98,23 +84,6 @@ pub enum Act {
     Move(Vec<PathBuf>, PathBuf),
     Trash(PathBuf),
     Delete(PathBuf),
-}
-
-/// `why` is null, or a text that is ours to free.
-fn answer(why: *mut c_char) -> Result<(), String> {
-    if why.is_null() {
-        return Ok(());
-    }
-    // SAFETY: a text of `strdup`, which nothing else has.
-    let said = unsafe { CStr::from_ptr(why) }.to_string_lossy().into_owned();
-    unsafe { free(why.cast()) };
-    Err(said)
-}
-
-/// Whether macOS moved a file to the Trash, or why not.
-pub fn trash(path: &Path) -> Result<(), String> {
-    // SAFETY: the path outlives the call.
-    answer(unsafe { ab_trash(c(path)?.as_ptr()) })
 }
 
 fn delete(path: &Path) -> Result<(), String> {
@@ -164,7 +133,7 @@ fn put(files: &[PathBuf], into: &Path, moving: bool) -> Result<PathBuf, String> 
         // Only a whole copy gets its name.
         let hidden = Folder::new(into)?;
         let half = hidden.path().join(&name);
-        answer(unsafe { ab_copy_to(c(file)?.as_ptr(), c(&half)?.as_ptr()) })?;
+        copy_to(file, &half)?;
         last = vacant(into, &name, about.is_dir());
         settle(&half, &last)?;
         if moving {
@@ -201,41 +170,20 @@ impl Act {
 }
 
 impl State {
-    fn clipboard(&self, ask: bool) -> Clip {
-        let count = usize::try_from(ab_clipboard_count()).unwrap_or(0);
-        if count == 0 {
-            return Clip::default();
-        }
-        if let Some((_, path)) = self.copied.as_ref().filter(|c| c.0 == ab_clipboard_change()) {
-            return Clip { count, names: Some(vec![path.clone()]) };
-        }
-        let mut length = 0;
-        // SAFETY: the answer is null, or `length` bytes that are ours to free.
-        let bytes = unsafe { ab_clipboard_files(ask, &mut length) };
-        if bytes.is_null() {
-            return Clip { count, names: None };
-        }
-        let all = unsafe { std::slice::from_raw_parts(bytes.cast::<u8>(), length) }.to_vec();
-        unsafe { free(bytes.cast()) };
-        let names: Vec<PathBuf> = all.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| os_string(p.to_vec()).into()).collect();
-        Clip { count, names: Some(names) }
-    }
-
-    fn copy_file(&mut self, path: &Path) {
-        if let Ok(p) = c(path) {
-            // SAFETY: the path outlives the call.
-            self.copied = Some((unsafe { ab_copy_file(p.as_ptr()) }, path.to_owned()));
-        }
-    }
-
-    /// Copies the files on the clipboard to a folder, or moves them there.
-    pub fn paste_files(&mut self, w: WinId, into: &Path, moving: bool) {
-        let files = self.clipboard(true).names.unwrap_or_default();
-        if files.is_empty() {
-            return self.tell(w, "There are no files on the clipboard.".into());
-        }
+    /// Copies the files on the clipboard to a folder, or moves them there. Files that were cut are always moved.
+    pub fn paste_files(&mut self, w: WinId, into: &Path, moving: bool, tx: &mut Tx) {
         let into = into.to_owned();
-        self.act(w, if moving { Act::Move(files, into) } else { Act::Copy(files, into) });
+        with_clip(self, true, tx, move |s, clip, tx| {
+            let files = clip.names.unwrap_or_default();
+            if files.is_empty() {
+                return s.tell(w, "There are no files on the clipboard.".into());
+            }
+            if clip.cut {
+                // They are not there any more for the next time.
+                tx.clear_clipboard_offer();
+            }
+            s.act(w, if moving || clip.cut { Act::Move(files, into) } else { Act::Copy(files, into) });
+        });
     }
 
     /// Shows what went wrong where the person sees it.
@@ -277,9 +225,14 @@ impl State {
         }
     }
 
-    pub fn open_menu(&mut self, w: WinId, path: &Path, kind: Kind, from: From, at: PointerPress) {
+    pub fn open_menu(&mut self, w: WinId, path: &Path, kind: Kind, from: From, at: PointerPress, tx: &mut Tx) {
         let watch = next_version();
-        self.win_mut(w).menu = Some(FileMenu { path: path.to_owned(), kind, from, at, alt: ab_alt_down(), clip: self.clipboard(false), watch });
+        self.win_mut(w).menu = Some(FileMenu { path: path.to_owned(), kind, from, at, alt: ab_alt_down(), clip: Clip::default(), watch });
+        with_clip(self, false, tx, move |s, clip, _| {
+            if let Some(m) = s.win_mut(w).menu.as_mut().filter(|m| m.watch == watch) {
+                m.clip = clip;
+            }
+        });
         WATCHED.store(watch, Ordering::Relaxed);
         // Rune tells nobody when the Option key goes down alone.
         let Some(app) = APP.get().cloned().filter(|_| !cfg!(feature = "tooling")) else { return };
@@ -301,33 +254,58 @@ impl State {
     }
 
     /// The menu of a tab, which also has the commands for the file in it.
-    pub fn open_tab_menu(&mut self, w: WinId, tab: TabId, pane: Option<PaneId>, at: PointerPress) {
+    pub fn open_tab_menu(&mut self, w: WinId, tab: TabId, pane: Option<PaneId>, at: PointerPress, tx: &mut Tx) {
         let Some(t) = self.win(w).tabs.iter().find(|t| t.id == tab) else { return };
         let pane = pane.or_else(|| t.layout.contains(&t.focus).then_some(t.focus));
         // A comparison is about two files, and a file from an archive is a copy that goes with the app.
         let path = pane.and_then(|p| self.pane(p)).filter(|p| p.with.is_none()).and_then(|p| p.path());
         let path = path.filter(|p| archive::origin(p).is_none()).cloned().unwrap_or_default();
-        self.open_menu(w, &path, files::kind(&path), From::Tab(tab, pane), at);
+        self.open_menu(w, &path, files::kind(&path), From::Tab(tab, pane), at, tx);
     }
 
     /// The keys for files, in the tree and in the grid of a folder. `path` is what is chosen.
-    pub fn file_key(&mut self, w: WinId, path: &Path, ev: &KeyEvent) -> bool {
+    pub fn file_key(&mut self, w: WinId, path: &Path, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if !takes(ev) {
+            return false;
+        }
         match ev.key {
-            Key::Command('c') => self.copy_file(path),
+            Key::Command('c') => copy_file(path, false, tx),
+            Key::Command('x') => copy_file(path, true, tx),
             Key::Command('v') => {
                 let into = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
-                self.paste_files(w, into, ev.mods.alt);
+                self.paste_files(w, into, ev.mods.alt, tx);
             }
-            Key::Backspace if ev.mods.cmd && removable(path) => {
-                if ev.mods.alt {
-                    self.win_mut(w).deleting = Some(path.to_owned());
-                } else {
-                    self.act(w, Act::Trash(path.to_owned()));
-                }
-            }
-            _ => return false,
+            _ => match removal(ev) {
+                Some(_) if !removable(path) => return false,
+                Some(true) => self.win_mut(w).deleting = Some(path.to_owned()),
+                Some(false) => self.act(w, Act::Trash(path.to_owned())),
+                None => return false,
+            },
         }
         true
+    }
+}
+
+/// The keys that move a file to the Trash, and those that delete it for good.
+const REMOVES: [&str; 2] = if IS_MACOS { ["mod+backspace", "mod+alt+backspace"] } else { ["delete", "shift+delete"] };
+
+/// Whether a key removes a file, and then whether for good.
+fn removal(ev: &KeyEvent) -> Option<bool> {
+    match ev.key {
+        Key::Backspace if IS_MACOS && ev.mods.cmd => Some(ev.mods.alt),
+        Key::Delete if !IS_MACOS && !ev.mods.cmd && !ev.mods.alt => Some(ev.mods.shift),
+        _ => None,
+    }
+}
+
+/// Whether a key is one for files, for a viewer that has to decide before it can hand the key over.
+pub fn takes(ev: &KeyEvent) -> bool {
+    match ev.key {
+        // With Shift these are other commands.
+        Key::Command(_) if !IS_MACOS && ev.mods.shift => false,
+        Key::Command('c' | 'v') => true,
+        Key::Command('x') => CUTS,
+        _ => removal(ev).is_some(),
     }
 }
 
@@ -337,7 +315,7 @@ pub fn grips(e: El, w: WinId, path: &Path, name: &str, kind: Kind, from: From) -
     e.drag_out(move |_: &State| Some(crate::drag::file_item(out.clone())))
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::File(drag.clone()))))
         .drag_preview_label(name)
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_menu(w, &menu, kind, from, at))
+        .on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_menu(w, &menu, kind, from, at, tx))
 }
 
 fn quoted(path: &Path) -> String {
@@ -440,8 +418,14 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     menu = menu.separator();
     if there {
-        menu =
-            menu.item(if m.alt { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) } else { hint(item("Copy", |s, _, p, _| s.copy_file(p)), "mod+c") });
+        menu = menu.item(if m.alt {
+            item("Copy Path", |_, _, p, tx| tx.copy(id(p)))
+        } else {
+            hint(item("Copy", |_, _, p, tx| copy_file(p, false, tx)), "mod+c")
+        });
+        if CUTS && removable(&m.path) {
+            menu = menu.item(hint(item("Cut", |_, _, p, tx| copy_file(p, true, tx)), "mod+x"));
+        }
         menu = menu.item(paste(w, m)).separator();
     }
     let starred = s.settings.favorites.contains(&m.path);
@@ -475,9 +459,9 @@ fn menu(s: &State, w: WinId, m: &FileMenu, k: &Kit, layer: &mut Vec<El>) -> El {
     menu = menu.item(if m.alt { item("Copy Name", |_, _, p, tx| tx.copy(file_name(p))) } else { item("Copy Path", |_, _, p, tx| tx.copy(id(p))) });
     if there && removable(&m.path) {
         menu = menu.separator().item(if m.alt {
-            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), "mod+alt+backspace").danger(true)
+            hint(item("Delete Immediately…", |s, w, p, _| s.win_mut(w).deleting = Some(p.to_owned())), REMOVES[1]).danger(true)
         } else {
-            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), "mod+backspace")
+            hint(item(&format!("Move to {TRASH}"), |s, w, p, _| s.act(w, Act::Trash(p.to_owned()))), REMOVES[0])
         });
     }
     menu.build(k, layer)
@@ -518,7 +502,8 @@ fn tab_items(s: &State, w: WinId, tab: TabId, pane: Option<PaneId>, mut menu: Me
 
 /// The command for the files on the clipboard, which it names when it can.
 fn paste(w: WinId, m: &FileMenu) -> MenuItem {
-    let verb = if m.alt { "Move" } else { "Paste" };
+    let moving = m.alt || m.clip.cut;
+    let verb = if moving { "Move" } else { "Paste" };
     let what = match (&m.clip.names, m.clip.count) {
         (_, 0) => String::new(),
         (Some(names), _) if names.len() == 1 => format!(" {}", quoted(&names[0])),
@@ -526,19 +511,18 @@ fn paste(w: WinId, m: &FileMenu) -> MenuItem {
         (_, n) => format!(" {n} Files"),
     };
     let into = if m.kind == Kind::Folder { m.path.clone() } else { m.path.parent().unwrap_or(&m.path).to_owned() };
-    let moving = m.alt;
     let mut out = MenuItem::new(format!("{verb}{what}{}", if moving && m.clip.count > 0 { " Here" } else { "" })).aria_disabled(m.clip.count == 0);
     if !matches!(m.from, From::Tab(..)) {
-        out = out.shortcut(Keybind::new(if moving { "mod+alt+v" } else { "mod+v" }).label());
+        out = out.shortcut(Keybind::new(if m.alt { "mod+alt+v" } else { "mod+v" }).label());
     }
     if let Some(names) = m.clip.names.as_ref().filter(|n| n.len() > 1) {
         let some: Vec<String> = names.iter().take(3).map(|p| file_name(p)).collect();
         out = out.description(some.join(", ") + if names.len() > 3 { "…" } else { "" });
     }
     let folder = into.clone();
-    out.help(format!("Into {}", file_name(&into))).on_select_tx(move |s: &mut State, _| {
+    out.help(format!("Into {}", file_name(&into))).on_select_tx(move |s: &mut State, tx| {
         s.win_mut(w).menu = None;
-        s.paste_files(w, &folder, moving);
+        s.paste_files(w, &folder, moving, tx);
     })
 }
 

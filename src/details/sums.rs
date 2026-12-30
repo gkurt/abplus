@@ -50,6 +50,14 @@ pub fn of_file(path: &Path, progress: &Progress, told: &dyn Fn()) -> Result<[Str
     Ok([md5.end(), sha1.end(), sha256.end()])
 }
 
+/// The name that desktops of Linux give to the small picture of an address.
+#[cfg(target_os = "linux")]
+pub fn md5(text: &str) -> String {
+    let mut sum = Md5::new();
+    sum.push(text.as_bytes());
+    sum.end()
+}
+
 /// What the three have in common: blocks of 64 bytes, with the count of bits at the end.
 struct Sum<const N: usize> {
     state: [u32; N],

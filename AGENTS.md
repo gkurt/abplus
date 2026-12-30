@@ -16,7 +16,9 @@ linux/run.sh cargo test --release -j 6                          # On Linux, in t
 linux/run.sh cargo clippy --release --all-targets -j 6 -- -D warnings
 linux/run.sh linux/window.sh target/linux/out.png samples/people.csv -- ctrl+comma   # A real window, after a build there
 cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings            # Windows, without a core
+linux/run.sh linux/package.sh                                   # dist/*.deb and *.tar.gz, for the processor of the container
 windows/build.sh                                                # abp.exe and viewcore.dll
+windows/package.sh                                              # The same with register.ps1 as a ZIP file
 ```
 
 Before finishing, run `./checks.sh fix`. The formatter and linters own all mechanical style rules. Fix the code; don't
@@ -36,6 +38,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/core.rs`: binds that library, which `build.rs` compiles.
 - `src/main.rs`: `State`, which every window shares, and the menus.
 - `src/window.rs`, `src/tabs.rs`, `src/pane.rs`: windows, tabs, and one open file.
+- `src/launch.rs`: files and addresses from outside, and a second start, which hands its command line to the first one outside macOS.
 - `src/drag.rs`, `src/drag.m`: a tab dragged out of the app, which other apps get as its files, and windows that macOS moves.
 - `src/viewer.rs`: which viewers suit a file, and the `Body` trait for viewers that draw themselves.
 - `src/archive.rs`, `src/code.rs`, `src/data.rs`, `src/logs.rs`, `src/picture.rs`, `src/pdf.rs`, `src/web.rs`, `src/office.rs`,
@@ -72,13 +75,16 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/session.rs`: the tabs and windows that come back. `src/finder.rs`: "Go to File".
 - `src/side.rs`, `src/files.rs`, `src/icons.rs`: the side panel. `icon/pierre.py` writes `icons.rs`; run `cargo fmt` after it.
   `src/folder_icons.rs` has the icons of folders, `src/crumbs.rs` draws every path, and `src/checkouts.rs` lists the Git repositories.
-- `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files from macOS.
+- `src/folder.rs`: a folder as a grid. `src/folder/thumbs.rs` gets small pictures of files: from macOS, or from the cache that
+  Linux desktops share, and `thumbs/ours.rs` makes those of pictures.
 - `src/fileops.rs`, `src/fileops.m`: the menu of a file, the clipboard, copying, moving, the Trash and deleting.
 - `src/openin.rs`, `src/settings.rs`, `src/preferences.rs`: "Open in", settings and their screen.
 - `src/system.rs`, `src/system/`: what differs between systems: `macos.rs`, `linux.rs`, `windows.rs`, and `unix.rs` for the first two.
+- `src/system/freedesktop.rs`: the types of files, the apps and the default apps of a Linux desktop.
 - `src/<area>/linux.rs`, `src/<area>/windows.rs`: the functions that `src/<area>.m` has on macOS, with the same names and arguments. See
   [Other systems](#other-systems).
-- `linux/`: the container for Linux. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
+- `linux/`: the container for Linux, `package.sh` and in `share/` what it installs. `icon/other.py` draws the icons for Linux and Windows.
+  `release/licences.py` lists the licences of everything in the program, for the packages. `windows/`: builds for Windows on a Mac, with libraries made from lists of names, not Microsoft's SDK.
 - `src/update.rs`: updates. `src/update/`: `mac.rs` sets up Rune's updater for the app bundle, `view.rs` is the strip and the settings, and
   `trial.rs` is only for `release/try.py`.
 - `release/`: `version.sh`, `notes.sh` and `manifest.sh` are what `release.yml` runs. `try.py` tries whole updates on this Mac.
@@ -203,6 +209,9 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - Callers don't ask which system they are on. An area declares its functions as `extern "C"` for macOS, and elsewhere takes the ones of the
   same names from `linux.rs` or `windows.rs` in its folder. Its `WORKS` is false until they do something. `viewer::missing` then takes the
   viewer out of the list with a note, and `Source::can_become` the conversions. Set it to true when the area is done.
+- `fileops`, `openin` and `settings` have a file for macOS too, with the same functions in Rust. `fileops/other.rs` and
+  `drag/other.rs` are for both others.
+  Reading the clipboard takes a moment there, so `with_clip` hands over what is on it when it has arrived.
 - A test that needs such an area has `ignore = "later: …"` outside macOS. Remove that with the stubs.
 - Shortcuts are written with `mod`, which is Cmd on macOS and Ctrl elsewhere. `cmd` is the key with the logo. Outside macOS there is no menu
   bar to run them, so `commands::on_key` does. Two shortcuts that differ only in Ctrl collide there.
@@ -213,6 +222,12 @@ Linux is tested. Windows is only compiled and nobody has run it, so say so where
 - `build.rs` makes the core with Blood, or takes the one that `ABP_CORE` names. On Windows it is a DLL, because Blood makes no static library there.
   Without `LIB`, a check for Windows leaves the core out with a warning.
 - SQLite files are written by the system's library on macOS, by one that Cargo compiles on Linux, and by `winsqlite3.dll` on Windows.
+- The tabs are in the titlebar everywhere. On X11 Rune draws the frame only with `own_frame`, which `tabs::titlebar` sets. The window's
+  buttons can be at both ends: `Cx::chrome_insets` says how much room they take.
+- `launch::is_first` keeps one AB+ running, except with `ABP_SETTINGS` and in builds with `tooling`. Commands that need no window are run before it.
+- Linux opens files by their type, not by their ending. `linux/share/mime.xml` has the types that shared-mime-info lacks, and
+  `local.lab.abplus.desktop` lists what AB+ opens. Folders are left out, or AB+ could become the file manager of a small desktop.
+- Rune opens most libraries by name when it starts, so `dpkg-shlibdeps` misses them. `linux/package.sh` lists them.
 - Rune has no `native_view_under` on X11, and its `NativeView` has no handle there until its place is in a window.
 
 Updates use `rune-update`, but not its `UpdaterService`, which downloads before the person agrees and hands over no notes.

@@ -1,24 +1,28 @@
-//! Which app opens which files. None of it works on Windows yet.
+//! Which app opens which files on Windows, where only the person can change it. Nobody has run this yet.
 
-use std::ffi::{CString, c_char, c_void};
+use std::path::{Path, PathBuf};
 
-/// Whether AB+ can become the app that opens a type of file. The settings leave it out otherwise.
+/// Whether AB+ can become the app that opens a type of file.
 pub const SETS_DEFAULTS: bool = false;
+pub const ABOUT_DEFAULTS: &str = "Windows Settings has the list of which app opens which files.";
+pub const NOT_INSTALLED: &str = "";
+/// The page of the system's settings where the person can do it instead.
+pub const DEFAULTS_PAGE: Option<&str> = Some("ms-settings:defaultapps");
 
-const LATER: &str = "This doesn't work on Windows yet";
+pub fn default_app(_: &str) -> Option<PathBuf> {
+    None
+}
 
-pub unsafe fn ab_default_app(_ext: *const c_char, _out: *mut c_char, _len: usize) -> bool {
+pub fn set_default_app(_: &str, _: &Path) -> Result<(), String> {
+    Err("Windows lets only you change this".into())
+}
+
+pub fn bundle() -> Option<PathBuf> {
+    None
+}
+
+pub fn in_finder() -> bool {
     false
 }
 
-pub unsafe fn ab_set_default_app(_ext: *const c_char, _app: *const c_char, done: extern "C" fn(*mut c_void, *const c_char), context: *mut c_void) {
-    // The answer is copied before this returns.
-    let why = CString::new(LATER).unwrap_or_default();
-    done(context, why.as_ptr());
-}
-
-pub unsafe fn ab_in_finder() -> bool {
-    false
-}
-
-pub unsafe fn ab_show_finder_settings() {}
+pub fn show_finder_settings() {}

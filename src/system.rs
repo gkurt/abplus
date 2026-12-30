@@ -8,9 +8,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rune::NativeView;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use rune::{FileDialogError, NativeView};
 
+#[cfg(target_os = "linux")]
+pub mod freedesktop;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -94,6 +96,14 @@ pub fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 
 pub fn why_not_started(program: &str, e: &io::Error) -> String {
     if e.kind() == io::ErrorKind::NotFound { format!("{program} isn't installed") } else { format!("{program}: {e}") }
+}
+
+/// Why the window for picking files did not open.
+pub fn why_no_dialog(e: &FileDialogError) -> String {
+    if cfg!(target_os = "linux") && e.0.contains("portal") {
+        return "The window for picking files needs xdg-desktop-portal, which this desktop doesn't have. Files can also be dropped here.".into();
+    }
+    e.to_string()
 }
 
 /// Characters that a name can't have, or that mean something else in one.

@@ -2,17 +2,14 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
 
-use rune::{El, FileDialogOptions, Pixels, Tx, el, icon, row};
+use rune::{El, FileDialogOptions, Icon, Pixels, Tx, el, icon, row};
 use rune_kit::{ButtonSkin, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement};
 
 use crate::load::file_name;
 use crate::pane::{Open, PaneId};
-use crate::system::{REVEAL, c_path, home};
+use crate::system::{REVEAL, why_no_dialog};
 use crate::viewer::{Viewer, plain_name};
 use crate::window::WinId;
 use crate::{Done, State};
@@ -22,102 +19,6 @@ const SHORT: usize = 8;
 const ICON: f32 = 16.0;
 /// Where `Settings::open_in` keeps the terminal. No extension has a dot in it.
 const TERMINAL: &str = ".terminal";
-const OURS: &str = "local.lab.abplus";
-const FINDER: &str = "/System/Library/CoreServices/Finder.app";
-
-// Popular apps by bundle id, best first. An id also stands for the ids that start with it, such as
-// `com.adobe.Photoshop` for every year's Photoshop.
-
-const EDITORS: &[&str] = &[
-    "com.todesktop.230313mzl4w4u92", // Cursor
-    "com.microsoft.VSCode",
-    "dev.zed.Zed",
-    "com.exafunction.windsurf",
-    "com.sublimetext.4",
-    "com.sublimetext.3",
-    "com.apple.dt.Xcode",
-    "com.jetbrains.intellij",
-    "com.jetbrains.WebStorm",
-    "com.jetbrains.pycharm",
-    "com.jetbrains.goland",
-    "com.jetbrains.rustrover",
-    "com.jetbrains.CLion",
-    "com.jetbrains.PhpStorm",
-    "com.jetbrains.rubymine",
-    "com.jetbrains.rider",
-    "com.panic.Nova",
-    "com.barebones.bbedit",
-    "com.google.android.studio",
-    "com.vscodium",
-    "com.macromates.TextMate",
-    "com.coteditor.CotEditor",
-    "com.neovide.neovide",
-    "org.vim.MacVim",
-    "org.gnu.Emacs",
-    "com.apple.TextEdit",
-];
-const MARKDOWN: &[&str] = &["abnerworks.Typora", "md.obsidian", "pro.writer.mac"];
-const BROWSERS: &[&str] = &[
-    "com.apple.Safari",
-    "com.google.Chrome",
-    "company.thebrowser",
-    "org.mozilla.firefox",
-    "com.microsoft.edgemac",
-    "com.brave.Browser",
-    "com.vivaldi.Vivaldi",
-    "com.operasoftware.Opera",
-    "com.kagi.kagimacOS",
-    "app.zen-browser.zen",
-];
-const TABLES: &[&str] = &["com.apple.iWork.Numbers", "com.apple.Numbers", "com.microsoft.Excel", "org.libreoffice", "asc.onlyoffice.ONLYOFFICE"];
-const PICTURES: &[&str] = &[
-    "com.apple.Preview",
-    "com.adobe.Photoshop",
-    "com.figma.Desktop",
-    "com.pixelmatorteam.pixelmator",
-    "com.seriflabs.affinity",
-    "com.canva.affinity",
-    "com.bohemiancoding.sketch3",
-    "com.adobe.illustrator",
-    "com.flyingmeat.Acorn",
-    "org.gimp.gimp",
-    "com.apple.Photos",
-];
-const PDFS: &[&str] = &["com.apple.Preview", "com.adobe.Acrobat", "com.adobe.Reader", "com.readdle.PDFExpert-Mac", "net.sourceforge.skim-app.skim"];
-const PLAYERS: &[&str] = &[
-    "org.videolan.vlc",
-    "com.colliderli.iina",
-    "com.apple.QuickTimePlayerX",
-    "com.firecore.infuse",
-    "com.apple.Music",
-    "com.apple.TV",
-    "org.audacityteam.audacity",
-];
-const DATABASES: &[&str] = &[
-    "com.tinyapp.TablePlus",
-    "net.sourceforge.sqlitebrowser",
-    "com.jetbrains.datagrip",
-    "org.jkiss.dbeaver.core.product",
-    "io.beekeeperstudio.desktop",
-];
-const DOCUMENTS: &[&str] =
-    &["com.microsoft.Word", "com.apple.iWork.Pages", "com.apple.Pages", "org.libreoffice", "asc.onlyoffice.ONLYOFFICE", "com.apple.TextEdit"];
-const SLIDES: &[&str] = &["com.apple.iWork.Keynote", "com.apple.Keynote", "com.microsoft.Powerpoint", "org.libreoffice"];
-const ARCHIVES: &[&str] = &["com.apple.archiveutility", "com.aone.keka", "cx.c3.theunarchiver", "com.macitbetter.betterzip"];
-
-/// Apps that say they open nearly everything, but are not for looking at a file.
-const ODD: &[&str] = &[
-    "com.apple.Automator",
-    "com.apple.shortcuts",
-    "com.apple.ScriptEditor2",
-    "com.apple.Console",
-    "com.apple.FontBook",
-    "com.apple.ColorSyncUtility",
-    "com.apple.BluetoothFileExchange",
-    "com.apple.installer",
-    "com.google.Chrome.app.",
-    "com.microsoft.edgemac.app.",
-];
 
 /// How a terminal is told which folder to start in.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -125,29 +26,11 @@ enum Start {
     /// It takes a folder the way other apps take a file.
     Folder,
     /// It takes an address.
+    #[cfg(unix)]
     Address,
     /// It takes these arguments and then the folder, in a new copy of the app.
     Args(&'static [&'static str]),
 }
-
-/// Terminals by bundle id. macOS's own comes last: a person who has another one picked it.
-const TERMINALS: &[(&str, Start)] = &[
-    ("com.mitchellh.ghostty", Start::Folder),
-    ("com.googlecode.iterm2", Start::Folder),
-    ("dev.warp.Warp-Stable", Start::Folder),
-    ("dev.warp.Warp-Preview", Start::Folder),
-    // `wezterm-gui start --cwd DIR`. It ignores folders it is asked to open.
-    ("com.github.wez.wezterm", Start::Args(&["start", "--cwd"])),
-    ("net.kovidgoyal.kitty", Start::Args(&["--directory"])),
-    ("org.alacritty", Start::Args(&["--working-directory"])),
-    ("com.raphaelamorim.rio", Start::Args(&["--working-dir"])),
-    // The new copy hands `open DIR` to the running one and quits.
-    ("org.tabby", Start::Args(&["open"])),
-    // Opens a tab and types `cd DIR` in it.
-    ("co.zeit.hyper", Start::Folder),
-    ("com.cmuxterm.app", Start::Folder),
-    ("com.apple.Terminal", Start::Folder),
-];
 
 /// The popular apps for a file, by kind, best kind first. `text` is whether the file is plain text.
 fn popular(name: &str, text: bool) -> Vec<&'static [&'static str]> {
@@ -180,11 +63,8 @@ fn extension(name: &str) -> String {
     Path::new(name).extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-fn matches(id: &str, known: &str) -> bool {
-    id.get(..known.len()).is_some_and(|start| start.eq_ignore_ascii_case(known))
-}
-
-/// An app as macOS describes it.
+/// An app as the system describes it. The flag is `d` for the default app of the file, `l` for one that the system lists for it, `h` for one
+/// that isn't meant to be picked, `i` for one that is only installed, and `t` for a terminal that isn't in our list.
 #[derive(Clone, PartialEq, Debug)]
 struct Raw {
     flag: char,
@@ -193,29 +73,7 @@ struct Raw {
     path: PathBuf,
 }
 
-/// Reads what `ab_apps` writes.
-fn parse(text: &str) -> Vec<Raw> {
-    let one = |line: &str| {
-        let mut parts = line.splitn(4, '\t');
-        Some(Raw { flag: parts.next()?.chars().next()?, id: parts.next()?.into(), name: parts.next()?.into(), path: parts.next()?.into() })
-    };
-    text.lines().filter_map(one).collect()
-}
-
-/// Whether an app is where people keep their apps, and not a part of another app or a copy in a build folder.
-fn is_installed(path: &Path) -> bool {
-    let nested = path.parent().is_some_and(|p| p.ancestors().any(|a| a.extension() == Some(OsStr::new("app"))));
-    let places = [
-        "/Applications",
-        "/System/Applications",
-        "/System/Cryptexes",
-        "/System/Volumes/Preboot/Cryptexes",
-        "/System/Library/CoreServices/Applications",
-    ];
-    !nested && (places.iter().any(|p| path.starts_with(p)) || path.starts_with(home().join("Applications")))
-}
-
-/// The apps to suggest, best first: the default one, the one picked last, popular ones, then the others in macOS's order.
+/// The apps to suggest, best first: the default one, the one picked last, popular ones, then the others in the system's order.
 fn rank(all: &[Raw], groups: &[&[&str]], last: Option<&Path>) -> Vec<Raw> {
     let known: Vec<&str> = groups.iter().flat_map(|g| g.iter().copied()).collect();
     // macOS takes TypeScript's `.ts` for video, so a player is no default for text.
@@ -226,7 +84,7 @@ fn rank(all: &[Raw], groups: &[&[&str]], last: Option<&Path>) -> Vec<Raw> {
         r => 2 + known.iter().position(|k| matches(&r.id, k)).unwrap_or(known.len()),
     };
     let wanted = |r: &&Raw| {
-        if matches(&r.id, OURS) || TERMINALS.iter().any(|t| matches(&r.id, t.0)) {
+        if r.flag == 't' || matches(&r.id, OURS) || TERMINALS.iter().any(|t| matches(&r.id, t.0)) {
             return false;
         }
         let odd = r.flag == 'h' || ODD.iter().any(|o| matches(&r.id, o)) || !is_installed(&r.path);
@@ -300,77 +158,32 @@ impl Apps {
 }
 
 #[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn ab_apps(file: *const c_char, ids: *const *const c_char, id_count: usize, paths: *const *const c_char, path_count: usize) -> *mut c_char;
-    fn ab_app_icon(app: *const c_char, rgba: *mut u8, side: usize) -> bool;
-    #[allow(clippy::too_many_arguments)]
-    fn ab_open_in(
-        app: *const c_char,
-        path: *const c_char,
-        kind: u8,
-        args: *const *const c_char,
-        count: usize,
-        done: extern "C" fn(*mut c_void, *const c_char),
-        context: *mut c_void,
-    );
-    fn ab_reveal(path: *const c_char);
-}
-
+#[path = "openin/macos.rs"]
+mod native;
 #[cfg(target_os = "linux")]
 #[path = "openin/linux.rs"]
-pub mod native;
+mod native;
 #[cfg(windows)]
 #[path = "openin/windows.rs"]
-pub mod native;
-#[cfg(not(target_os = "macos"))]
-pub use native::*;
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
-
-fn c_string(s: impl AsRef<OsStr>) -> CString {
-    // Paths and arguments can't hold a zero byte.
-    c_path(s.as_ref().as_ref()).unwrap_or_default()
-}
-
-/// The strings and the pointers to them. The strings have to outlive the pointers.
-fn c_list<T: AsRef<OsStr>>(items: impl IntoIterator<Item = T>) -> (Vec<CString>, Vec<*const c_char>) {
-    let strings: Vec<CString> = items.into_iter().map(c_string).collect();
-    let pointers = strings.iter().map(|s| s.as_ptr()).collect();
-    (strings, pointers)
-}
+mod native;
+pub use native::app_name;
+use native::*;
 
 /// The ranked apps for a file, and the terminals. Slow, so it belongs on a worker.
 fn look_up(file: &Path, text: bool, last: Option<&Path>) -> (Vec<Raw>, Vec<Raw>) {
     let groups = popular(&file_name(file), text);
     // Editors and database tools open more than they tell macOS about.
     let more = groups.iter().filter(|g| **g == EDITORS || **g == DATABASES).flat_map(|g| g.iter().copied());
-    let (_ids, ids) = c_list(more.chain(TERMINALS.iter().map(|t| t.0)));
-    let (_paths, paths) = c_list(last.filter(|p| p.is_dir()));
-    let file = c_string(file);
-    // SAFETY: the lists hold as many valid strings as their lengths say, and the answer is a string that we free.
-    let answer = unsafe {
-        let p = ab_apps(file.as_ptr(), ids.as_ptr(), ids.len(), paths.as_ptr(), paths.len());
-        let answer = if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() };
-        free(p.cast());
-        answer
-    };
-    let all = parse(&answer);
-    let terminals = TERMINALS.iter().filter_map(|t| all.iter().find(|r| r.id.eq_ignore_ascii_case(t.0)).cloned()).collect();
+    let ids: Vec<&str> = more.chain(TERMINALS.iter().map(|t| t.0)).collect();
+    let all = apps(file, &ids, last.filter(|p| p.exists()));
+    let terminals = TERMINALS.iter().filter_map(|t| all.iter().find(|r| r.id.eq_ignore_ascii_case(t.0)).cloned());
+    let terminals = terminals.chain(all.iter().filter(|r| r.flag == 't').cloned()).collect();
     (rank(&all, &groups, last), terminals)
 }
 
 pub fn app_icon(app: &Path) -> Pixels {
-    let side = ICON as usize * 2;
-    let mut rgba = vec![0; side * side * 4];
-    // SAFETY: the buffer holds `side` rows of `side` pixels.
-    let drawn = unsafe { ab_app_icon(c_string(app).as_ptr(), rgba.as_mut_ptr(), side) };
-    if drawn { Pixels::from_rgba(side as u32, side as u32, rgba) } else { Pixels::new() }
+    icon_of(app, ICON as u32 * 2).map_or_else(Pixels::new, |(w, h, rgba)| Pixels::from_rgba(w, h, rgba))
 }
-
-/// Claude's app opens files in a chat, unless it gets an address that names Claude Code.
-const CLAUDE: &str = "com.anthropic.claudefordesktop";
 
 /// What to do with a file outside AB+.
 enum Act {
@@ -389,24 +202,27 @@ fn act(file: &Path, act: &Act) -> Result<(), String> {
     if cfg!(any(test, feature = "tooling")) {
         return Err(match act {
             Act::Open(app) => format!("Test build: would open {} with {}", file.display(), app.display()),
-            Act::ClaudeCode(app) => format!("Test build: would open {} with {}", code_address(file), app.display()),
+            Act::ClaudeCode(app) => format!("Test build: would open {} in Claude Code with {}", project(file).display(), app.display()),
             Act::Terminal(app, how) => format!("Test build: would open {} in {} ({how:?})", folder.display(), app.display()),
             Act::Reveal => format!("Test build: would show {} in Finder", file.display()),
         });
     }
     match act {
         Act::Open(app) => start(app, file, Start::Folder),
-        Act::ClaudeCode(app) => start(app, Path::new(&code_address(file)), Start::Address),
+        Act::ClaudeCode(app) => start_claude_code(app, file),
         Act::Terminal(app, how) => start(app, folder, *how),
-        Act::Reveal => {
-            // SAFETY: the string outlives the call.
-            unsafe { ab_reveal(c_string(file).as_ptr()) };
-            Ok(())
-        }
+        Act::Reveal => reveal(file),
     }
 }
 
-/// A new session of Claude Code in the file's repository, or in its folder, with the file added.
+/// The repository of a file, or its folder.
+fn project(file: &Path) -> PathBuf {
+    let folder = if file.is_dir() { file } else { file.parent().unwrap_or(file) };
+    crate::git::root(folder).unwrap_or_else(|| folder.to_owned())
+}
+
+/// For Claude's app: a new session of Claude Code in the file's repository, or in its folder, with the file added.
+#[cfg(unix)]
 fn code_address(file: &Path) -> String {
     let safe = |p: &Path| {
         let bytes = p.as_os_str().as_encoded_bytes().iter();
@@ -417,37 +233,7 @@ fn code_address(file: &Path) -> String {
     if file.is_dir() {
         return format!("claude://code/new?folder={}", safe(file));
     }
-    let folder = file.parent().unwrap_or(Path::new("/"));
-    let root = crate::git::root(folder).unwrap_or_else(|| folder.to_owned());
-    format!("claude://code/new?folder={}&file={}", safe(&root), safe(file))
-}
-
-fn start(app: &Path, target: &Path, how: Start) -> Result<(), String> {
-    extern "C" fn done(context: *mut c_void, error: *const c_char) {
-        // SAFETY: `context` is the box made below, and AppKit answers once.
-        let send = unsafe { Box::from_raw(context.cast::<Sender<Option<String>>>()) };
-        let error = (!error.is_null()).then(|| unsafe { CStr::from_ptr(error) }.to_string_lossy().into_owned());
-        let _ = send.send(error);
-    }
-    let name = app.file_stem().unwrap_or_default().to_string_lossy();
-    if !app.exists() {
-        return Err(format!("{name} is no longer installed."));
-    }
-    let args = match how {
-        Start::Folder | Start::Address => vec![],
-        Start::Args(before) => before.iter().map(OsStr::new).chain([target.as_os_str()]).collect(),
-    };
-    let (_args, args) = c_list(args);
-    let (app, path) = (c_string(app), c_string(target));
-    let (send, receive) = channel::<Option<String>>();
-    // SAFETY: the strings outlive the call, which copies them. `done` gets the box back.
-    let kind = if how == Start::Address { 2 } else { u8::from(target.is_dir()) };
-    unsafe { ab_open_in(app.as_ptr(), path.as_ptr(), kind, args.as_ptr(), args.len(), done, Box::into_raw(Box::new(send)).cast()) };
-    match receive.recv_timeout(Duration::from_secs(60)) {
-        Ok(None) => Ok(()),
-        Ok(Some(why)) => Err(format!("{name} did not open: {why}")),
-        Err(_) => Err(format!("{name} did not respond.")),
-    }
+    format!("claude://code/new?folder={}&file={}", safe(&project(file)), safe(file))
 }
 
 fn is_text(o: &Open) -> bool {
@@ -479,7 +265,7 @@ fn find(s: &State, o: &Open) {
         let found = Found {
             apps: apps.into_iter().map(with_icon).collect(),
             terminals: terminals.into_iter().map(with_icon).collect(),
-            finder: app_icon(Path::new(FINDER)),
+            finder: app_icon(&file_manager()),
         };
         Done::Apps { key, found }
     });
@@ -513,11 +299,12 @@ pub fn open_with(s: &mut State, pane: PaneId, app: PathBuf) {
 }
 
 fn terminal_with(s: &mut State, pane: PaneId, id: &str, app: PathBuf) {
-    let Some((_, how)) = TERMINALS.iter().find(|t| t.0.eq_ignore_ascii_case(id)) else { return };
+    // One that is not in the list starts in the folder that it is started from.
+    let how = TERMINALS.iter().find(|t| t.0.eq_ignore_ascii_case(id)).map_or(Start::Folder, |t| t.1);
     if s.settings.open_in.insert(TERMINAL.into(), app.clone()).as_ref() != Some(&app) {
         s.save_settings();
     }
-    run(s, pane, Act::Terminal(app, *how));
+    run(s, pane, Act::Terminal(app, how));
 }
 
 /// Opens the panel's file in the app used last for its type.
@@ -552,9 +339,9 @@ pub fn opened(s: &mut State, pane: PaneId, result: Result<(), String>) {
 
 fn choose(s: &mut State, pane: PaneId, tx: &mut Tx) {
     let Some(name) = open(s, pane).map(|o| file_name(&o.path)) else { return };
-    let options = FileDialogOptions { title: format!("Open {name} in"), directory: Some("/Applications".into()), ..Default::default() };
-    tx.open_file(options.filter("Apps", &["app"]), move |s: &mut State, result, _| match result {
-        Ok(Some(app)) if app.extension().is_some_and(|e| e == "app") => {
+    let options = FileDialogOptions { title: format!("Open {name} in"), directory: Some(APPS.into()), ..Default::default() };
+    tx.open_file(options.filter("Apps", &[APP]), move |s: &mut State, result, _| match result {
+        Ok(Some(app)) if app.extension().is_some_and(|e| e == APP) => {
             open_with(s, pane, app);
             // Its icon goes on the button.
             if let Some(o) = open(s, pane) {
@@ -563,17 +350,27 @@ fn choose(s: &mut State, pane: PaneId, tx: &mut Tx) {
         }
         Ok(Some(other)) => say(s, pane, Some(format!("{} is not an app.", file_name(&other)))),
         Ok(None) => {}
-        Err(e) => say(s, pane, Some(e.to_string())),
+        Err(e) => say(s, pane, Some(why_no_dialog(&e))),
     });
 }
 
-pub fn picture(p: &Pixels) -> El {
+/// The icon of an app, or a plain one for an app without.
+fn picture(p: &Pixels, k: &Kit) -> El {
+    if p.size() == (0, 0) {
+        return icon(&NO_ICON, ICON).color(k.c.icon_muted).a11y_hidden();
+    }
     el().size(ICON, ICON).pixels(p).a11y_hidden()
 }
 
-fn app_item(pane: PaneId, a: &App) -> MenuItem {
+static NO_ICON: Icon = Icon {
+    name: "ab-app",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" fill="none"/><path d="M2.5 6H13.5" stroke="currentColor" fill="none"/>"#,
+};
+
+fn app_item(pane: PaneId, a: &App, k: &Kit) -> MenuItem {
     let path = a.raw.path.clone();
-    let item = MenuItem::new(a.raw.title()).key(path.to_string_lossy()).lead(picture(&a.icon));
+    let item = MenuItem::new(a.raw.title()).key(path.to_string_lossy()).lead(picture(&a.icon, k));
     let item = if a.raw.flag == 'd' { item.shortcut("Default") } else { item };
     item.on_select(move |s: &mut State| open_with(s, pane, path.clone()))
 }
@@ -606,10 +403,10 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
         menu = menu.group_label("Open in");
     }
     for a in &found.apps[..short] {
-        menu = menu.item(app_item(pane, a));
+        menu = menu.item(app_item(pane, a, k));
     }
     if short < found.apps.len() {
-        let rest = found.apps[short..].iter().map(|a| MenuEntry::item(app_item(pane, a))).collect();
+        let rest = found.apps[short..].iter().map(|a| MenuEntry::item(app_item(pane, a, k))).collect();
         menu = menu.item(MenuItem::new("More").key("more").lead(el().size(ICON, ICON)).submenu_entries(rest));
     }
     if !found.terminals.is_empty() {
@@ -620,7 +417,7 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
         menu = menu.item(
             MenuItem::new(&t.raw.name)
                 .key(path.to_string_lossy())
-                .lead(picture(&t.icon))
+                .lead(picture(&t.icon, k))
                 .on_select(move |s: &mut State| terminal_with(s, pane, &id, path.clone())),
         );
     }
@@ -633,7 +430,7 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
         }));
     }
     let menu = menu
-        .item(MenuItem::new(REVEAL).key("finder").lead(picture(&found.finder)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
+        .item(MenuItem::new(REVEAL).key("finder").lead(picture(&found.finder, k)).on_select(move |s: &mut State| run(s, pane, Act::Reveal)))
         .item(MenuItem::new("Other…").key("other").lead(el().size(ICON, ICON)).on_select_tx(move |s: &mut State, tx| choose(s, pane, tx)))
         .item(
             MenuItem::new("Copy Path")
@@ -658,7 +455,7 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
     if let Some(a) = app {
         let help = format!("Open in {}", a.raw.title());
         let press = move |s: &mut State| open_last(s, pane);
-        let main = IconButton::from_el(picture(&a.icon))
+        let main = IconButton::from_el(picture(&a.icon, k))
             .variant(IconButtonVariant::Ghost)
             .help(help)
             .shortcut(crate::keys::OPEN_LAST)
@@ -673,16 +470,20 @@ pub fn button(s: &State, w: WinId, pane: PaneId, k: &Kit, layer: &mut Vec<El>) -
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     const VSCODE: &str = "com.microsoft.VSCode";
 
+    #[cfg(target_os = "macos")]
     fn app(flag: char, id: &str, path: &str) -> Raw {
         Raw { flag, id: id.into(), name: file_name(Path::new(path)).trim_end_matches(".app").into(), path: path.into() }
     }
 
+    #[cfg(target_os = "macos")]
     fn names(apps: &[Raw]) -> Vec<&str> {
         apps.iter().map(|a| &*a.name).collect()
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn popular_apps_come_after_the_default_and_the_last_one() {
         let all = [
@@ -697,6 +498,7 @@ mod tests {
         assert_eq!(names(&rank(&all, &[EDITORS], Some(Path::new("/Applications/Other.app"))))[..3], ["Xcode", "Other", "Cursor"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn claude_code_starts_in_the_repository_of_the_file() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -705,6 +507,7 @@ mod tests {
         assert_eq!(code_address(Path::new("/")), "claude://code/new?folder=/");
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_video_player_is_not_the_first_app_for_source_code() {
         let vlc = app('d', PLAYERS.iter().find(|p| p.contains("vlc")).unwrap(), "/Applications/VLC.app");
@@ -714,6 +517,7 @@ mod tests {
         assert!(rank(&all, &popular("clip.ts", false), None)[0].id.contains("vlc"));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn this_app_terminals_copies_and_helpers_are_left_out() {
         let all = [
@@ -742,17 +546,11 @@ mod tests {
         assert_eq!(popular("a.ts", false), [PLAYERS]);
         assert_eq!(popular("server.key", true), [EDITORS]);
         assert!(popular("raw.bin", false).is_empty());
-        assert!(matches("com.adobe.Photoshop", "com.adobe.photoshop") && !matches("com.adobe", "com.adobe.Photoshop"));
-    }
-
-    #[test]
-    fn odd_lines_from_macos_are_skipped() {
-        assert_eq!(parse("d\ta.b\tName\t/x/Name.app\njunk\n\n"), [app('d', "a.b", "/x/Name.app")]);
     }
 
     /// `cargo test real_apps -- --nocapture` lists what this Mac has for the samples.
     #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "later: the list of apps")]
+    #[cfg(target_os = "macos")]
     fn real_apps() {
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
         let mut files: Vec<PathBuf> = std::fs::read_dir(samples).unwrap().map(|e| e.unwrap().path()).collect();
@@ -771,7 +569,7 @@ mod tests {
             );
             assert!(terminals.iter().any(|t| t.id == "com.apple.Terminal"));
         }
-        assert_eq!(app_icon(Path::new(FINDER)).size(), (32, 32));
+        assert_eq!(app_icon(&file_manager()).size(), (32, 32));
     }
 
     #[test]
@@ -781,6 +579,7 @@ mod tests {
 
     /// Opens a real app, so it runs only when asked: `ABP_TEST_APP=/path/Test.app cargo test -- --ignored`. The app should
     /// log what it was given, to be read by hand.
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
     fn files_and_folders_reach_the_app() {

@@ -11,7 +11,7 @@ use rune::{Align, El, Key, KeyEvent, PointerPress, ScrollSpec, SurfaceFit, Tx, c
 use rune_kit::{Kit, ScrollBar, Spinner};
 
 use crate::core::{Bytes, Doc, Info, Mode};
-use crate::fileops::{From, grips};
+use crate::fileops::{self, From, grips};
 use crate::files::{self, Item, Kind};
 use crate::load::{Loaded, file_name};
 use crate::pane::{Pane, PaneId, next_version};
@@ -83,12 +83,12 @@ pub fn choices(path: &Path) -> Vec<Viewer> {
 }
 
 /// Does something with the whole state after a key, which a viewer can't reach.
-pub fn later(tx: &Tx, f: impl FnOnce(&mut State, WinId) + Send + 'static) {
+pub fn later(tx: &Tx, f: impl FnOnce(&mut State, WinId, &mut Tx) + Send + 'static) {
     let key = tx.window_key().map(str::to_owned);
     if let Some(app) = APP.get() {
-        app.update(move |s, _| {
+        app.update(move |s, tx| {
             let w = s.window_of(key.as_deref());
-            f(s, w);
+            f(s, w, tx);
         });
     }
 }
@@ -231,7 +231,7 @@ impl Body for Grid {
                     g.choose(None);
                 }
             })
-            .on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_menu(w, &own, Kind::Folder, From::Grid(id), at));
+            .on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_menu(w, &own, Kind::Folder, From::Grid(id), at, tx));
         if shown == 0 {
             let hidden = self.items.len();
             return out.child(match hidden {
@@ -291,13 +291,13 @@ impl Body for Grid {
         match &ev.key {
             Key::Up if ev.mods.cmd => {
                 let Some(up) = self.path.parent().map(Path::to_owned) else { return false };
-                later(tx, move |s, w| s.enter(w, s.focused(w), &up));
+                later(tx, move |s, w, _| s.enter(w, s.focused(w), &up));
             }
             Key::Enter => {
                 let Some(at) = self.at else { return false };
                 let (path, dir) = (self.path.join(&self.items[at].name), self.items[at].dir);
                 let apart = ev.mods.alt || ev.mods.cmd;
-                later(tx, move |s, w| s.open_item(w, s.focused(w), &path, dir, apart));
+                later(tx, move |s, w, _| s.open_item(w, s.focused(w), &path, dir, apart));
             }
             Key::Escape if self.at.is_some() => self.choose(None),
             Key::Left => self.step(-1, tx),
@@ -306,14 +306,14 @@ impl Body for Grid {
             Key::Down => self.step(columns, tx),
             Key::Home => self.step(isize::MIN / 2, tx),
             Key::End => self.step(isize::MAX / 2, tx),
-            Key::Command(_) | Key::Backspace => {
+            Key::Command(_) | Key::Backspace | Key::Delete => {
                 let path = self.chosen().unwrap_or_else(|| self.path.clone());
-                let ours = matches!(ev.key, Key::Command('c' | 'v')) || (ev.key == Key::Backspace && ev.mods.cmd && self.at.is_some());
+                let ours = fileops::takes(ev) && (matches!(ev.key, Key::Command('c' | 'v')) || self.at.is_some());
                 if !ours {
                     return false;
                 }
                 let ev = ev.clone();
-                later(tx, move |s, w| _ = s.file_key(w, &path, &ev));
+                later(tx, move |s, w, tx| _ = s.file_key(w, &path, &ev, tx));
             }
             _ => return false,
         }

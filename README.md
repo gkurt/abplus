@@ -22,7 +22,15 @@ You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command li
 
 ## Linux and Windows
 
-AB+ builds and starts on Linux. The Windows version compiles, but nobody has run it.
+AB+ runs on Linux. The Windows version compiles, but nobody has run it.
+
+```sh
+sudo apt install ./abplus_0.1.0_amd64.deb    # Debian, Ubuntu and what is built on them
+tar xf abplus-0.1.0-linux-x86_64.tar.gz && abplus-0.1.0-linux-x86_64/install.sh   # others: installs in ~/.local
+```
+
+On other distributions AB+ needs Vulkan with a driver (Mesa has one that works without a graphics card), `libxkbcommon`, for X11 also
+`libxkbcommon-x11`, and `xdg-utils` and `shared-mime-info`. The window for picking files comes from `xdg-desktop-portal`, which desktops have.
 
 Some things need a part of macOS that has no replacement on the other two yet. These files open as text, as the files in them or as
 bytes, with a note that says so: web pages, mail, books, notebooks, slides, documents, 3D models, fonts, and HEIC, TIFF and other
@@ -35,7 +43,22 @@ such as text whose font is not in the file. A page that takes longer than 20 sec
 password don't open. A PDF becomes PNG pictures, text or RTF there, and the text in scanned pages can't be recognized.
 
 Shortcuts have Ctrl in place of Cmd. Three differ, because Cmd and Ctrl are one key there: Ctrl-Shift-C opens the folder in a terminal,
-Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar, so the command menu (F1) has every command.
+Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There is no menu bar. The button with three lines, or
+F10, opens a menu with every command, and so does the command menu (F1). Ctrl-Q quits.
+
+On Linux:
+
+- A second `abp file`, or a double click on a file, opens a tab in the window that is there. `abp --new-window` opens another window.
+- Files are copied, cut and pasted between AB+ and the file managers of GNOME, KDE, Xfce and others. Cut files are moved when they are
+  pasted. Delete moves a file to the Trash, and Shift-Delete deletes it after a question.
+- "Open in" lists the installed apps for a file, terminals, and Claude Code if it is installed.
+- The settings can make AB+ the default app once it is installed. Its package adds types that Linux doesn't know, such as Parquet and JSON lines.
+- The settings have an icon for the tray. KDE and most bars show it, and GNOME does with an extension.
+- A tab that is dragged out of the window gets a window of its own. Only on macOS do other apps get its files; rows of the file tree can be
+  dragged to them everywhere.
+- Updates come with the packages.
+
+On Windows, `register.ps1` in the ZIP file adds AB+ to "Open with" and `abp` to the PATH, for the current user.
 
 7-Zip and RAR files need `bsdtar`, which is in the package `libarchive-tools` on Debian and Ubuntu, and on Windows as `tar`. Settings are in
 `~/.config/abplus` on Linux and in `%APPDATA%\abplus` on Windows.
@@ -43,7 +66,9 @@ Ctrl-Alt-N moves a tab to a new window, and Ctrl-Alt-M merges all windows. There
 ```sh
 cargo build --release     # on Linux, with Blood installed or a ready core in ABP_CORE
 linux/run.sh cargo test --release -j 6   # on a Mac, in a container
+linux/run.sh linux/package.sh            # the .deb and .tar.gz, in dist/
 windows/build.sh          # on a Mac: abp.exe and viewcore.dll, which stay together
+windows/package.sh        # the same as a ZIP file, in dist/
 ```
 
 ## Formats

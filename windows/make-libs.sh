@@ -13,6 +13,8 @@ def() { # def OUT NAME: OUT.lib from NAME.def or NAME.def.in
   "$B/llvm-dlltool" -m $D -d "$O/tmp/$1.def" -l "$O/$1.lib"
 }
 def kernel32 kernel32; def bcrypt bcrypt; def ws2_32 ws2_32; def ntdll ntdll; def userenv userenv; def dbghelp dbghelp; def shell32 shell32
+# What the updater asks for.
+def secur32 secur32; def crypt32 crypt32; def version version
 def synchronization api-ms-win-core-synch-l1-2-0
 # vcruntime140.dll is not part of Windows, but ucrtbase.dll is and exports the same functions.
 def ucrt ucrtbase

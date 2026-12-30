@@ -1,7 +1,6 @@
-use std::ffi::{OsString, c_char, c_int, c_long};
+use std::ffi::{c_char, c_int, c_long};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr::null;
@@ -18,10 +17,8 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
 }
 
-/// Bytes that a system function gave for a path or a text.
-pub fn os_string(bytes: Vec<u8>) -> OsString {
-    OsString::from_vec(bytes)
-}
+/// Programs write to the terminal that they are started from by themselves here.
+pub fn use_terminal() {}
 
 /// When a file was changed, in seconds since 1970.
 pub fn changed(about: &Metadata) -> i64 {

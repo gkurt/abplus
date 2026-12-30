@@ -1,7 +1,7 @@
 //! The strip of tabs at the top of a window. A tab can be dragged along it, onto the panels to split
 //! them, to another window, or out of every window to get its own.
 
-use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, PointerPress, col, el, icon, row, text};
+use rune::{Color, DragPayload, El, Icon, PayloadHoverPhase, PointerPress, Titlebar, col, el, icon, row, text};
 use rune_kit::{IconButton, Kit};
 
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use crate::pane::{Pane, PaneId};
 use crate::view::{self, panel_button};
 use crate::viewer::Viewer;
 use crate::window::{Tab, WinId};
-use crate::{Dragged, State, crumbs, folder_icons, icons, keys, repo, side};
+use crate::{Dragged, State, commands, crumbs, folder_icons, icons, keys, repo, side};
 
 pub const STRIP: f32 = 44.0;
 const TAB_H: f32 = 30.0;
@@ -20,15 +20,21 @@ const TAB: f32 = 200.0;
 /// The widest tab with several panels.
 const MOST: f32 = 420.0;
 
-/// `inset` is the room that the window's own buttons take at the start.
-pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The tabs are where the title would be, on every system.
+pub fn titlebar() -> Titlebar {
+    Titlebar::new(STRIP).own_frame(true)
+}
+
+/// `inset` is the room that the window's own buttons take at the start and at the end.
+pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: [f32; 2], k: &Kit, layer: &mut Vec<El>) -> El {
     let win = s.win(w);
-    let mut bar = row().key("strip").w_full().h(STRIP).pl(inset + 8.0).pr(8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
+    let mut bar = row().key("strip").w_full().h(STRIP).pl(inset[0] + 8.0).pr(inset[1] + 8.0).gap(6.0).center_y().fill(k.c.bg_base).window_drag();
     let tools = s.pane(s.focused(w)).filter(|p| p.open.is_some()).map_or(Vec::new(), |p| view::actions(s, w, p, width, false, k, layer));
-    let mut left = width - inset - 16.0 - 34.0 - view::actions_width(s, w, width);
+    let mut left = width - inset[0] - inset[1] - 16.0 - 34.0 - view::actions_width(s, w, width);
     if !with_side {
-        bar = bar.child(panel_button(w, k));
-        left -= 34.0;
+        let menu = commands::menu_button(s, w, k, layer);
+        left -= if menu.is_some() { 68.0 } else { 34.0 };
+        bar = bar.children(menu).child(panel_button(w, k));
     }
     let wide: Rc<[f32]> = widths(&win.tabs.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
     let mut tabs = row().key("tabs").h(TAB_H).gap(GAP).center_y();
@@ -182,7 +188,7 @@ fn names(s: &State, w: WinId, t: &Tab, title: &str, width: f32, ink: Color, k: &
         let name = p.name().unwrap_or_else(|| "Empty".into());
         let name = if p.unsaved() { format!("• {name}") } else { name };
         let (tab, id, ink) = (t.id, *id, if *id == t.focus { ink } else { k.c.text_muted });
-        out = out.child(one(id, name, ink).on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_tab_menu(w, tab, Some(id), at)));
+        out = out.child(one(id, name, ink).on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_tab_menu(w, tab, Some(id), at, tx)));
     }
     out
 }
@@ -220,7 +226,7 @@ fn tab(s: &State, w: WinId, t: &Tab, width: f32, drop_before: bool, k: &Kit) -> 
         .drag_preview_label(name)
         .on_press(move |s: &mut State| s.show_tab(w, id))
         .on_double_press(move |s: &mut State| s.keep_tab(w))
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _| s.open_tab_menu(w, id, None, at))
+        .on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_tab_menu(w, id, None, at, tx))
         .on_middle_press(move |s: &mut State| s.close_tab(w, id))
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Dragged::Tab(id))))
         .on_payload_drag_start(move |s: &mut State, _, tx| s.tab_drag_started(id, tx))
@@ -238,7 +244,8 @@ static PLUS: Icon = Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5
 
 /// The strip above what the window shows.
 /// What stays at the top of a window without tabs, over its page: a place to drag the window by, and the button of a hidden side panel.
-pub fn no_strip(w: WinId, with_side: bool, inset: f32, k: &Kit) -> El {
+pub fn no_strip(s: &State, w: WinId, with_side: bool, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
+    let menu = if with_side { None } else { commands::menu_button(s, w, k, layer) };
     row()
         .key("no-strip")
         .absolute(0.0, 0.0)
@@ -247,6 +254,8 @@ pub fn no_strip(w: WinId, with_side: bool, inset: f32, k: &Kit) -> El {
         .pl(inset + 8.0)
         .center_y()
         .window_drag()
+        .gap(6.0)
+        .children(menu)
         .children((!with_side).then(|| panel_button(w, k)))
 }
 

@@ -359,7 +359,7 @@ impl Search {
                 let first = || self.rows.iter().copied().find(|r| matches!(r, Row::Hit(..)));
                 let Some(row) = self.at.or_else(first) else { return typing };
                 let (id, apart) = (self.pane.get(), ev.mods.cmd || ev.mods.alt);
-                later(tx, move |s, w| s.press_found(w, id, row, apart));
+                later(tx, move |s, w, _| s.press_found(w, id, row, apart));
             }
             Key::Escape if self.stop.is_some() => self.end(),
             _ => return false,
