@@ -1,6 +1,6 @@
 //! Files on the clipboard, copies and the Trash on Linux and Windows, through Rune.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::{ClipboardContent, ClipboardOffer, Mods, TrashError, Tx};

@@ -93,7 +93,7 @@ fn main(s: &State, w: WinId, id: PaneId, k: &Kit) -> El {
 
 /// What the mouse and single keys do, which tooltips leave out.
 fn tips(k: &Kit) -> El {
-    const TIPS: [(&str, &str); 24] = [
+    const TIPS: [(&str, &str); 26] = [
         ("F1 or ⇧⌘P", "Open the command menu"),
         ("F", "Full screen, while no text is being edited and the side panel is not in use"),
         ("M", "Maximize or restore. In the player M mutes the sound"),
