@@ -1,8 +1,8 @@
 // The picture being edited: what was drawn on it, and what was cut, turned and resized. Each step but drawing makes a new
 // stage. Every stage has a drawing of its own, and their undo histories are linked, so that Undo walks through all of them.
-import { type Backdrop, type ImageGeometry, ImageCache, loadTextFont, scaleTranslate, type Shape } from 'drawzee';
-import { createDrawing, type Drawing } from 'drawzee/dom';
-import { drawScene, loadInk } from 'drawzee/web';
+import { type Backdrop, type ImageGeometry, ImageCache, loadTextFont, scaleTranslate, type Shape } from 'drawz';
+import { createDrawing, type Drawing } from 'drawz/dom';
+import { drawScene, loadInk } from 'drawz/web';
 import { send } from './app.ts';
 
 /** The page of a drawing is this wide, in its own units. */

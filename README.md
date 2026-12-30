@@ -294,7 +294,7 @@ A colour or a size goes to the selected mark, or else to the next one. The size 
 page, so 4 looks the same on a photo and on a letter.
 
 **Pictures** in PNG, JPEG, TIFF, WebP, HEIC, GIF and BMP can also be cropped, rotated, flipped and resized. The tools are those of
-[drawzee](https://github.com/gkurt/drawzee). What is drawn can be changed until the picture is rotated, flipped or resized, which makes it part
+[drawz](https://github.com/gkurt/drawz). What is drawn can be changed until the picture is rotated, flipped or resized, which makes it part
 of the picture. Undo brings it back.
 
 | Keys | |
@@ -784,7 +784,7 @@ app, a key and a server of its own.
 The file icons and the look of the file tree come from [Pierre's trees](https://trees.software), under the Apache License 2.0. See
 `icon/PIERRE-LICENSE.md` for the licence and what was changed.
 
-The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), under the MIT License. `src/draw/page/LICENSES.txt` has its
+The picture editor is made with [drawz](https://github.com/gkurt/drawz), under the MIT License. `src/draw/page/LICENSES.txt` has its
 licence, and those of the libraries and the font that come with it.
 
 The page of the Markdown editor is made with [ProseMirror](https://prosemirror.net), under the MIT License. `src/rich/page/LICENSES.txt` has the licences

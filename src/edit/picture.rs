@@ -81,7 +81,7 @@ const MOST_PIXELS: u64 = 64_000_000;
 /// The shapes of a crop, in the order of the page.
 const SHAPES: [&str; 6] = ["Any", "Same", "1:1", "4:3", "3:2", "16:9"];
 
-/// The tools that only pictures have: the name that drawzee has for each, or one of the calls of the page.
+/// The tools that only pictures have: the name that drawz has for each, or one of the calls of the page.
 const OWN: [(&str, &Icon, &str, &str, bool); 14] = [
     ("brush", &icons::BRUSH, "Brush", "B", false),
     ("callout", &icons::CALLOUT, "Callout", "shift+T", false),

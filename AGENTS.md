@@ -71,8 +71,8 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `draw.wgsl` make pictures of it, `view.rs` is what the panel shows, and `write.rs` writes other types.
 - `src/font.rs`: showing fonts. `src/font/apple.rs` uses CoreText (`font.m`), and `src/font/drawn.rs` is for elsewhere: `file.rs` reads what is
   in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
-- `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
-  `DRAWZEE` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawzee.
+- `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawz, which
+  `DRAWZ` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawz.
 - `src/edit/rich.rs`: the editor for Markdown as it looks. `src/edit/rich/`: `read.rs` makes blocks of a file (`tree.rs`) and knows the lines of each,
   `write.rs` puts the file together again, `line.rs` writes one line of text, `wire.rs` is the JSON of the page, and `tries.rs` makes random edits for tests.
 - `src/rich/`: its page, made with ProseMirror. `bun src/rich/build.mjs` checks out the packages of `source/bun.lock` and builds `page/` from `source/`.
@@ -161,7 +161,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page never sends a finished picture. It sends each step and the pixels that were drawn, and `pixels.rs` does the same to the
   original file, so that depth, colours and pixels that nobody touched stay. A new step needs a place in `picture.ts` and in `Step`.
 - Pictures and PDFs are to feel like one editor. A tool that both have goes in `TOOLS` of `tools.rs`, and one that only one of them has in
-  `Marks::own` of its editor. The editor of PDFs follows what drawzee does: a tool stays in use, a new shape is selected, a press beside
+  `Marks::own` of its editor. The editor of PDFs follows what drawz does: a tool stays in use, a new shape is selected, a press beside
   text only ends it, sizes are thousandths of the width, and a run of changes to one mark is one step to undo.
 - The page of the picture editor has no bar. It says what is in use with `bar/…` and `crop/…`, and the app calls `ab.tool`, `ab.color`,
   `ab.size` and `ab.act`. Its bar over a selection stays in the page, because on Linux nothing of Rune can be above a page.

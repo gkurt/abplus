@@ -1,6 +1,6 @@
 // Shows the pixels under the drawing, moved and zoomed as the drawing is.
-import type { Backdrop } from 'drawzee';
-import type { Surface } from 'drawzee/dom';
+import type { Backdrop } from 'drawz';
+import type { Surface } from 'drawz/dom';
 import { canvasOf, pageBox, type Stage } from './picture.ts';
 
 const EDGE = 16;

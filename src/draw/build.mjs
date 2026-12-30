@@ -1,14 +1,14 @@
 // Builds the image editor's page from `source/` into this folder: `bun src/draw/build.mjs`.
-// It needs a checkout of drawzee with its packages installed and `dist/` built. DRAWZEE says where.
+// It needs a checkout of drawz with its packages installed and `dist/` built. DRAWZ says where.
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const here = import.meta.dirname;
-const drawzee = process.env.DRAWZEE ?? join(homedir(), 'Work/Self/drawzee');
-const shadcn = join(drawzee, 'examples/shadcn');
-if (!existsSync(join(drawzee, 'dist/dom.js'))) throw new Error(`There is no built drawzee in ${drawzee}`);
+const drawz = process.env.DRAWZ ?? join(homedir(), 'Work/Self/drawz');
+const shadcn = join(drawz, 'examples/shadcn');
+if (!existsSync(join(drawz, 'dist/dom.js'))) throw new Error(`There is no built drawz in ${drawz}`);
 const load = async (name) => import(pathToFileURL(Bun.resolveSync(name, shadcn)).href);
 const [{ build }, { default: react }, { default: tailwind }] = await Promise.all(['vite', '@vitejs/plugin-react', '@tailwindcss/vite'].map(load));
 
@@ -28,13 +28,13 @@ const out = join(here, 'page');
 await build({
   root: join(here, 'source'),
   configFile: false,
-  // The app hands the renderer over as a file, so the copy that drawzee has in its script is left out.
+  // The app hands the renderer over as a file, so the copy that drawz has in its script is left out.
   plugins: [
-    { name: 'no-inline-ink', enforce: 'pre', load: (id) => (/drawzee_web_inline/.test(id) ? 'export default "";' : null) },
+    { name: 'no-inline-ink', enforce: 'pre', load: (id) => (/drawz_web_inline/.test(id) ? 'export default "";' : null) },
     {
-      name: 'drawzee-registry',
+      name: 'drawz-registry',
       enforce: 'pre',
-      transform: (code, id) => (id.endsWith('/source/style.css') ? code.replace('@drawzee/registry', join(drawzee, 'registry/drawzee')) : null),
+      transform: (code, id) => (id.endsWith('/source/style.css') ? code.replace('@drawz/registry', join(drawz, 'registry/drawz')) : null),
     },
     {
       name: 'licences',
@@ -47,16 +47,16 @@ await build({
   ],
   resolve: {
     alias: [
-      { find: '@/components/drawzee', replacement: join(drawzee, 'registry/drawzee') },
+      { find: '@/components/drawz', replacement: join(drawz, 'registry/drawz') },
       { find: '@/lib', replacement: join(shadcn, 'src/lib') },
       { find: /^tailwindcss$/, replacement: join(shadcn, 'node_modules/tailwindcss/index.css') },
       ...['react-dom', 'react', '@base-ui/react', 'lucide-react', 'clsx', 'tailwind-merge'].map((name) => ({
         find: new RegExp(`^${name}(?=/|$)`),
         replacement: join(shadcn, 'node_modules', name),
       })),
-      { find: /^drawzee$/, replacement: join(drawzee, 'dist/index.js') },
-      { find: /^drawzee\/react$/, replacement: join(drawzee, 'dist/react/index.js') },
-      { find: /^drawzee\/(.+)$/, replacement: join(drawzee, 'dist/$1.js') },
+      { find: /^drawz$/, replacement: join(drawz, 'dist/index.js') },
+      { find: /^drawz\/react$/, replacement: join(drawz, 'dist/react/index.js') },
+      { find: /^drawz\/(.+)$/, replacement: join(drawz, 'dist/$1.js') },
     ],
     dedupe: ['react', 'react-dom', '@base-ui/react', 'lucide-react'],
   },
@@ -73,11 +73,11 @@ await build({
     },
   },
 });
-copyFileSync(join(drawzee, 'dist/drawzee_web_bg.wasm'), join(out, 'ink.wasm'));
-copyFileSync(join(drawzee, 'crates/draw/fonts/PatrickHand-Regular.woff2'), join(out, 'hand.woff2'));
+copyFileSync(join(drawz, 'dist/drawz_web_bg.wasm'), join(out, 'ink.wasm'));
+copyFileSync(join(drawz, 'crates/draw/fonts/PatrickHand-Regular.woff2'), join(out, 'hand.woff2'));
 const more = [
-  ['The renderer of drawzee', readFileSync(join(drawzee, 'THIRD-PARTY-LICENSES.md'), 'utf8')],
-  ['Patrick Hand, the font', readFileSync(join(drawzee, 'crates/draw/fonts/OFL.txt'), 'utf8')],
+  ['The renderer of drawz', readFileSync(join(drawz, 'THIRD-PARTY-LICENSES.md'), 'utf8')],
+  ['Patrick Hand, the font', readFileSync(join(drawz, 'crates/draw/fonts/OFL.txt'), 'utf8')],
 ].map(([name, text]) => `${name}\n\n${text.trim()}`);
 const all = [...[...licences].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text), ...more];
 writeFileSync(join(out, 'LICENSES.txt'), `${all.join(`\n\n${'-'.repeat(80)}\n\n`)}\n`);

@@ -164,7 +164,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 --------------------------------------------------------------------------------
 
-drawzee 0.5.0
+drawz 0.6.0
 
 MIT License
 
@@ -520,7 +520,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-The renderer of drawzee
+The renderer of drawz
 
 # Third-party licenses
 

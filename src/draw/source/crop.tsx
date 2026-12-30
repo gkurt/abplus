@@ -1,5 +1,5 @@
 import { onWheel } from './wheel.ts';
-import type { Surface } from 'drawzee/dom';
+import type { Surface } from 'drawz/dom';
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import type { Stage } from './picture.ts';
 import { type Place, placeOf } from './view.ts';

@@ -28,7 +28,7 @@ export type Act = 'crop' | 'resize' | 'turn-left' | 'turn-right' | 'flip-x' | 'f
 
 /** The app's own calls into the page. The bar of tools is the app's, and hears back with `bar/…` and `crop/…`. */
 export interface Calls {
-  /** By the name that drawzee has for it. */
+  /** By the name that drawz has for it. */
   tool(id: string): void;
   /** For what is selected, or else for the next mark. */
   color(hex: string): void;

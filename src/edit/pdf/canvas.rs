@@ -105,7 +105,7 @@ pub struct Writing {
     pub colour: Colour,
 }
 
-/// The width of a highlighter's line, as drawzee has it.
+/// The width of a highlighter's line, as drawz has it.
 fn broad(size: f64) -> f64 {
     (size * 4.0).max(18.0)
 }

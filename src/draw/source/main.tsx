@@ -11,15 +11,15 @@ import {
   sizeChange,
   type ToolId,
   withOpacity,
-} from 'drawzee';
-import type { Surface } from 'drawzee/dom';
-import { DrawingCanvas } from 'drawzee/react';
-import { ToolbarProvider } from 'drawzee/react/toolbar';
-import { ACTION_LABELS, actionOf, type HistoryAction, selectionActionOf, shortcutOf } from 'drawzee/toolbar';
-import { configureInk } from 'drawzee/web';
+} from 'drawz';
+import type { Surface } from 'drawz/dom';
+import { DrawingCanvas } from 'drawz/react';
+import { ToolbarProvider } from 'drawz/react/toolbar';
+import { ACTION_LABELS, actionOf, type HistoryAction, selectionActionOf, shortcutOf } from 'drawz/toolbar';
+import { configureInk } from 'drawz/web';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DrawzeeSelectionBar } from '@/components/drawzee/drawzee-selection-bar';
+import { DrawzSelectionBar } from '@/components/drawz/drawz-selection-bar';
 import { type Act, type Calls, fail, send, type Setup } from './app.ts';
 import { type Area, CropFrame, shaped } from './crop.tsx';
 import { type Op, Picture, type Stage } from './picture.ts';
@@ -283,7 +283,7 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
               onChange={(area) => setCrop({ ...crop, area })}
             />
           )}
-          {!crop && <DrawzeeSelectionBar surface={surface} inset={{ top: 48, bottom: 8 }} />}
+          {!crop && <DrawzSelectionBar surface={surface} inset={{ top: 48, bottom: 8 }} />}
         </div>
       </div>
     </ToolbarProvider>

@@ -1,6 +1,6 @@
 @import 'tailwindcss' source(none);
 @source './';
-@source '@drawzee/registry';
+@source '@drawz/registry';
 
 @custom-variant dark (&:is(.dark *));
 

@@ -247,7 +247,7 @@ impl Pen {
     }
 }
 
-/// The two short lines at the end of an arrow, as drawzee draws them.
+/// The two short lines at the end of an arrow, as drawz draws them.
 pub fn head(from: Point, to: Point, width: f64) -> [Point; 2] {
     let angle = (from[1] - to[1]).atan2(from[0] - to[0]);
     let long = (width * 3.0).max(6.0);

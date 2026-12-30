@@ -1,4 +1,4 @@
-import type { Surface } from 'drawzee/dom';
+import type { Surface } from 'drawz/dom';
 
 /** Moves and zooms a surface as its own wheel does, for what lies over it. */
 export function onWheel(surface: Surface, e: WheelEvent): void {

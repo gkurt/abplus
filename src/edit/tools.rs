@@ -12,7 +12,7 @@ use crate::viewer::Body;
 
 /// The height of the bar, with the line under it.
 pub const BAR: f32 = 40.0;
-/// The colours in the order of the keys 1 to 7, which is that of drawzee.
+/// The colours in the order of the keys 1 to 7, which is that of drawz.
 pub const COLOURS: [(&str, u32); 7] =
     [("Red", 0xc8102e), ("White", 0xf6f2ec), ("Black", 0x111111), ("Yellow", 0xffd400), ("Blue", 0x2e7dee), ("Green", 0x22b573), ("Pink", 0xec008c)];
 /// What a pen and a highlighter have at first.
@@ -48,7 +48,7 @@ pub struct Entry {
     icon: &'static Icon,
     name: &'static str,
     key: &'static str,
-    /// What drawzee calls it.
+    /// What drawz calls it.
     pub id: &'static str,
 }
 
@@ -56,7 +56,7 @@ const fn entry(tool: Tool, icon: &'static Icon, name: &'static str, key: &'stati
     Entry { tool, icon, name, key, id }
 }
 
-/// The tools of both editors, with the keys of drawzee.
+/// The tools of both editors, with the keys of drawz.
 pub const TOOLS: [Entry; 10] = [
     entry(Tool::Select, &icons::SELECT, "Select", "V", "select"),
     entry(Tool::Pen, &icons::PEN, "Pen", "P", "pen"),
