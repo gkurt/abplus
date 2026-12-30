@@ -12,6 +12,7 @@ use rune::{El, Icon, Key, KeyEvent, TextEdit, TextHighlight, Tx, Waker, col, el}
 use rune_kit::{CodeEditor, CodeLayoutHandle, FoldRange, IconButton, IndentStyle, Kit};
 
 use super::file::{Endings, Kept, plain_endings, read};
+use super::rich::Rich;
 use super::{Job, Saved};
 use crate::State;
 use crate::code::{CHAR, Code, FOLD_ALL, UNFOLD_ALL, WRAP, WRAPS, fold::Fold, folds_of, text::find, text::title};
@@ -229,6 +230,10 @@ impl Editor {
         &self.closed
     }
 
+    pub fn kept(&self) -> (&Kept, &Endings) {
+        (&self.kept, &self.endings)
+    }
+
     /// Takes the keyboard at the next frame.
     pub fn take_keyboard(&mut self) {
         self.edit.focused = true;
@@ -394,6 +399,15 @@ impl Body for Editor {
     fn resume(&mut self, old: &mut dyn Any) {
         if let Some(code) = old.downcast_ref::<Code>() {
             self.closed = code.closed().clone();
+            return;
+        }
+        if let Some((rich, text)) = old.downcast_ref::<Rich>().filter(|r| r.unsaved()).and_then(|r| Some((r, r.text()?))) {
+            let (kept, endings) = rich.kept();
+            (self.kept, self.endings) = (kept.clone(), endings.clone());
+            // As one edit, so that undoing it leads back to the file.
+            self.edit.set_selection(0, self.edit.text.len());
+            self.edit.insert(&text);
+            self.edit.set_caret(0);
             return;
         }
         let Some(old) = old.downcast_mut::<Editor>() else { return };

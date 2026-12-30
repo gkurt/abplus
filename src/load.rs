@@ -32,7 +32,7 @@ pub struct Loaded {
 /// How the lines at the start of a file end. Nothing when it is not plain text, or has one line.
 fn endings(path: &Path, viewer: Viewer, info: &Info) -> Option<&'static str> {
     let text = match viewer {
-        Viewer::Text | Viewer::Reader | Viewer::Code | Viewer::Edit | Viewer::Data | Viewer::Log => info.kind != Kind::ForeignText,
+        Viewer::Text | Viewer::Reader | Viewer::Code | Viewer::Edit | Viewer::Rich | Viewer::Data | Viewer::Log => info.kind != Kind::ForeignText,
         Viewer::Cells => true,
         Viewer::Table => edit::grid::delimiter(info).is_some(),
         _ => false,
@@ -193,6 +193,7 @@ fn read(
         | Viewer::Bytes
         | Viewer::Draw
         | Viewer::Paper
+        | Viewer::Rich
         | Viewer::Hex
         | Viewer::Media
         | Viewer::Pages

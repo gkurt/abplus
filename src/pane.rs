@@ -122,6 +122,10 @@ pub struct Pane {
     pub discard: bool,
     /// How far down its text is scrolled.
     pub scrolled: f32,
+    /// How far down formatted text is, from 0 to 1.
+    pub part: f32,
+    /// Where to scroll formatted text once its height is known.
+    pub go_part: Option<f32>,
     /// Where to scroll once it is drawn, with a number of its own.
     pub scroll_to: Option<(u64, f32)>,
     /// The next file starts to play.
@@ -190,6 +194,8 @@ impl Pane {
             saving: false,
             discard: false,
             scrolled: 0.0,
+            part: 0.0,
+            go_part: None,
             scroll_to: None,
             start: false,
             history: Vec::new(),

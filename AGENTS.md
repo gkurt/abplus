@@ -73,6 +73,10 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawzee, which
   `DRAWZEE` names. Commit both. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawzee.
+- `src/edit/rich.rs`: the editor for Markdown as it looks. `src/edit/rich/`: `read.rs` makes blocks of a file (`tree.rs`) and knows the lines of each,
+  `write.rs` puts the file together again, `line.rs` writes one line of text, `wire.rs` is the JSON of the page, and `tries.rs` makes random edits for tests.
+- `src/rich/`: its page, made with ProseMirror. `bun src/rich/build.mjs` checks out the packages of `source/bun.lock` and builds `page/` from `source/`.
+  Commit both. `tsc -p src/rich/source` checks the types.
 - `src/details.rs`: the panel with the details of a file. `src/details/`: `system.rs` asks the file system, `photo.rs` reads EXIF, IPTC, XMP and
   colour profiles, `film.rs` tracks and tags, `document.rs` documents and fonts, `program.rs` Mach-O, ELF and PE, `sums.rs` checksums, and
   `words.rs` recognizes text (`words.m` on macOS). A new kind of file goes in `read`, which runs on a worker.
@@ -162,6 +166,14 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
 - The page of the picture editor has no bar. It says what is in use with `bar/…` and `crop/…`, and the app calls `ab.tool`, `ab.color`,
   `ab.size` and `ab.act`. Its bar over a selection stays in the page, because on Linux nothing of Rune can be above a page.
 - Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
+- The page of the Markdown editor uses the web view of the picture editor, with the same policy: it loads nothing but its own parts, and its messages
+  are checked in `Inbox::hear` of `rich.rs`. Rust reads and writes all Markdown. The page never sees it, only blocks, and sends a number for a block
+  at the top that has not changed. A picture reaches the page only when `paper::beside` finds it in the folder of the file.
+- `write.rs` keeps the source of every block that didn't change, and of a changed one what is around the edit. It reads its result again and compares it
+  with the blocks. Until they agree it writes more anew, and if they never do, saving fails with a message and the file stays. What the editor can't show
+  as formatted is a `Source` block. Don't add a kind of block without `same`, `close` and a line in `ALL` of `rich/tests.rs`.
+- `ABP_TRY=list cargo test --release -- --ignored --nocapture edit::rich` saves each Markdown file of a list untouched, writes it all anew and makes random edits.
+- "Edit text" and "Edit formatted" hand their edits to each other in `resume` (`edit::share`), so going from one to the other asks nothing.
 - The PDF editor writes with Rust of our own, and a view of pages only shows the result. The editor asks the
   `View` of either system only for places of pages, lines of selected text, scrolling, zooming and pictures of pages. The mouse and the keys never reach it.
 - A PDF is saved as an update after its old bytes. `Draft` is cheap to copy, so undo keeps whole ones. `Draft::verify` and `Read` read

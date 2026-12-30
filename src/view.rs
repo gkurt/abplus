@@ -867,7 +867,17 @@ fn lines(p: &Pane, o: &Open, k: &Kit) -> El {
 
 fn markdown(id: PaneId, o: &Open, k: &Kit) -> El {
     let src = o.markdown.as_deref().unwrap_or_default();
-    col().key("markdown").w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scrolls().child(
+    let list = col().key(format!("markdown-{id}")).w_full().grow(1.0).min_h(0.0).fill(k.c.bg_base).scrolls();
+    let note = move |s: &mut State, at: rune::ScrollPos, tx: &mut Tx| {
+        tx.live_only();
+        let Some(p) = s.pane_mut(id) else { return };
+        // The first call comes when the height is known.
+        if let Some(part) = p.go_part.take() {
+            return tx.scroll_to_instant(format!("markdown-{id}"), 0.0, part * at.max[1]);
+        }
+        p.part = at.offset[1] / at.max[1].max(1.0);
+    };
+    list.on_scroll_offset_state(note).child(
         col().w_full().items_center().px(24.0).py(28.0).child(
             col().w_full().max_w(720.0).selection_group(true).child(
                 Markdown::new(src)

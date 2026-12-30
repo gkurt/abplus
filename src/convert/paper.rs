@@ -179,7 +179,7 @@ fn saved(s: &Source) -> Result<Vec<Part>, String> {
 }
 
 /// A picture beside the file. Links can't leave its folder.
-fn beside(folder: &Path, link: &str) -> Option<Picture> {
+pub fn beside(folder: &Path, link: &str) -> Option<Picture> {
     let link = crate::links::decoded(link.split(['?', '#']).next()?);
     if link.contains(':') || link.starts_with('/') {
         return None;
@@ -204,7 +204,7 @@ fn kind_of(path: &Path) -> Option<&'static str> {
 }
 
 /// A picture that is in its own address.
-fn inside(link: &str) -> Option<Picture> {
+pub fn inside(link: &str) -> Option<Picture> {
     let (head, data) = link.strip_prefix("data:")?.split_once(',')?;
     let mime = head.split(';').next()?.to_owned();
     let bytes = if head.ends_with(";base64") { notebook::base64(data)? } else { crate::links::decoded(data).into_bytes() };

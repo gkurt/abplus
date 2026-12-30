@@ -24,9 +24,22 @@ static NSString *const POLICY = @"default-src 'none'; script-src abplus-edit: 'w
     "img-src abplus-edit: blob: data:; font-src abplus-edit:; connect-src abplus-edit: data:; form-action 'none'; base-uri 'none'";
 
 @interface AbDrawView : WKWebView <NSUserInterfaceValidations>
+/// Takes the keyboard once it is in a window.
+@property(nonatomic) BOOL waits;
 @end
 
 @implementation AbDrawView
+- (void)takeKeyboard {
+    NSResponder *now = self.window.firstResponder;
+    self.waits = !self.window;
+    if (!now || now == self.window || now == self.window.contentView || [self isDescendantOf:(NSView *)now]) [self.window makeFirstResponder:self];
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window && self.waits) [self takeKeyboard];
+}
+
 // Files dragged from Finder are for the panels under this view.
 - (void)registerForDraggedTypes:(NSArray *)types {
 }
@@ -157,9 +170,7 @@ void draw_shown(void *draw, bool on) { ((__bridge AbDraw *)draw)->view.hidden = 
 
 /// Gives the page the keyboard, unless something else in the window has it.
 void draw_focus(void *draw) {
-    NSView *view = ((__bridge AbDraw *)draw)->view;
-    NSResponder *now = view.window.firstResponder;
-    if (!now || now == view.window || now == view.window.contentView || [view isDescendantOf:(NSView *)now]) [view.window makeFirstResponder:view];
+    [(AbDrawView *)((__bridge AbDraw *)draw)->view takeKeyboard];
 }
 
 /// `context` is not used again after this.

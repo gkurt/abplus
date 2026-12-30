@@ -62,9 +62,11 @@ pub enum Viewer {
     Draw,
     /// A PDF whose pages, marks and fields can be changed.
     Paper,
+    /// Markdown that is edited as it looks.
+    Rich,
 }
 
-pub const ALL: [Viewer; 27] = [
+pub const ALL: [Viewer; 28] = [
     Viewer::Table,
     Viewer::Archive,
     Viewer::Data,
@@ -92,6 +94,7 @@ pub const ALL: [Viewer; 27] = [
     Viewer::Bytes,
     Viewer::Draw,
     Viewer::Paper,
+    Viewer::Rich,
 ];
 
 impl Viewer {
@@ -124,6 +127,7 @@ impl Viewer {
             Viewer::Bytes => "Edit bytes",
             Viewer::Draw => "Edit picture",
             Viewer::Paper => "Edit PDF",
+            Viewer::Rich => "Edit formatted",
         }
     }
 
@@ -150,7 +154,7 @@ impl Viewer {
             Viewer::Hex => "a.bin",
             Viewer::Repo => ".gitignore",
             Viewer::Folder | Viewer::Compare | Viewer::Search => "a",
-            Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper => return None,
+            Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper | Viewer::Rich => return None,
         })
     }
 
@@ -252,6 +256,7 @@ pub fn missing(viewer: Viewer, info: &Info, ext: &str) -> Option<&'static str> {
         Viewer::Font => (font::WORKS, "Fonts"),
         Viewer::Picture if info.kind == Kind::ForeignImage => (picture::WORKS, "Pictures of this type"),
         Viewer::Draw => (edit::picture::WORKS && picture::WORKS, "The picture editor"),
+        Viewer::Rich => (edit::rich::WORKS, "The editor for formatted text"),
         _ => (true, ""),
     };
     (!works).then_some(what)
@@ -304,6 +309,7 @@ pub fn prepare(viewer: Viewer, source: Source) -> Result<Option<Make>, String> {
         Viewer::Bytes => edit::hex::edit(source).map(Some),
         Viewer::Draw => edit::picture::prepare(source).map(Some),
         Viewer::Paper => edit::pdf::prepare(source).map(Some),
+        Viewer::Rich => edit::rich::prepare(source).map(Some),
         _ => Ok(None),
     }
 }

@@ -1,5 +1,5 @@
 //! Editing and saving. `file.rs` reads and writes, `text.rs` edits text and `grid.rs` the cells of delimited text, which `sheet.rs`
-//! holds. `picture.rs` edits pictures and `pixels.rs` writes them. `pdf.rs` edits PDFs. This file has what they share: saving, and asking before edits are lost.
+//! holds. `picture.rs` edits pictures and `pixels.rs` writes them. `rich.rs` edits Markdown as it looks. `pdf.rs` edits PDFs. This file has what they share: saving, and asking before edits are lost.
 
 pub mod file;
 pub mod grid;
@@ -7,6 +7,7 @@ pub mod hex;
 pub mod pdf;
 pub mod picture;
 pub mod pixels;
+pub mod rich;
 mod sheet;
 pub mod text;
 pub mod tools;
@@ -79,11 +80,18 @@ pub fn editors(path: &Path, info: &Info, choices: &[Viewer]) -> Vec<Viewer> {
         return picture.then_some(Viewer::Draw).or(paper.then_some(Viewer::Paper)).into_iter().chain(bytes).collect();
     }
     let cells = grid::delimiter(info).is_some().then_some(Viewer::Cells);
-    cells.into_iter().chain([Viewer::Edit]).chain(bytes).collect()
+    let small = path.metadata().is_ok_and(|m| m.len() <= rich::MOST);
+    let rich = (small && choices.contains(&Viewer::Reader)).then_some(Viewer::Rich);
+    cells.into_iter().chain(rich).chain([Viewer::Edit]).chain(bytes).collect()
 }
 
 pub fn is_editor(viewer: Viewer) -> bool {
-    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper)
+    matches!(viewer, Viewer::Edit | Viewer::Cells | Viewer::Bytes | Viewer::Draw | Viewer::Paper | Viewer::Rich)
+}
+
+/// Whether these are editors of the same text, so that one takes over the edits of the other.
+pub fn share(a: Viewer, b: Viewer) -> bool {
+    matches!((a, b), (Viewer::Edit, Viewer::Rich) | (Viewer::Rich, Viewer::Edit))
 }
 
 impl Pane {
@@ -102,7 +110,12 @@ impl Pane {
             return o.choices.contains(&Viewer::Bytes).then_some(Some(Viewer::Bytes));
         }
         let text = matches!(o.viewer, Viewer::Text | Viewer::Code);
-        o.choices.iter().copied().filter(|v| is_editor(*v) && *v != Viewer::Bytes && !(text && *v == Viewer::Cells)).map(Some).next()
+        o.choices
+            .iter()
+            .copied()
+            .filter(|v| is_editor(*v) && *v != Viewer::Bytes && !(text && matches!(v, Viewer::Cells | Viewer::Rich)))
+            .map(Some)
+            .next()
     }
 }
 
@@ -116,6 +129,13 @@ impl State {
             p.before = Some(now);
         }
         self.load_as(id, &path, 0, to);
+    }
+
+    /// Whether the edits in a panel go along to the editor that takes the place of its own.
+    pub fn hands_over(&self, id: PaneId, path: &Path, viewer: Option<Viewer>) -> bool {
+        let Some(o) = self.pane(id).filter(|p| !p.saving).and_then(|p| p.open.as_ref()) else { return false };
+        let ready = self.body::<rich::Rich>(id).is_none_or(|r| r.text().is_some());
+        ready && o.path == path && viewer.is_some_and(|v| share(o.viewer, v))
     }
 
     pub fn save(&mut self, id: PaneId) {
@@ -409,6 +429,40 @@ mod tests {
     }
 
     #[test]
+    fn the_two_editors_of_markdown_hand_their_edits_over() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let a = f.path().join("a.md");
+        fs::write(&a, "# One\r\n\r\n* two\r\n").unwrap();
+        let (mut s, id) = opened(&a, Viewer::Edit);
+        type_in(&mut s, id, "* three\n");
+        s.load_as(id, &a, 0, Some(Viewer::Rich));
+        assert!(s.asking.is_none(), "nothing is lost, so there is no question");
+        settle(&mut s);
+        assert!(s.pane(id).unwrap().unsaved());
+        s.load_as(id, &a, 0, Some(Viewer::Edit));
+        settle(&mut s);
+        assert_eq!(s.body::<text::Editor>(id).unwrap().edit.text, "# One\n\n* two\n* three\n");
+        s.load_as(id, &a, 0, Some(Viewer::Rich));
+        settle(&mut s);
+        s.save(id);
+        settle(&mut s);
+        assert!(!s.pane(id).unwrap().unsaved());
+        assert_eq!(fs::read(&a).unwrap(), b"# One\r\n\r\n* two\r\n* three\r\n");
+        // A viewer can't take edits, so this asks. What is given up doesn't come back in the next editor.
+        s.load_as(id, &a, 0, Some(Viewer::Edit));
+        settle(&mut s);
+        type_in(&mut s, id, "gone");
+        s.load_as(id, &a, 0, Some(Viewer::Reader));
+        assert!(s.asking.is_some());
+        s.answer(false);
+        s.next = None;
+        s.load_as(id, &a, 0, Some(Viewer::Rich));
+        settle(&mut s);
+        assert_eq!(s.pane(id).unwrap().viewer(), Some(Viewer::Rich));
+        assert!(!s.pane(id).unwrap().unsaved());
+    }
+
+    #[test]
     fn a_file_that_changes_meanwhile_is_not_overwritten() {
         let f = Folder::new(&env::temp_dir()).unwrap();
         let a = f.path().join("a.txt");
@@ -460,9 +514,10 @@ mod tests {
             l.choices.into_iter().filter(|v| is_editor(*v)).collect::<Vec<_>>()
         };
         assert_eq!(editors("people.csv"), [Viewer::Cells, Viewer::Edit, Viewer::Bytes]);
-        for name in ["notes.md", "tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
+        for name in ["tasks.py", "object.json", "page.html", "text.svg", "deploy.yaml", "shop.log", "feed.xml"] {
             assert_eq!(editors(name), [Viewer::Edit, Viewer::Bytes], "{name}");
         }
+        assert_eq!(editors("notes.md"), [Viewer::Rich, Viewer::Edit, Viewer::Bytes]);
         for name in ["people.csv.gz", "book.xlsx", "letter.docx", "raw.bin", "files.zip", "letter.pages", "shop.sqlite"] {
             assert_eq!(editors(name), [Viewer::Bytes], "{name}");
         }

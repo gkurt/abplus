@@ -4,6 +4,7 @@
 //! file goes in a shadow root, where its styles stay by themselves.
 
 use std::fmt::Write;
+use std::ops::Range;
 
 use rune_kit::syntax::{Paint, SessionConfig, Syntax, SyntaxSession, SyntaxTheme};
 use rune_markdown::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -73,16 +74,33 @@ pub fn colours() -> String {
     out
 }
 
+/// The language that the line above a piece of code names.
+pub fn language(info: &str) -> String {
+    info.split([' ', ',', '{']).next().unwrap_or_default().to_lowercase()
+}
+
 /// Source code in spans of `colours`.
 pub fn code(source: &str, lang: &str) -> String {
+    let mut out = String::with_capacity(source.len() * 3);
+    let mut at = 0;
+    spans(source, lang, &mut |r, kind| {
+        out += &escape(&source[at..r.start]);
+        let _ = write!(out, "<span class=s{kind}>{}</span>", escape(&source[r.clone()]));
+        at = r.end;
+    });
+    out + &escape(&source[at..])
+}
+
+/// The parts of source code that have one of `colours`, one after the other.
+pub fn spans(source: &str, lang: &str, f: &mut dyn FnMut(Range<usize>, usize)) {
     if lang.is_empty() || source.len() > MOST_COLOURED {
-        return escape(source);
+        return;
     }
     let mut session = SyntaxSession::with_config(Some(lang), source, SessionConfig::new().with_max_line_bytes(None));
-    let mut out = String::with_capacity(source.len() * 3);
     let mut found = Vec::new();
     let count = source.split_inclusive('\n').count();
     session.flush_through(count);
+    let mut start = 0;
     for (i, line) in source.split_inclusive('\n').enumerate() {
         session.line_highlights_into(i, &mut found);
         let mut at = 0;
@@ -92,13 +110,11 @@ pub fn code(source: &str, lang: &str) -> String {
             if from >= to || !line.is_char_boundary(from) || !line.is_char_boundary(to) {
                 continue;
             }
-            out += &escape(&line[at..from]);
-            let _ = write!(out, "<span class=s{}>{}</span>", class(*kind), escape(&line[from..to]));
+            f(start + from..start + to, class(*kind));
             at = to;
         }
-        out += &escape(&line[at..]);
+        start += line.len();
     }
-    out
 }
 
 /// What a program wrote to a terminal, with its colours. A line that was written over shows as it was last.
@@ -233,7 +249,7 @@ pub fn markdown(text: &str, picture: &mut dyn FnMut(&str) -> Option<String>) -> 
                 Tag::BlockQuote(_) => out += "<blockquote>",
                 Tag::CodeBlock(kind) => {
                     let lang = match kind {
-                        CodeBlockKind::Fenced(info) => info.split([' ', ',', '{']).next().unwrap_or_default().to_lowercase(),
+                        CodeBlockKind::Fenced(info) => language(&info),
                         CodeBlockKind::Indented => String::new(),
                     };
                     block = Some((lang, String::new()));

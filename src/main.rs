@@ -76,6 +76,7 @@ use rune_kit::{DockDropTarget, DockEdge, ImageZoom, MenuState, SortDir};
 
 use crate::core::{Kind, Sort};
 use crate::edit::Then;
+use crate::edit::rich::Rich;
 use crate::load::Loaded;
 use crate::pane::{Open, Pane, PaneId, Past, next_version};
 use crate::settings::{Defaults, Settings};
@@ -588,7 +589,7 @@ impl State {
 
     /// `again` is for a file that is open already and has changed.
     fn load_with(&mut self, id: PaneId, path: &Path, sheet: usize, viewer: Option<Viewer>, again: bool) {
-        if !again && self.ask_for(id, Then::Load { pane: id, path: path.to_owned(), sheet, viewer }) {
+        if !again && !self.hands_over(id, path, viewer) && self.ask_for(id, Then::Load { pane: id, path: path.to_owned(), sheet, viewer }) {
             return;
         }
         if let Some(p) = self.pane_mut(id).filter(|_| !again) {
@@ -760,6 +761,7 @@ impl State {
         if again && pane.unsaved() {
             return;
         }
+        let kept = pane.unsaved();
         pane.discard = false;
         let l = match result {
             Ok(l) => l,
@@ -772,6 +774,13 @@ impl State {
                 return;
             }
         };
+        if kept && !self.hands_over(id, &path, Some(l.viewer)) {
+            // The edits were to go along, but the file or the edits have changed since then.
+            if let Some(pane) = self.pane_mut(id) {
+                pane.error = Some("This was edited meanwhile, so nothing else was opened here.".into());
+            }
+            return;
+        }
         if !again && !matches!(l.viewer, Viewer::Repo | Viewer::Folder | Viewer::Compare | Viewer::Search) {
             self.note_recent(&path);
         }
@@ -810,10 +819,12 @@ impl State {
         let from = pane.open.take().filter(|o| o.path == open.path);
         let scrolled = from.as_ref().and_then(|o| o.body.as_ref()?.scrolled()).unwrap_or(pane.scrolled);
         pane.scrolled = 0.0;
-        let text = |v| matches!(v, Viewer::Text | Viewer::Code | Viewer::Edit);
+        pane.go_part = None;
+        let text = |v| matches!(v, Viewer::Text | Viewer::Code | Viewer::Edit | Viewer::Rich);
         if let Some(mut old) = from {
             // The pencil changes nothing of what is in view.
-            if let Some((new, old)) = open.body.as_mut().zip(old.body.as_mut()) {
+            let given_up = !kept && edit::share(old.viewer, open.viewer) && old.body.as_ref().is_some_and(|b| b.unsaved());
+            if let Some((new, old)) = open.body.as_mut().zip(old.body.as_mut()).filter(|_| !given_up) {
                 new.resume(old.as_mut());
             }
             if text(old.viewer) && text(open.viewer) {
@@ -823,7 +834,15 @@ impl State {
                 if let Some(e) = editor.and_then(|b| b.downcast_mut::<edit::text::Editor>()) {
                     e.start_at((scrolled / code::LINE).ceil() as usize);
                 }
+                if let Some(r) = open.body.as_deref_mut().and_then(|b| (b as &mut dyn Any).downcast_mut::<Rich>()) {
+                    r.start_at(scrolled / code::LINE);
+                }
             }
+            if let (Viewer::Reader, Some(r)) = (old.viewer, open.body.as_deref_mut().and_then(|b| (b as &mut dyn Any).downcast_mut::<Rich>())) {
+                r.start_part(pane.part);
+            }
+            let rich = old.body.as_deref().and_then(|b| (b as &dyn Any).downcast_ref::<Rich>());
+            pane.go_part = rich.filter(|_| open.viewer == Viewer::Reader).map(Rich::part);
         }
         pane.at_end = false;
         pane.table = view::table_state(&open);
@@ -1231,6 +1250,9 @@ impl State {
         tx.blur();
         if let Some(e) = self.body_mut::<edit::text::Editor>(id) {
             e.take_keyboard();
+        }
+        if let Some(r) = self.body_mut::<Rich>(id) {
+            r.take_keyboard();
         }
     }
 

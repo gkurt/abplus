@@ -238,10 +238,30 @@ abp --convert types page.html                # what it can become
 
 ## Editing
 
-Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code, a table in CSV or TSV, a picture or a PDF. Press it again to go back to
+Press the pencil in the toolbar, or Cmd-E, to edit a text file, source code, Markdown, a table in CSV or TSV, a picture or a PDF. Press it again to go back to
 looking. Nothing moves when you do: text, code, PDFs and bytes look the same in both, at the same place and with the same folds. Cmd-S saves, and Cmd-Z and Shift-Cmd-Z undo and redo. Of any other file, the bytes can be edited.
 
 **Text and code** keep their colours. New lines are indented like the rest of the file, and Cmd-F finds. Files can have up to 16 MB.
+
+**Markdown** is edited as it looks: headings, bold, italic, strikethrough, code, links, lists, tasks, quotes, tables, pictures and lines. Pick
+"Edit text" in the list of viewers to edit the file as it is written, and "Edit formatted" to come back. Edits go along, without saving first.
+
+| To | Do this |
+| --- | --- |
+| Make a heading, a list, a quote, a task, code or a line | Type `# `, `- ` or `1. `, `> `, `[ ] `, ` ``` ` or `---` at the start |
+| Make a table | Type its first row, such as `\| Name \| Size \|`, and press Return. Tab goes to the next cell, and Return to the one below |
+| Bold, italic, struck out, code in a line | Cmd-B, Cmd-I, Shift-Cmd-X, Shift-Cmd-K, or type `**`, `*`, `~~` or `` ` `` around the words |
+| Text, or a heading of level 1 to 6 | Option-Cmd-0, Option-Cmd-1 to 6 |
+| Numbers, bullets, tasks, a quote | Shift-Cmd-7, 8 and 9, and Shift-Cmd-period |
+| A link | Cmd-K. Cmd-click opens it |
+| Move a list item in or out | Tab, Shift-Tab |
+| A new line in the same paragraph | Shift-Return |
+| Paste without formatting | Shift-Cmd-V |
+
+Only the blocks that you change are written anew. Everything else keeps its exact text: the signs of lists, where lines wrap, link addresses
+at the end, line endings. HTML, formulas, footnotes and front matter show as their source and can be edited there. Before a file is saved, its new text is
+read again, and it has to say the same as what is on the screen. Files can have up to 1 MB. Pictures show when they are in the folder of the file or
+below it. Those from the web are not loaded.
 
 **Tables** are edited by their cells. Pick "Edit text" in the list of viewers to edit one as text.
 
@@ -698,6 +718,7 @@ Only the releases on GitHub update themselves, and only in the Applications fold
   viewers that draw themselves. `git.rs` reads repositories and `git/ops.rs` changes them. `menubar.rs` is the icon in the menu bar. `side.rs`, `files.rs` and `checkouts.rs` are the side
   panel, `folder.rs` is the grid, `fileops.rs` copies, moves and deletes files, `convert.rs` and `convert/` turn files into other types, `openin.rs` is "Open in", `theme.rs` has the themes, and `settings.rs` holds the settings and default apps. The `.m` files talk to macOS.
 - `src/system.rs` and `src/system/` hold what differs between systems, and `linux.rs` and `windows.rs` in the folder of a viewer are its side of them.
+- `src/edit/rich.rs` is the editor for Markdown, and `src/rich/` its page.
 - `linux/` builds and tests in a container, and `windows/` builds for Windows on a Mac.
 - `quicklook/` is the Quick Look extension, in Objective-C on the same Blood library. `finder/` is the one for Finder's menu.
 - `icon/AppIcon.icon` is the icon, which Icon Composer can edit. `icon/build.sh` compiles it (this needs the full Xcode).
@@ -762,6 +783,9 @@ The file icons and the look of the file tree come from [Pierre's trees](https://
 
 The picture editor is made with [drawzee](https://github.com/gkurt/drawzee), under the MIT License. `src/draw/page/LICENSES.txt` has its
 licence, and those of the libraries and the font that come with it.
+
+The page of the Markdown editor is made with [ProseMirror](https://prosemirror.net), under the MIT License. `src/rich/page/LICENSES.txt` has the licences
+of its parts.
 
 On Linux and Windows, [hayro](https://github.com/LaurenzV/hayro) draws PDFs, under the MIT License or the Apache License 2.0. The fonts in it, for PDFs
 without their own, are those of PDFium, under the BSD License. The names of characters come from Unicode through

@@ -49,6 +49,7 @@ for crate in sorted((crates[i] for i in used), key=lambda c: c["name"]):
 own = {
     "The icons of files and folders, from Pierre": HERE / "icon/PIERRE-LICENSE.md",
     "The page of the picture editor": HERE / "src/draw/page/LICENSES.txt",
+    "The page of the editor for formatted text": HERE / "src/rich/page/LICENSES.txt",
 }
 for name, path in own.items():
     by_text.setdefault(path.read_text().strip(), []).append(name)

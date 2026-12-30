@@ -9,6 +9,7 @@ The first release.
 - Opens tables, data, logs, documents, books, pictures, videos, sound, 3D models, fonts, archives and Git repositories, and shows the
   bytes of everything else
 - Edits text, tables, pictures and bytes
+- Edits Markdown as it looks, and changes only the parts of the file that were edited
 - Converts files to other types
 - Compares two files or two folders
 - Finds text in all files of a folder, also in PDFs, Office files, tables and archives, files by their names, and Git repositories

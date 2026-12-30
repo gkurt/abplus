@@ -658,6 +658,15 @@ fn pressed(web: &Web, args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -> Res
             // The clipboard, and undo in a field of the page. The editor has an undo of its own.
             Some('a' | 'c' | 'v' | 'x' | 'y') if !shift && !alt => return Ok(()),
             Some('z') if web.editor.is_none() && !alt => return Ok(()),
+            // An editor lists the shortcuts that its page has.
+            Some(c)
+                if web.parts.get("/keys").is_some_and(|p| {
+                    let name = format!("{}{}{c}", if shift { "shift+" } else { "" }, if alt { "alt+" } else { "" });
+                    p.bytes.split(|b| *b == b' ').any(|k| k == name.as_bytes())
+                }) =>
+            {
+                return Ok(());
+            }
             Some(c) => Key::Command(c),
             None => return Ok(()),
         },
