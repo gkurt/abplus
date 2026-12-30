@@ -639,6 +639,19 @@ The `tooling` feature turns on Rune's headless flags:
 cargo run --release --features tooling -- --snap out.png --settle -- samples/people.csv
 ```
 
+## Demo folder
+
+For screenshots, videos and tests by hand there is the home folder of an invented person, with a file of nearly every format, repositories, a large log and
+a story that they all tell. Nothing in it is personal or downloaded.
+
+```sh
+demo/make.sh      # writes it, in some minutes, to /Users/Shared/AB+ Demo/maya
+demo/check.sh     # looks in all of it for your name, real addresses and keys
+demo/open.sh      # starts AB+ in it
+```
+
+[demo/README.md](demo/README.md) has the story, a map and a list of scenes to record.
+
 ## Signed builds on GitHub
 
 ```sh
