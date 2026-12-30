@@ -405,7 +405,7 @@ impl Editor {
                 // The pointer is where the text stands, not above it.
                 let at = if kind == Kind::Text { [at[0], (at[1] - size * 0.7).max(0.0)] } else { at };
                 let what = if kind == Kind::Text { What::Text } else { What::Note };
-                let ink = self.ink(kind);
+                let ink = self.ink_of(kind).0;
                 self.write(page, [at[0], at[1], 0.0, 0.0], "", what, size, ink);
             }
             Tool::Mark(_) => self.gesture = Some(Gesture::Draw { page, points: vec![at] }),
@@ -439,7 +439,8 @@ impl Editor {
     /// The look of what the tool in use draws through these points.
     fn look(&self, page: usize, kind: Kind, points: &[Point]) -> Look {
         let size = if kind == Kind::Marker { broad(self.size) } else { self.size };
-        Look::new(kind, points, size * self.unit(page), self.ink(kind))
+        let (colour, alpha) = self.ink_of(kind);
+        Look { alpha, ..Look::new(kind, points, size * self.unit(page), colour) }
     }
 
     fn pull(&mut self, d: &Drag) {
@@ -590,7 +591,7 @@ impl Editor {
         if lines.is_empty() {
             return;
         }
-        let ink = self.ink(kind);
+        let ink = self.ink_of(kind);
         self.change(|d| {
             let mut pages: Vec<usize> = lines.iter().map(|l| l.0).collect();
             pages.dedup();
@@ -599,7 +600,7 @@ impl Editor {
                 d.mark_text(page, kind, &here, ink);
             }
         });
-        self.fresh.push((self.mark, Drawn::Lines(lines, kind, ink)));
+        self.fresh.push((self.mark, Drawn::Lines(lines, kind, ink.0)));
     }
 
     pub fn remove_picked(&mut self) {
@@ -639,8 +640,9 @@ impl Editor {
             return;
         }
         let (page, at) = (w.page, [w.area[0], w.area[1]]);
+        let alpha = self.ink_of(Kind::Text).1;
         self.change(|d| match &w.what {
-            What::Text => d.add_text(page, at, &words, w.size, w.colour),
+            What::Text => d.add_look(page, &Look { alpha, ..Look::new(Kind::Text, &[at], w.size, w.colour) }, &words),
             What::Note => d.add_note(page, at, &words, w.colour),
             What::Mark(m) if words.trim().is_empty() && m.kind == Kind::Text => d.remove_mark(page, m.index),
             What::Mark(m) => d.reword(page, m, &words),

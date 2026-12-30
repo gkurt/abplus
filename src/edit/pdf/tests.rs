@@ -315,11 +315,11 @@ fn marks_show_where_they_were_put_however_the_page_is_turned() {
     d.turn_pages(&[3], 1);
     let before = pictures(&d.write().unwrap());
     for page in 0..4 {
-        d.mark_text(page, Kind::Highlight, &[[30.0, 30.0, 100.0, 14.0], [30.0, 46.0, 60.0, 14.0]], [1.0, 0.83, 0.0]);
-        d.mark_text(page, Kind::Underline, &[[150.0, 30.0, 60.0, 14.0]], RED);
-        d.mark_text(page, Kind::Strike, &[[150.0, 50.0, 60.0, 14.0]], RED);
+        d.mark_text(page, Kind::Highlight, &[[30.0, 30.0, 100.0, 14.0], [30.0, 46.0, 60.0, 14.0]], ([1.0, 0.83, 0.0], 1.0));
+        d.mark_text(page, Kind::Underline, &[[150.0, 30.0, 60.0, 14.0]], (RED, 1.0));
+        d.mark_text(page, Kind::Strike, &[[150.0, 50.0, 60.0, 14.0]], (RED, 1.0));
         d.add_note(page, [200.0, 80.0], "Şey: a note", [1.0, 0.83, 0.0]);
-        d.add_text(page, [30.0, 70.0], "Merhaba İğne\nπ and Ж", 14.0, RED);
+        d.add_look(page, &Look::new(Kind::Text, &[[30.0, 70.0]], 14.0, RED), "Merhaba İğne\nπ and Ж");
         d.add_look(page, &Look::new(Kind::Ink, &[[30.0, 130.0], [50.0, 120.0], [70.0, 140.0], [100.0, 125.0]], 3.0, RED), "");
         d.add_look(page, &Look::new(Kind::Box, &corners([120.0, 110.0, 60.0, 30.0]), 2.0, RED), "");
         d.add_look(page, &Look::new(Kind::Arrow, &[[30.0, 150.0], [100.0, 170.0]], 2.0, RED), "");
@@ -595,7 +595,7 @@ pub fn drawn_marks() -> Draft {
         Look::new(Kind::Ellipse, &corners([200.0, 110.0, 60.0, 30.0]), 2.0, RED),
     ];
     looks.iter().for_each(|l| d.add_look(3, l, ""));
-    d.add_text(3, [30.0, 70.0], "Written", 14.0, RED);
+    d.add_look(3, &Look::new(Kind::Text, &[[30.0, 70.0]], 14.0, RED), "Written");
     d
 }
 
@@ -692,21 +692,22 @@ fn a_mark_can_be_copied_and_many_removed() {
 
 #[test]
 fn the_bar_changes_the_mark_in_use_or_the_next_one() {
-    use crate::edit::tools::{COLOURS, Marks, SIZE, Tool};
+    use crate::edit::tools::{COLOURS, Ink, Marks, SIZE, Tool};
     let (path, mut body) = editor("bar.pdf", &drawn_marks().write().unwrap());
     let e = inside(&mut body);
     e.take(Tool::Highlighter);
-    assert_eq!(e.current().colour, COLOURS[3].1);
-    e.colour(COLOURS[5].1);
+    assert_eq!(e.current().ink, Ink::solid(COLOURS[3].1));
+    e.ink(Ink::solid(COLOURS[5].1));
     e.take(Tool::Pen);
-    assert_eq!((e.current().colour, e.current().size), (COLOURS[0].1, SIZE));
+    assert_eq!((e.current().ink, e.current().size), (Ink::solid(COLOURS[0].1), SIZE));
     e.picked = Some((3, 4));
     // A slider that is dragged is one step to undo.
     for size in [5.0, 6.0, 7.0] {
         e.size(size);
     }
-    e.colour(COLOURS[4].1);
-    assert_eq!((e.past.len(), e.current().size.round(), e.current().colour), (1, 7.0, COLOURS[4].1));
+    let half = Ink { rgb: COLOURS[4].1, alpha: 0.5 };
+    e.ink(half);
+    assert_eq!((e.past.len(), e.current().size.round(), e.current().ink), (1, 7.0, half));
     assert!((e.draft.marks(3)[4].look.as_ref().unwrap().width - 2.1).abs() < 0.01);
     e.nudge([1.0, 0.0]);
     e.nudge([1.0, 0.0]);

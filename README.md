@@ -275,8 +275,10 @@ below it. Those from the web are not loaded.
 Only the cells you change are written anew: the quotes, line endings and blank lines of the rest stay as they were. The encoding of a
 file and its permissions stay, too. Tables can have up to 200 MB.
 
-**Pictures and PDFs** are marked with the same bar of tools. Its left part is the same for both: the tools, the colours and the size of lines
-and text. What only one of them has comes after it. In a narrow panel the rest is behind a button.
+**Pictures and PDFs** are marked with the same bar of tools, which looks and works like that of [drawz](https://github.com/gkurt/drawz). A key
+with a notch has more tools behind it: hold it and slide to one, right-click it, or turn the wheel over it. The size and the colour, with
+its opacity, are changed in the same ways, and a double-click brings back the first one. The `+` beside the colours keeps one for later.
+What only pictures or only PDFs have comes at the end, in a narrow panel behind a button.
 
 | Keys | |
 | --- | --- |
@@ -784,7 +786,8 @@ app, a key and a server of its own.
 The file icons and the look of the file tree come from [Pierre's trees](https://trees.software), under the Apache License 2.0. See
 `icon/PIERRE-LICENSE.md` for the licence and what was changed.
 
-The picture editor is made with [drawz](https://github.com/gkurt/drawz), under the MIT License. `src/draw/page/LICENSES.txt` has its
+The picture editor is made with [drawz](https://github.com/gkurt/drawz), under the MIT License. The icons of the drawing tools are those of drawz
+and [Lucide](https://lucide.dev), under the ISC License. `src/draw/page/LICENSES.txt` has its
 licence, and those of the libraries and the font that come with it.
 
 The page of the Markdown editor is made with [ProseMirror](https://prosemirror.net), under the MIT License. `src/rich/page/LICENSES.txt` has the licences

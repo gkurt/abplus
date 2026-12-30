@@ -43,7 +43,7 @@ use self::pages::Picture;
 use self::work::Worker;
 use super::file::{Kept, Trouble, read_bytes};
 use super::grid::{REDO, UNDO};
-use super::tools::{self, BAR, Bar, LETTERS, Marks, Own, SIZES, Shown};
+use super::tools::{self, BAR, Bar, Ink, LETTERS, Marks, Own, SIZES, Shown};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::pdf::{Line, Now, Place, Read, Spot, View, is_headless};
@@ -113,7 +113,7 @@ pub struct Editor {
     known: RefCell<HashMap<u64, Known>>,
     tool: Tool,
     /// The colour of marks, and the one of highlighters.
-    colours: [u32; 2],
+    inks: [Ink; 2],
     /// The width of lines, in thousandths of a page's width.
     size: f64,
     bar: Bar,
@@ -187,7 +187,7 @@ pub fn prepare(source: Source) -> Result<Make, String> {
             places: Vec::new(),
             known: RefCell::default(),
             tool: Tool::Select,
-            colours: tools::FIRST,
+            inks: tools::FIRST,
             size: tools::SIZE,
             bar: Bar::default(),
             lines: Vec::new(),
@@ -372,8 +372,10 @@ impl Editor {
         self.tool = tool;
     }
 
-    fn ink(&self, kind: Kind) -> [f64; 3] {
-        shares(self.colours[usize::from(matches!(kind, Kind::Highlight | Kind::Marker))])
+    /// The colour and the opacity of a new mark.
+    fn ink_of(&self, kind: Kind) -> (marks::Colour, f64) {
+        let ink = self.inks[usize::from(matches!(kind, Kind::Highlight | Kind::Marker))];
+        (shares(ink.rgb), ink.alpha)
     }
 
     /// What the editor has to say, under the tools.
@@ -704,27 +706,28 @@ impl Marks for Editor {
             Tool::Mark(_) | Tool::Sign => None,
         };
         let kind = used.as_ref().map(|u| u.1.kind).or(if let Tool::Mark(kind) = self.tool { Some(kind) } else { None });
-        let (colour, size) = match &used {
+        let (ink, size) = match &used {
             Some((unit, look)) => {
                 let by = if look.kind == Kind::Text { LETTERS } else { 1.0 };
-                (whole(look.colour), if sizeless(look.kind) { self.size } else { look.width / unit / by })
+                (Ink { rgb: whole(look.colour), alpha: look.alpha }, if sizeless(look.kind) { self.size } else { look.width / unit / by })
             }
-            None => (self.colours[self.slot()], self.size),
+            None => (self.inks[self.slot()], self.size),
         };
         let number = if kind == Some(Kind::Text) { size * LETTERS } else { size };
-        Shown { tool, colour, size: size.clamp(SIZES[0], SIZES[1]), range: SIZES, number }
+        let marker = matches!(kind, Some(Kind::Highlight | Kind::Marker));
+        Shown { tool, ink, marker, size: size.clamp(SIZES[0], SIZES[1]), range: SIZES, number }
     }
 
     fn own(&self) -> Vec<Own> {
-        let own = |id, icon, name, key, tool, apart| Own { id, icon, name, key, on: self.tool == tool, apart };
+        let own = |id, name, key, tool, apart| Own { id, name, key, on: self.tool == tool, apart };
         let pages = if self.strip.open { "Hide the pages" } else { "Show the pages" };
         vec![
-            Own { id: "pages", icon: &icons::STRIP, name: pages, key: "", on: self.strip.open, apart: false },
-            own("mark", &icons::HIGHLIGHT, "Highlight text", "L", Tool::Mark(Kind::Highlight), true),
-            own("underline", &icons::UNDERLINE, "Underline text", "U", Tool::Mark(Kind::Underline), false),
-            own("strike", &icons::STRIKE, "Strike out text", "S", Tool::Mark(Kind::Strike), false),
-            own("note", &icons::NOTE, "Note", "N", Tool::Mark(Kind::Note), true),
-            own("sign", &icons::SIGN, "Signature", "G", Tool::Sign, false),
+            Own { id: "pages", name: pages, key: "", on: self.strip.open, apart: false },
+            own("mark", "Highlight text", "L", Tool::Mark(Kind::Highlight), true),
+            own("underline", "Underline text", "U", Tool::Mark(Kind::Underline), false),
+            own("strike", "Strike out text", "S", Tool::Mark(Kind::Strike), false),
+            own("note", "Note", "N", Tool::Mark(Kind::Note), true),
+            own("sign", "Signature", "G", Tool::Sign, false),
         ]
     }
 
@@ -743,14 +746,14 @@ impl Marks for Editor {
         });
     }
 
-    fn colour(&mut self, colour: u32) {
+    fn ink(&mut self, ink: Ink) {
         if let Some(w) = self.writing.as_mut().filter(|w| w.is_new()) {
-            w.colour = shares(colour);
-        } else if self.restyle(|l, _| l.colour = shares(colour)) {
+            w.colour = shares(ink.rgb);
+        } else if self.restyle(|l, _| (l.colour, l.alpha) = (shares(ink.rgb), ink.alpha)) {
             return;
         }
         let slot = self.slot();
-        self.colours[slot] = colour;
+        self.inks[slot] = ink;
     }
 
     fn size(&mut self, size: f64) {
@@ -798,7 +801,7 @@ fn whole(colour: marks::Colour) -> u32 {
 }
 
 impl Editor {
-    /// The place in `colours` that the tool in use has.
+    /// The place in `inks` that the tool in use has.
     fn slot(&self) -> usize {
         usize::from(matches!(self.tool, Tool::Mark(Kind::Highlight | Kind::Marker)))
     }

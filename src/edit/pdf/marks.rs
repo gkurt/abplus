@@ -461,9 +461,9 @@ impl Draft {
     }
 
     /// Highlights, underlines or strikes out lines of text.
-    pub fn mark_text(&mut self, page: usize, kind: Kind, lines: &[Area], colour: Colour) {
+    pub fn mark_text(&mut self, page: usize, kind: Kind, lines: &[Area], (colour, alpha): (Colour, f64)) {
         if !lines.is_empty() {
-            self.add_look(page, &Look { lines: lines.iter().map(|l| corners(*l)).collect(), ..Look::new(kind, &[], 1.0, colour) }, "");
+            self.add_look(page, &Look { alpha, lines: lines.iter().map(|l| corners(*l)).collect(), ..Look::new(kind, &[], 1.0, colour) }, "");
         }
     }
 
@@ -599,11 +599,6 @@ impl Draft {
         self.add_look(page, &Look::new(Kind::Note, &[at], 1.0, colour), text);
     }
 
-    /// Writes on a page, with the top left corner of the text at `at`.
-    pub fn add_text(&mut self, page: usize, at: Point, text: &str, size: f64, colour: Colour) {
-        self.add_look(page, &Look::new(Kind::Text, &[at], size, colour), text);
-    }
-
     fn written(&mut self, [x, y]: Point, text: &str, size: f64, colour: Colour) -> (Pen, Dict) {
         let [w, h] = extent(text, size);
         let mut pen = Pen::new([x, y, w, h]);
@@ -706,7 +701,8 @@ impl Draft {
             });
         }
         let (size, colour) = self.style(page, mark.index);
-        self.reshape(page, mark.index, &Look::new(Kind::Text, &[[mark.area[0], mark.area[1]]], size, colour), text);
+        let alpha = mark.look.as_ref().map_or(1.0, |l| l.alpha);
+        self.reshape(page, mark.index, &Look { alpha, ..Look::new(Kind::Text, &[[mark.area[0], mark.area[1]]], size, colour) }, text);
         self.edit_mark(page, mark.index, |d| {
             ["RC", "DS", "CL", "IT", "Q", "C"].iter().for_each(|k| d.remove(k));
             d.set("Contents", Obj::words(text));

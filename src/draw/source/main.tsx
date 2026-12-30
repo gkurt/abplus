@@ -1,4 +1,4 @@
-import { COLORS, defaultAction, isToolId, opaqueOf, type SelectionAction, setLook, sizeChange, swatchChange, type ToolId } from 'drawz';
+import { colorChange, COLORS, defaultAction, hexDigits, isToolId, type SelectionAction, setLook, sizeChange, type ToolId } from 'drawz';
 import type { Surface } from 'drawz/dom';
 import { DrawingCanvas } from 'drawz/react';
 import { ToolbarProvider } from 'drawz/react/toolbar';
@@ -69,9 +69,10 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
         const zoom = on ? Math.round(scaleOf(on, editor) * 1000) : 0;
         say('state', picture.mark(), Number(controller.canUndo()), Number(controller.canRedo()), zoom, width, height);
         const brush = controller.brush();
-        const color = /^#([0-9a-f]{6})$/i.exec(opaqueOf(brush.color))?.[1] ?? '000000';
         const { min, max } = brush.sizeRange;
-        say('bar', controller.getTool(), color.toLowerCase(), Math.round(brush.size * 10), brush.sizeShown, min, max);
+        const color = hexDigits(brush.color) ?? '000000';
+        const marker = Number(brush.colorRole === 'highlight');
+        say('bar', controller.getTool(), color.padEnd(8, 'f').toLowerCase(), Math.round(brush.size * 10), brush.sizeShown, min, max, marker);
         if (c) say('crop', c.shape, c.area.w, c.area.h);
         else say('crop', 'off');
       });
@@ -202,7 +203,7 @@ function Editor({ picture, setup }: { picture: Picture; setup: Setup }) {
         tell();
       },
       color(hex) {
-        controller.applyBrushChange(swatchChange(controller.brush(), controller.getStyle(), hex));
+        controller.applyBrushChange(colorChange(controller.brush(), controller.getStyle(), hex));
         tell();
       },
       size(value) {

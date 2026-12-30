@@ -310,8 +310,8 @@ impl Editor {
         let head = line("strip-a")
             .child(insert.build(k).key("pages-insert"))
             .child(act(&icons::COPY, "Duplicate", Editor::duplicate_chosen))
-            .child(act(&shared::LEFT, "Rotate left", |e| e.turn_chosen(3)))
-            .child(act(&shared::RIGHT, "Rotate right", |e| e.turn_chosen(1)))
+            .child(act(shared::of("turn-left"), "Rotate left", |e| e.turn_chosen(3)))
+            .child(act(shared::of("turn-right"), "Rotate right", |e| e.turn_chosen(1)))
             .child(act(&icons::OUT, "Extract to a new PDF", Editor::extract_chosen))
             .child(act(&icons::SPLIT, "Split before the chosen pages", Editor::split_at_chosen))
             .child(act(&icons::BIN, "Delete", Editor::delete_chosen));

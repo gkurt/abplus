@@ -17,7 +17,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVa
 use super::file::{Kept, Trouble, read_bytes};
 use super::grid::{REDO, UNDO};
 use super::pixels::{About, Step, edited};
-use super::tools::{self, Bar, FIRST, Marks, Own, SIZE, SIZES, Shown, TOOLS, icons};
+use super::tools::{self, Bar, FIRST, Ink, Marks, Own, SIZE, SIZES, Shown, TOOLS};
 use super::{Job, Saved};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::system::NAME;
@@ -82,21 +82,21 @@ const MOST_PIXELS: u64 = 64_000_000;
 const SHAPES: [&str; 6] = ["Any", "Same", "1:1", "4:3", "3:2", "16:9"];
 
 /// The tools that only pictures have: the name that drawz has for each, or one of the calls of the page.
-const OWN: [(&str, &Icon, &str, &str, bool); 14] = [
-    ("brush", &icons::BRUSH, "Brush", "B", false),
-    ("callout", &icons::CALLOUT, "Callout", "shift+T", false),
-    ("counter", &icons::COUNTER, "Counter", "C", false),
-    ("stamp", &icons::STAMP, "Stamp", "shift+C", false),
-    ("mosaic", &icons::BLUR, "Blur", "M", false),
-    ("spotlight", &icons::SPOTLIGHT, "Spotlight", "shift+R", false),
-    ("magnifier", &icons::MAGNIFIER, "Magnifier", "shift+K", false),
-    ("eraser", &icons::ERASER, "Eraser", "E", false),
-    ("crop", &icons::CROP, "Crop", "X", true),
-    ("turn-left", &icons::LEFT, "Rotate left", "mod+L", false),
-    ("turn-right", &icons::RIGHT, "Rotate right", "mod+R", false),
-    ("flip-x", &icons::FLIP_X, "Flip horizontally", "shift+H", false),
-    ("flip-y", &icons::FLIP_Y, "Flip vertically", "shift+V", false),
-    ("resize", &icons::RESIZE, "Resize", "I", false),
+const OWN: [(&str, &str, &str, bool); 14] = [
+    ("brush", "Brush", "B", false),
+    ("callout", "Callout", "shift+T", false),
+    ("counter", "Counter", "C", false),
+    ("stamp", "Stamp", "shift+C", false),
+    ("mosaic", "Blur", "M", false),
+    ("spotlight", "Spotlight", "shift+R", false),
+    ("magnifier", "Magnifier", "shift+K", false),
+    ("eraser", "Eraser", "E", false),
+    ("crop", "Crop", "X", true),
+    ("turn-left", "Rotate left", "mod+L", false),
+    ("turn-right", "Rotate right", "mod+R", false),
+    ("flip-x", "Flip horizontally", "shift+H", false),
+    ("flip-y", "Flip vertically", "shift+V", false),
+    ("resize", "Resize", "I", false),
 ];
 /// How many of them stay in use until another is picked.
 const KEPT: usize = 8;
@@ -105,7 +105,9 @@ const KEPT: usize = 8;
 #[derive(Clone, PartialEq)]
 struct Look {
     tool: &'static str,
-    colour: u32,
+    ink: Ink,
+    /// The ink is that of a highlighter.
+    marker: bool,
     size: f64,
     number: f64,
     range: [f64; 2],
@@ -113,20 +115,21 @@ struct Look {
 
 impl Default for Look {
     fn default() -> Look {
-        Look { tool: "select", colour: FIRST[0], size: SIZE, number: SIZE, range: SIZES }
+        Look { tool: "select", ink: FIRST[0], marker: false, size: SIZE, number: SIZE, range: SIZES }
     }
 }
 
 impl Look {
-    /// Reads what follows `bar/`, such as `pen/c8102e/40/4/1/32`.
+    /// Reads what follows `bar/`, such as `pen/c8102eff/40/4/1/32/0`.
     fn read(parts: &[&str]) -> Option<Look> {
-        let [tool, colour, size, number, low, high] = *parts else { return None };
+        let [tool, colour, size, number, low, high, marker] = *parts else { return None };
         let known = TOOLS.iter().map(|t| t.id).chain(OWN[..KEPT].iter().map(|o| o.0));
         let number_of = |n: &str| n.parse::<u16>().ok().map(f64::from);
         let range = [number_of(low)?, number_of(high)?];
         Some(Look {
             tool: known.into_iter().find(|t| *t == tool)?,
-            colour: u32::from_str_radix(colour, 16).ok().filter(|_| colour.len() == 6)?,
+            ink: Ink::read(&format!("#{colour}")).filter(|_| colour.len() == 8)?,
+            marker: marker == "1",
             size: number_of(size)? / 10.0,
             number: number_of(number)?,
             range: (range[0] < range[1]).then_some(range)?,
@@ -523,11 +526,11 @@ impl Marks for Picture {
     fn current(&self) -> Shown {
         let look = &self.now.look;
         let tool = TOOLS.iter().find(|t| t.id == look.tool).map(|t| t.tool);
-        Shown { tool, colour: look.colour, size: look.size, range: look.range, number: look.number }
+        Shown { tool, ink: look.ink, marker: look.marker, size: look.size, range: look.range, number: look.number }
     }
 
     fn own(&self) -> Vec<Own> {
-        OWN.iter().map(|&(id, icon, name, key, apart)| Own { id, icon, name, key, on: self.now.look.tool == id, apart }).collect()
+        OWN.iter().map(|&(id, name, key, apart)| Own { id, name, key, on: self.now.look.tool == id, apart }).collect()
     }
 
     fn take(&mut self, tool: tools::Tool) {
@@ -537,8 +540,8 @@ impl Marks for Picture {
         }
     }
 
-    fn colour(&mut self, colour: u32) {
-        self.run(&format!("ab.color('#{colour:06x}')"));
+    fn ink(&mut self, ink: Ink) {
+        self.run(&format!("ab.color('{}')", ink.code()));
     }
 
     fn size(&mut self, size: f64) {
@@ -746,12 +749,20 @@ mod tests {
             assert!(i.hear(what, b"").is_some(), "{what}");
         }
         assert!(i.hear("save/7/ink/0/0/1/1", &[1, 2, 3, 4]).is_some());
-        assert!(i.hear("bar/pen/c8102e/40/4/1/32", b"").is_some() && i.hear("crop/2/30/40", b"").is_some());
+        assert!(i.hear("bar/pen/c8102eff/40/4/1/32/0", b"").is_some() && i.hear("crop/2/30/40", b"").is_some());
         let now = i.now.borrow().clone();
-        assert_eq!((now.look.tool, now.look.colour, now.look.size, now.look.number), ("pen", 0xc8102e, 4.0, 4.0));
+        assert_eq!((now.look.tool, now.look.ink, now.look.size, now.look.number), ("pen", FIRST[0], 4.0, 4.0));
         assert_eq!(now.crop, Some((2, [30, 40])));
         assert!(i.hear("crop/off", b"").is_some() && i.now.borrow().crop.is_none());
-        for bad in ["bar/laser/c8102e/40/4/1/32", "bar/pen/c8102/40/4/1/32", "bar/pen/c8102e/40/4/32/1", "bar/pen", "crop/9/1/1", "crop/1", "crop"] {
+        for bad in [
+            "bar/laser/c8102eff/40/4/1/32/0",
+            "bar/pen/c8102e/40/4/1/32/0",
+            "bar/pen/c8102eff/40/4/32/1/0",
+            "bar/pen",
+            "crop/9/1/1",
+            "crop/1",
+            "crop",
+        ] {
             assert!(i.hear(bad, b"").is_none(), "{bad}");
         }
         for bad in ["", "state/5", "save", "save/8/turn/90", "save/7/turn/45", "save/7/crop/1/2/3", "save/7/flip/z", "save/7/size/-1/5", "open/7"] {

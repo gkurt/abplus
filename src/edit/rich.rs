@@ -35,7 +35,7 @@ use super::grid::{REDO, UNDO};
 use super::picture::RawPart;
 use super::picture::native::{attach, behind, draw_close, draw_focus, draw_run, draw_shown, open};
 use super::text::Editor;
-use super::tools::{BAR, icons::IMAGE};
+use super::tools::{BAR, icons};
 use super::{Job, Saved};
 use crate::convert::{page, paper};
 use crate::pane::{Pane, PaneId, next_version};
@@ -482,7 +482,7 @@ impl Rich {
         let line = |n: usize| el().key(format!("rich-line-{n}")).size(1.0, 16.0).mx(4.0).fill(k.c.border_muted).shrink_by(0.0);
         let block = BLOCKS.iter().find(|b| b.0 == now.block).map_or("Mixed", |b| b.1);
         let block = Button::new(block).variant(ButtonVariant::Ghost).help("Kind of text").build(k).key("rich-block");
-        let picture = IconButton::new(&IMAGE).variant(IconButtonVariant::Ghost).help("Insert a picture").disabled(!now.ready);
+        let picture = IconButton::new(icons::of("image")).variant(IconButtonVariant::Ghost).help("Insert a picture").disabled(!now.ready);
         let picture = picture.on_press(move |s: &mut State, tx: &mut Tx| choose_picture(s, id, tx)).build(k).key("rich-picture");
         let mut bar = row().key("rich-tools").role("toolbar").label("Formatting").w_full().h(BAR - 1.0).px(8.0).gap(2.0).center_y().scroll_x();
         bar = bar

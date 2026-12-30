@@ -81,13 +81,3 @@ const more = [
 ].map(([name, text]) => `${name}\n\n${text.trim()}`);
 const all = [...[...licences].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text), ...more];
 writeFileSync(join(out, 'LICENSES.txt'), `${all.join(`\n\n${'-'.repeat(80)}\n\n`)}\n`);
-
-// What the app's own bar has to agree with. A test compares them.
-const { COLORS, DEFAULT_BINDINGS, DEFAULT_STYLE, fontSizeFor, SIZE_MAX, SIZE_MIN } = await import(pathToFileURL(join(drawz, 'dist/index.js')).href);
-const facts = [
-  ['colours', ...COLORS],
-  ['sizes', SIZE_MIN, SIZE_MAX, DEFAULT_STYLE.size],
-  ['letters', fontSizeFor('text', 1)],
-  ...Object.entries(DEFAULT_BINDINGS).flatMap(([action, keys]) => (action.startsWith('tool.') ? [['tool', action.slice(5), ...keys]] : [])),
-];
-writeFileSync(join(here, 'tools.txt'), `${facts.map((f) => f.join('\t')).join('\n')}\n`);

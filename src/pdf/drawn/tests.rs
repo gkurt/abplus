@@ -163,7 +163,7 @@ fn marks_look_as_in_pdfkit() {
 fn a_highlight_darkens_the_text_under_it() {
     use crate::edit::pdf::{marks::Kind, tests::draft};
     let mut d = draft(&four(true));
-    d.mark_text(1, Kind::Highlight, &[[90.0, 60.0, 130.0, 50.0]], [1.0, 0.83, 0.0]);
+    d.mark_text(1, Kind::Highlight, &[[90.0, 60.0, 130.0, 50.0]], ([1.0, 0.83, 0.0], 1.0));
     let doc = Doc::open(&d.write().unwrap()).unwrap();
     let (rgba, notes) = super::picture(&doc, 1, 560, 380).unwrap();
     assert!(notes.is_empty(), "{notes:?}");

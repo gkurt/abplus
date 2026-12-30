@@ -59,7 +59,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
   `abp --search`.
 - `src/edit.rs`: saving, and the questions before edits are lost. `src/edit/`: `file.rs` reads and writes files, `text.rs` edits text,
   `hex.rs` bytes, `grid.rs` cells, which `sheet.rs` holds, and `picture.rs` pictures. `pixels.rs` changes the pixels of a picture file.
-- `src/edit/tools.rs`: the bar of tools that the editors of pictures and PDFs share, with its keys, colours, sizes and `tools/icons.rs`.
+- `src/edit/tools.rs`: the bar of tools that the editors of pictures and PDFs share, with its keys, colours, sizes and `tools/icons.rs`. It looks and works like the toolbar of drawz, whose crate it takes the icons, the order and the colours from. `tools/picker.rs` is what opens for the colour.
 - `src/edit/pdf.rs`: the PDF editor. `src/edit/pdf/`: `object.rs` and `file.rs` read PDFs, `draft.rs` holds the changes and writes them,
   `pages.rs`, `marks.rs` and `forms.rs` make them, and `font.rs` puts letters into the file. `canvas.rs`, `strip.rs` and `sign.rs` are what
   shows, `work.rs` draws pages on a thread, and `make.rs` makes PDFs from others and from pictures outside macOS.
@@ -72,7 +72,7 @@ cargo run --release --features tooling -- --snap out.png --settle -- samples/peo
 - `src/font.rs`: showing fonts. `src/font/apple.rs` uses CoreText (`font.m`), and `src/font/drawn.rs` is for elsewhere: `file.rs` reads what is
   in a font, `layout.rs` sets the sample's text, `view.rs` is what the panel shows, and `small.rs` makes small pictures.
 - `src/draw/`: the page of the picture editor. `bun src/draw/build.mjs` builds `page/` from `source/` and a checkout of drawz, which
-  `DRAWZ` names (now 0.7.0). It also writes `tools.txt`, which a test holds `src/edit/tools.rs` to. Commit all of it. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawz.
+  `DRAWZ` names (now 0.7.0). Commit both. `Cargo.toml` has the crate of drawz too, without what draws, for the icons, the order of the tools and the maths of colours. Cargo doesn't need Bun. An unchanged `source/` gives the same `page/` again, so a difference comes from drawz.
 - `src/edit/rich.rs`: the editor for Markdown as it looks. `src/edit/rich/`: `read.rs` makes blocks of a file (`tree.rs`) and knows the lines of each,
   `write.rs` puts the file together again, `line.rs` writes one line of text, `wire.rs` is the JSON of the page, and `tries.rs` makes random edits for tests.
 - `src/rich/`: its page, made with ProseMirror. `bun src/rich/build.mjs` checks out the packages of `source/bun.lock` and builds `page/` from `source/`.
@@ -165,7 +165,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   text only ends it, sizes are thousandths of the width, and a run of changes to one mark is one step to undo.
 - The page of the picture editor has no bar. It says what is in use with `bar/…` and `crop/…`, and the app calls `ab.tool`, `ab.color`,
   `ab.size` and `ab.act`. Its bar over a selection stays in the page, because on Linux nothing of Rune can be above a page.
-- Each crop, rotation, flip and resize in the page is a `Stage` with a drawing of its own. Their undo histories are linked.
+- The steps and their undo history are those of `PictureEditor` of drawz.
 - The page of the Markdown editor uses the web view of the picture editor, with the same policy: it loads nothing but its own parts, and its messages
   are checked in `Inbox::hear` of `rich.rs`. Rust reads and writes all Markdown. The page never sees it, only blocks, and sends a number for a block
   at the top that has not changed. A picture reaches the page only when `paper::beside` finds it in the folder of the file.
