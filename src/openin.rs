@@ -199,7 +199,7 @@ fn act(file: &Path, act: &Act) -> Result<(), String> {
     if !file.exists() {
         return Err(format!("{} no longer exists.", file_name(file)));
     }
-    let folder = file.parent().unwrap_or(Path::new("/"));
+    let folder = folder_of(file);
     if cfg!(any(test, feature = "tooling")) {
         return Err(match act {
             Act::Open(app) => format!("Test build: would open {} with {}", file.display(), app.display()),
@@ -216,9 +216,14 @@ fn act(file: &Path, act: &Act) -> Result<(), String> {
     }
 }
 
+/// A folder itself, or the one that a file is in.
+fn folder_of(file: &Path) -> &Path {
+    if file.is_dir() { file } else { file.parent().unwrap_or(file) }
+}
+
 /// The repository of a file, or its folder.
 fn project(file: &Path) -> PathBuf {
-    let folder = if file.is_dir() { file } else { file.parent().unwrap_or(file) };
+    let folder = folder_of(file);
     crate::git::root(folder).unwrap_or_else(|| folder.to_owned())
 }
 
@@ -485,6 +490,14 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn a_terminal_opens_in_the_folder_itself() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
+        assert_eq!(folder_of(&folder), folder);
+        assert_eq!(folder_of(&folder.join("words.png")), folder);
+        assert_eq!(folder_of(Path::new("/")), Path::new("/"));
+    }
+
     #[test]
     fn popular_apps_come_after_the_default_and_the_last_one() {
         let all = [
