@@ -435,6 +435,7 @@ What it can't do:
 - See which files an app wants. The dialog of macOS takes any path that is entered, also a type that it shows in grey, or a file where the app asks
   for a folder. The app then says what is wrong with it. If the dialog refuses, the strip says so, and the dialog stays open.
 - Work in apps that draw their own dialogs, or for a dialog that was open before AB+ started, until its app comes to the front again.
+- Open over an app in full screen. macOS then goes to the desktop for the choice, and back.
 - Work while AB+ isn't running. With its icon in the menu bar it keeps running without a window.
 
 ## Git repositories
