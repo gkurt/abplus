@@ -22,7 +22,8 @@ pub fn office(file: &[u8]) -> Option<Group> {
     let mut g = Group::new("Document");
     let mut say = |xml: &str, names: &[(&str, &str)]| {
         for (name, say) in names {
-            let Some(v) = value(xml, name) else { continue };
+            // Some programs write a count of 0 instead of counting.
+            let Some(v) = value(xml, name).filter(|v| v != "0") else { continue };
             let date = say.contains("on") && v.contains('T');
             let number = v.parse::<usize>().ok().filter(|_| !matches!(*say, "Title" | "Subject" | "Version"));
             g.say(say, if date { v.trim_end_matches('Z').replacen('T', " ", 1) } else { number.map_or(v, thousands) });

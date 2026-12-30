@@ -734,4 +734,21 @@ mod tests {
         assert_eq!(markup::value(xml, "x:list").as_deref(), Some("a, b"));
         assert_eq!((markup::value(xml, "x:cut"), markup::value(xml, "x:li")), (None, None));
     }
+
+    #[test]
+    fn tags_in_ogg_are_read_for_every_codec() {
+        let words = b"\x01\0\0\0x\x01\0\0\0\x08\0\0\0TITLE=ab";
+        for head in [&b"OpusTags"[..], b"\x03vorbis", b"\x84\0\0\x19"] {
+            let mut file = Vec::new();
+            for packet in [b"first".to_vec(), [head, words].concat()] {
+                file.extend(b"OggS\0\0");
+                file.extend(480u64.to_le_bytes());
+                file.extend([0; 12]);
+                file.extend([1, packet.len() as u8]);
+                file.extend(packet);
+            }
+            let (_, tags) = film::read(&Bytes::Owned(file), Path::new("/nowhere"), None);
+            assert_eq!(tags.all, [("Title".to_owned(), "ab".to_owned())], "{head:?}");
+        }
+    }
 }

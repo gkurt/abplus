@@ -83,6 +83,9 @@ pub fn read(file: &Bytes, path: &std::path::Path, seconds: Option<f64>) -> (Vec<
     old_id3(file, &mut tags);
     if film.tracks.is_empty() && plain {
         film.tracks.extend(media::sound_of(path));
+        if let Some(t) = film.tracks.first().filter(|t| t.rate > 0 && file.starts_with(b"OggS")) {
+            film.seconds = ogg_samples(file) as f64 / f64::from(if t.codec == "Opus" { 48_000 } else { t.rate });
+        }
     }
     let seconds = seconds.filter(|s| *s > 0.0).or(Some(film.seconds).filter(|s| *s > 0.0));
     let cover = tags.cover.as_ref().map_or(0, |c| c.0.len());
@@ -338,6 +341,13 @@ fn vorbis(b: &[u8], out: &mut Tags) {
     }
 }
 
+/// The last page says how many samples there are up to its end.
+fn ogg_samples(b: &[u8]) -> u64 {
+    let from = b.len().saturating_sub(70_000);
+    let last = b[from..].windows(4).rposition(|w| w == b"OggS");
+    last.and_then(|at| le(b, from + at + 6, 8)).filter(|n| *n < 1 << 48).unwrap_or(0)
+}
+
 fn ogg(b: &[u8], out: &mut Tags) {
     // The second packet has the tags. It can go over several pages.
     let (mut at, mut packet, mut number) = (0, Vec::new(), 0);
@@ -354,7 +364,12 @@ fn ogg(b: &[u8], out: &mut Tags) {
             if *size < 255 {
                 number += 1;
                 if number == 2 {
-                    let start = if packet.starts_with(b"OpusTags") { 8 } else { 7 };
+                    let start = match packet.first() {
+                        Some(b'O') => 8,
+                        // FLAC in Ogg has the head of its own block.
+                        Some(0x04 | 0x84) => 4,
+                        _ => 7,
+                    };
                     return vorbis(packet.get(start..).unwrap_or_default(), out);
                 }
             }
