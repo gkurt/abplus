@@ -233,3 +233,36 @@ pub fn powers(all: &mut [u8]) {
         *one = f.to_le_bytes();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Bytes that are the same each time. Few of them are large, as in real files.
+    fn bytes(first: u8, count: usize) -> Vec<u8> {
+        let mut now = 7u32;
+        let mut next = || {
+            now = now.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let v = (now >> 24) as u8;
+            if v < 200 { v & 0x11 } else { v }
+        };
+        std::iter::once(first).chain((1..count).map(|_| next())).collect()
+    }
+
+    fn sum(all: impl IntoIterator<Item = u8>) -> u32 {
+        all.into_iter().fold(0x811c_9dc5, |s, b| (s ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    }
+
+    /// The sums are of what `src/meshopt.h` makes of the same bytes.
+    #[test]
+    fn packed_shapes_read_as_on_macos() {
+        let whole = |all: Option<Vec<u32>>| sum(all.unwrap().into_iter().flat_map(u32::to_le_bytes));
+        let shapes = [
+            sum(super::attributes(&bytes(0xa0, 9000), 700, 12).unwrap()),
+            whole(super::triangles(&bytes(0xe1, 4000), 900)),
+            whole(super::indices(&bytes(0xd1, 4000), 900)),
+        ];
+        assert_eq!(shapes, [0xcf47_13a3, 0x901f_ed8c, 0xeee8_2700]);
+        assert!(super::attributes(&bytes(0xa0, 60), 700, 12).is_none());
+        assert!(super::triangles(&bytes(0xe1, 60), 900).is_none());
+        assert!(super::indices(&bytes(0xa0, 4000), 900).is_none());
+    }
+}
