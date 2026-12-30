@@ -62,6 +62,14 @@ def begin(path, title, subject="", author=MAYA, size=A4):
     return c
 
 
+def amount(c, x, y, text):
+    """An amount that ends at `x`. macOS draws the € of its Helvetica wider than the font says, so there is some room after it."""
+    if not text.startswith("€"):
+        return c.drawRightString(x, y, text)
+    c.drawRightString(x, y, text[1:])
+    c.drawRightString(x - c.stringWidth(text[1:]) - 0.2 * c._fontsize, y, "€")
+
+
 def invoice_pdf(path, inv, when, note="", lines=None, day=None):
     day = day or inv.day
     lines = lines or inv.lines
@@ -112,7 +120,7 @@ def invoice_pdf(path, inv, when, note="", lines=None, day=None):
         c.setFillColor(INK)
         c.drawString(23 * mm, y, what)
         for x, t in ((130, f"{q:g}" + (" days" if price == 480 and q != 1 else " day" if price == 480 else "")), (158, money(price)), (187, money(q * price))):
-            c.drawRightString(x * mm, y, t)
+            amount(c, x * mm, y, t)
     y -= 8 * mm
     c.setStrokeColor(INK)
     c.setLineWidth(0.7)
@@ -121,7 +129,7 @@ def invoice_pdf(path, inv, when, note="", lines=None, day=None):
         y -= 6.6 * mm
         c.setFont("Helvetica-Bold" if bold else "Helvetica", 11.5 if bold else 9.6)
         c.drawString(122 * mm, y, k)
-        c.drawRightString(187 * mm, y, money(v))
+        amount(c, 187 * mm, y, money(v))
     c.setFont("Times-Italic", 11)
     c.drawString(20 * mm, y - 18 * mm, "Thank you. It was a pleasure to work on this.")
     if note:
