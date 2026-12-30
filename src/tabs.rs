@@ -30,21 +30,19 @@ pub fn strip(s: &State, w: WinId, width: f32, with_side: bool, inset: f32, k: &K
         bar = bar.child(panel_button(w, k));
         left -= 34.0;
     }
-    let shown = if win.is_bare() { &[][..] } else { &win.tabs[..] };
-    let wide: Rc<[f32]> = widths(&shown.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
+    let wide: Rc<[f32]> = widths(&win.tabs.iter().map(|t| wanted(s, t, k)).collect::<Vec<_>>(), left).into();
     let mut tabs = row().key("tabs").h(TAB_H).gap(GAP).center_y();
-    for (i, t) in shown.iter().enumerate() {
+    for (i, t) in win.tabs.iter().enumerate() {
         tabs = tabs.child(tab(s, w, t, wide[i], win.strip_drop == Some(i), k));
     }
-    let end = win.strip_drop == Some(shown.len());
+    let end = win.strip_drop == Some(win.tabs.len());
     let placer = || {
         let wide = wide.clone();
         move |x: f32| place(&wide, x)
     };
     let (hovers, drops, moves, files_at) = (placer(), placer(), placer(), placer());
     let plus = IconButton::new(&PLUS).help("New tab").shortcut(keys::NEW_TAB).on_press(move |s: &mut State| s.new_tab(w)).build(k).key("new-tab");
-    // Without tabs the window shows the page of a new one already.
-    let tabs = tabs.child(mark(end, k)).children((!win.is_bare()).then_some(plus));
+    let tabs = tabs.child(mark(end, k)).child(plus);
     // The room after the tabs takes drops too.
     let lane = row()
         .key("lane")
@@ -236,6 +234,19 @@ static PAGE: Icon = Icon {
 static PLUS: Icon = Icon { name: "ab-plus", view: 16.0, body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" fill="none"/>"# };
 
 /// The strip above what the window shows.
+/// What stays at the top of a window without tabs, over its page: a place to drag the window by, and the button of a hidden side panel.
+pub fn no_strip(w: WinId, with_side: bool, inset: f32, k: &Kit) -> El {
+    row()
+        .key("no-strip")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h(STRIP)
+        .pl(inset + 8.0)
+        .center_y()
+        .window_drag()
+        .children((!with_side).then(|| panel_button(w, k)))
+}
+
 pub fn with_strip(strip: El, body: El) -> El {
     col().w_full().h_full().child(strip).child(col().key("under-strip").w_full().grow(1.0).min_h(0.0).child(body))
 }

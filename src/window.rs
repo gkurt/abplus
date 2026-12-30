@@ -150,7 +150,7 @@ impl Win {
         self.tabs.iter_mut().find(|t| t.id == self.active)
     }
 
-    /// It has only an empty tab, which the strip of tabs leaves out.
+    /// It has only an empty tab, so the window has no strip of tabs.
     pub fn is_bare(&self) -> bool {
         matches!(&self.tabs[..], [only] if only.layout.is_empty())
     }

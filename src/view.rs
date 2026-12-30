@@ -48,12 +48,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let full = cx.is_full_screen();
     let with_side = s.settings.panel && !solo;
     let side = if with_side { s.settings.panel_width.min(width * 0.6) } else { 0.0 };
-    let main = panels(s, w, [0.0, 0.0, width - side, height - if solo && s.win(w).full && full { 0.0 } else { tabs::STRIP }], full, &k, &mut layer);
+    let bare = s.win(w).is_bare();
     // On the whole screen a file goes without the tabs.
-    let main = if solo && s.win(w).full && full {
+    let alone = solo && s.win(w).full && full;
+    let main = panels(s, w, [0.0, 0.0, width - side, height - if alone || bare { 0.0 } else { tabs::STRIP }], full, &k, &mut layer);
+    let left = if with_side { 0.0 } else { inset };
+    let main = if alone {
         main
+    } else if bare {
+        el().w_full().h_full().child(main).child(tabs::no_strip(w, with_side, left, &k))
     } else {
-        tabs::with_strip(tabs::strip(s, w, width - side, with_side, if with_side { 0.0 } else { inset }, &k, &mut layer), main)
+        tabs::with_strip(tabs::strip(s, w, width - side, with_side, left, &k, &mut layer), main)
     };
     let body = if with_side {
         SplitPane::horizontal(side / width, side::view(s, w, inset, &k, &mut layer), main)
