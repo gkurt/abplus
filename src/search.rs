@@ -155,6 +155,7 @@ enum News {
 type Listed = Option<(bool, Arc<Index>)>;
 
 pub struct Search {
+    smart: Option<smart::Editor>,
     folder: PathBuf,
     query: TextEdit,
     only: TextEdit,
@@ -204,15 +205,18 @@ impl Drop for Search {
 }
 
 pub fn load(folder: &Path) -> Result<Loaded, String> {
+    load_with(folder, None)
+}
+pub fn load_with(folder: &Path, smart: Option<SmartFolder>) -> Result<Loaded, String> {
     let doc = Doc::open(Bytes::Owned(Vec::new()), "a.txt", 0, Mode::Hex)?;
     let info = Info { format: "Search".into(), note: String::new(), ..doc.info()? };
     let folder = folder.to_owned();
-    let make: Make = Box::new(move |waker| Box::new(Search::new(folder, waker)));
+    let make: Make = Box::new(move |waker| Box::new(Search::new(folder, waker, smart)));
     Ok(Loaded::made(doc, info, Viewer::Search, make))
 }
 
 impl Search {
-    fn new(folder: PathBuf, waker: Waker) -> Search {
+    fn new(folder: PathBuf, waker: Waker, saved: Option<SmartFolder>) -> Search {
         let (send, receive) = channel();
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (mut asked, mut which, part) = last.as_ref().map_or_else(Default::default, |(_, q, w, p)| (q.clone(), w.clone(), *p));
@@ -220,7 +224,9 @@ impl Search {
             asked.text.clear();
             which.only.clear();
         }
+        let (asked, which, part) = saved.as_ref().map_or((asked, which, part), |f| (f.query.clone(), f.which.clone(), Part::Text));
         let mut out = Search {
+            smart: saved.map(smart::Editor::new),
             folder,
             query: TextEdit::new(&*asked.text),
             only: TextEdit::new(&*which.only),
@@ -269,10 +275,21 @@ impl Search {
         self.which.only = self.only.text.to_owned();
         self.ticket = next_version();
         (self.error, self.stopped, self.tally) = (None, false, Arc::default());
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.folder.clone(), self.asked.clone(), self.which.clone(), self.part));
         self.find_repos();
         self.find_names(pause);
-        if self.asked.text.is_empty() || !self.part.has(Part::Text) {
+        if let Some(editor) = &mut self.smart {
+            editor.pending = None;
+            match editor.rules(&self.asked, &self.which) {
+                Ok(rules) => self.which.rules = Some(rules),
+                Err(why) => {
+                    self.error = Some(why.into());
+                    return self.clear();
+                }
+            }
+        } else {
+            *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.folder.clone(), self.asked.clone(), self.which.clone(), self.part));
+        }
+        if self.smart.is_none() && self.asked.text.is_empty() || !self.part.has(Part::Text) {
             return self.clear();
         }
         self.list();
@@ -368,7 +385,7 @@ impl Search {
         for (g, group) in self.groups.iter().enumerate() {
             let g = g as u32;
             rows.push(Row::File(g));
-            if group.closed {
+            if group.closed || self.smart.is_some() {
                 continue;
             }
             rows.extend((0..group.found.hits.len() as u32).map(|h| Row::Hit(g, h)));
@@ -387,6 +404,10 @@ impl Search {
                 self.list();
             }
             News::Found(all) => {
+                if let Some(pending) = self.smart.as_mut().and_then(|e| e.pending.as_mut()) {
+                    pending.extend(all);
+                    return;
+                }
                 if self.old && !all.is_empty() {
                     self.clear();
                 }
@@ -397,6 +418,22 @@ impl Search {
             }
             News::Done(done) => {
                 self.stop = None;
+                if let Some(editor) = &mut self.smart {
+                    editor.finished = std::time::Instant::now();
+                    if let Some(mut files) = editor.pending.take() {
+                        files.sort_by(|a, b| natural_cmp(&a.path.to_string_lossy(), &b.path.to_string_lossy()));
+                        self.at = self.at.and_then(|row| {
+                            let Row::File(i) = row else { return None };
+                            let path = &self.groups.get(i as usize)?.found.path;
+                            files.iter().position(|f| f.path == *path).map(|j| Row::File(j as u32))
+                        });
+                        self.groups = files.into_iter().map(|found| Group { found, closed: false }).collect();
+                        self.old = false;
+                        self.error = done.err();
+                        self.list();
+                        return;
+                    }
+                }
                 if self.old {
                     self.clear();
                 }
@@ -415,6 +452,9 @@ impl Search {
         if self.stop.is_some() {
             self.halt();
             self.stopped = true;
+            if let Some(e) = &mut self.smart {
+                e.pending = None;
+            }
             self.ticket = next_version();
             if self.old {
                 self.clear();
@@ -478,7 +518,7 @@ impl Search {
             Key::PageUp => self.move_to(at.unwrap_or(0).saturating_sub(PAGE), tx),
             Key::Home if !typing => self.move_to(0, tx),
             Key::End if !typing => self.move_to(usize::MAX, tx),
-            Key::Left | Key::Right if !typing => match self.at {
+            Key::Left | Key::Right if !typing && self.smart.is_none() => match self.at {
                 Some(Row::File(g) | Row::Hit(g, _) | Row::More(g)) => self.fold(g, ev.key == Key::Left),
                 _ => return false,
             },
@@ -488,7 +528,12 @@ impl Search {
                     self.begin(Duration::ZERO);
                     return true;
                 }
-                let first = || self.rows.iter().copied().find(|r| matches!(r, Row::Hit(..) | Row::Name(_) | Row::Repo(_)));
+                let first = || {
+                    self.rows
+                        .iter()
+                        .copied()
+                        .find(|r| self.smart.is_some() && matches!(r, Row::File(_)) || matches!(r, Row::Hit(..) | Row::Name(_) | Row::Repo(_)))
+                };
                 let Some(row) = self.at.or_else(first) else { return typing };
                 let (id, apart) = (self.pane.get(), ev.mods.cmd || ev.mods.alt);
                 later(tx, move |s, w, _| s.press_found(w, id, row, apart));
@@ -543,10 +588,11 @@ fn on(s: &mut State, id: PaneId, f: impl FnOnce(&mut Search)) {
 }
 
 impl Search {
-    fn fields(&self, id: PaneId, k: &Kit) -> El {
+    fn fields(&self, s: &State, id: PaneId, k: &Kit) -> El {
         let input = TextInput::new(&self.query)
             .placeholder(match self.part {
                 Part::All => "Search for text, files and repositories",
+                Part::Text if self.smart.is_some() => "Containing text (optional)",
                 Part::Text => "Search for text in files",
                 Part::Names => "Search for files by name",
                 Part::Repos => "Search for repositories",
@@ -591,7 +637,7 @@ impl Search {
             IconButton::new(&AGAIN)
                 .variant(IconButtonVariant::Ghost)
                 .help("Search again")
-                .disabled(self.asked.text.is_empty())
+                .disabled(self.smart.is_none() && self.asked.text.is_empty())
                 .on_press(move |s: &mut State| on(s, id, Search::again))
                 .build(k)
                 .key(format!("again-{id}"))
@@ -613,7 +659,10 @@ impl Search {
             .on_pick(move |s: &mut State, i, _| on(s, id, |p| p.show_part(Part::EACH[i])))
             .build(k);
         let mut out = col().key("search-fields").w_full().px(12.0).pb(8.0).gap(8.0).fill(k.c.page).child(first);
-        out = out.child(row().key("search-parts").w_full().child(parts));
+        if self.smart.is_none() {
+            let save = Button::new("New Smart Folder…").on_press(move |s: &mut State| s.make_smart(id)).build(k).key(format!("make-smart-{id}"));
+            out = out.child(row().key("search-parts").w_full().gap(6.0).flex_wrap().child(parts).children(words.then_some(save)));
+        }
         if !files {
             return out;
         }
@@ -634,7 +683,7 @@ impl Search {
                 |p| p.which.ignored ^= true,
             ));
         }
-        out.child(second)
+        out.child(second).children(self.smart.as_ref().map(|e| e.fields(s, self, id, k)))
     }
 
     fn kinds(&self, id: PaneId) -> Select {
@@ -823,10 +872,10 @@ fn field(id: PaneId) -> String {
 }
 
 impl Body for Search {
-    fn view(&self, _: &State, pane: &Pane, k: &Kit) -> El {
+    fn view(&self, s: &State, pane: &Pane, k: &Kit) -> El {
         let id = pane.id;
         self.pane.set(id);
-        let out = col().key("search").w_full().grow(1.0).min_h(0.0).child(self.fields(id, k));
+        let out = col().key("search").w_full().grow(1.0).min_h(0.0).child(self.fields(s, id, k));
         if let Some(why) = &self.error {
             return out.child(message(why, k));
         }
@@ -836,7 +885,7 @@ impl Body for Search {
         }
         let what = if self.part == Part::Repos {
             if self.asked.text.is_empty() { "The Git repositories are still being looked up." } else { "No repository matches." }
-        } else if self.asked.text.is_empty() && self.part != Part::Names {
+        } else if self.smart.is_none() && self.asked.text.is_empty() && self.part != Part::Names {
             match self.part {
                 Part::All => "Finds text in files, files by their names, and Git repositories.",
                 _ => "Text, code, documents, tables and archives are searched.",
@@ -865,7 +914,7 @@ impl Body for Search {
                 let cut = if self.cut { "  ·  This folder is very large, so not every file is searched" } else { "" };
                 return if self.naming { "Searching…".into() } else { format!("{}{cut}", several(self.names.len(), "file", "files")) };
             }
-            _ if self.asked.text.is_empty() => return String::new(),
+            _ if self.smart.is_none() && self.asked.text.is_empty() => return String::new(),
             _ => {}
         }
         let state = if self.stop.is_some() {
@@ -877,7 +926,12 @@ impl Body for Search {
         };
         let opening = if self.opening { "Unpacking…  ·  " } else { "" };
         let left = left_out(&self.tally);
-        format!("{opening}{state}{}{}{left}", sum(&self.tally), if left.is_empty() { "" } else { "  ·  " })
+        let summary = if self.smart.is_some() {
+            format!("{}{}", count(self.groups.len(), "file"), if self.tally.cut.load(Relaxed) { " (limit reached)" } else { "" })
+        } else {
+            sum(&self.tally)
+        };
+        format!("{opening}{state}{}{}{left}", summary, if left.is_empty() { "" } else { "  ·  " })
     }
 
     fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -902,8 +956,16 @@ impl Body for Search {
         self.opening
     }
 
-    /// The files are searched again only when the person asks.
+    fn shown(&mut self, on: bool) {
+        if let Some(e) = &mut self.smart {
+            e.visible = on;
+            if on {
+                self.refresh_smart(false);
+            }
+        }
+    }
     fn reload(&mut self) -> bool {
+        self.refresh_smart(true);
         true
     }
 
@@ -921,7 +983,7 @@ impl State {
     pub fn search(&mut self, w: WinId, folder: Option<&Path>, part: Option<Part>, tx: &mut Tx) {
         self.look_for_checkouts();
         let folder = folder.map(Path::to_owned).or_else(|| self.folder_in_front(w)).unwrap_or_else(|| self.win(w).files.root.clone());
-        if self.show_pane_with(w, |p| p.viewer() == Some(Viewer::Search) && p.path() == Some(&folder)) {
+        if self.show_pane_with(w, |p| p.smart.is_none() && p.viewer() == Some(Viewer::Search) && p.path() == Some(&folder)) {
             if let Some(part) = part {
                 on(self, self.focused(self.front), |p| p.show_part(part));
             }
@@ -976,6 +1038,10 @@ impl State {
             }
             Row::Name(i) => {
                 let Some(path) = p.names.get(i as usize).map(|n| n.path.clone()) else { return };
+                return if apart { self.open_kept(w, &path) } else { self.peek(w, &path, false) };
+            }
+            Row::File(i) if p.smart.is_some() => {
+                let Some(path) = p.groups.get(i as usize).map(|g| g.found.path.clone()) else { return };
                 return if apart { self.open_kept(w, &path) } else { self.peek(w, &path, false) };
             }
             Row::Hit(g, h) => (g, h),
@@ -1163,18 +1229,18 @@ mod tests {
         }
     }
 
-    struct Files(Folder);
+    pub(super) struct Files(Folder);
 
     impl Files {
-        fn new() -> Files {
+        pub(super) fn new() -> Files {
             Files(Folder::new(&env::temp_dir()).unwrap())
         }
 
-        fn root(&self) -> &Path {
+        pub(super) fn root(&self) -> &Path {
             self.0.path()
         }
 
-        fn put(&self, name: &str, text: impl AsRef<[u8]>) {
+        pub(super) fn put(&self, name: &str, text: impl AsRef<[u8]>) {
             let path = self.root().join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
@@ -1378,7 +1444,7 @@ mod tests {
         assert_eq!(lines(f.root(), &query("x & y"), &Which::default()).len(), 1);
     }
 
-    fn wait(s: &mut State, ready: impl Fn(&State) -> bool) {
+    pub(super) fn wait(s: &mut State, ready: impl Fn(&State) -> bool) {
         let start = Instant::now();
         while !ready(s) {
             assert!(start.elapsed() < Duration::from_secs(20), "nothing came");

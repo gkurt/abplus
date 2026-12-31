@@ -112,7 +112,16 @@ pub fn view(s: &State, w: WinId, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El
         .child(gear(s, w, k))
         .child(theme_button(s, k))
         .child(panel_button(w, k));
-    let mut out = col().key("side").w_full().h_full().min_w(0.0).fill(k.c.bg_base).child(head).child(favorites(s, w, look, k)).child(lists(s, w, k));
+    let mut out = col()
+        .key("side")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .fill(k.c.bg_base)
+        .child(head)
+        .child(favorites(s, w, look, k))
+        .child(smart_folders(s, w, look, k))
+        .child(lists(s, w, k));
     let checkouts = s.win(w).checkouts;
     if !checkouts {
         out = out.child(place(s, w, look, k, layer).children(crate::repo::side_row(s, w, k)));
@@ -252,6 +261,50 @@ pub fn typed(s: &State, w: WinId, top: f32, k: &Kit) -> Option<El> {
 pub fn back_button(to: Option<String>, _: &Kit) -> IconButton {
     let help = to.as_ref().map_or("Nothing to go back to".to_owned(), |to| format!("Back to {to}"));
     IconButton::new(&BACK).variant(IconButtonVariant::Ghost).help(help).disabled(to.is_none())
+}
+
+fn smart_folders(s: &State, w: WinId, look: Look, k: &Kit) -> El {
+    let list = &s.settings.smart_folders;
+    let active = s.pane(s.focused(w)).and_then(|p| p.smart.as_ref());
+    let head = row()
+        .w_full()
+        .h(26.)
+        .center_y()
+        .px(PAD)
+        .radius(6.)
+        .hover_fill(look.hover)
+        .role("button")
+        .label("New Smart Folder")
+        .key("smart-new")
+        .child(text("Smart Folders").font(k.ty.text_xsmall_medium).color(look.muted).grow(1.))
+        .child(text("+").font(k.ty.body_medium).color(look.muted))
+        .on_press(move |s: &mut State| {
+            let root = s.win(w).files.root.clone();
+            s.open_smart(w, "", &root)
+        });
+    let mut out = col().key("smart-folders").w_full().px(PAD).pb(6.).child(head);
+    if !list.is_empty() {
+        let rows = list.iter().map(|f| {
+            let (name, root) = (f.name.clone(), f.root.clone());
+            let item = row()
+                .w_full()
+                .h(ROW)
+                .center_y()
+                .gap(6.)
+                .px(PAD)
+                .radius(6.)
+                .hover_fill(look.hover)
+                .role("button")
+                .label(name.clone())
+                .key(format!("smart-{name}"))
+                .child(icon(&rune_kit::glyphs::SEARCH, 13.).color(k.c.icon_muted))
+                .child(text(name.clone()).font(k.ty.text_small).color(k.c.text_base).min_w(0.).truncate_middle())
+                .on_press(move |s: &mut State| s.open_smart(w, &name, &root));
+            if active == Some(&f.name) { item.fill(look.chosen()) } else { item }
+        });
+        out = out.child(col().key("smart-list").w_full().h((list.len() as f32).min(5.) * ROW).scrolls().children(rows).scroll_bar(k));
+    }
+    out
 }
 
 fn favorites(s: &State, w: WinId, look: Look, k: &Kit) -> El {

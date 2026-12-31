@@ -619,6 +619,14 @@ impl State {
             tabs.filter(|t| t.layout.contains(&id)).for_each(|t| t.passing = false);
         }
         let saved = self.settings.viewers.clone();
+        let smart = self.pane(id).and_then(|p| p.smart.as_ref()).filter(|_| viewer == Some(Viewer::Search)).map(|name| {
+            self.settings
+                .smart_folders
+                .iter()
+                .find(|f| f.name == *name && f.root == path)
+                .cloned()
+                .unwrap_or_else(|| search::SmartFolder::blank(path))
+        });
         let Some(pane) = self.pane_mut(id) else { return };
         if let Some(old) = pane.entry().filter(|(old, _)| !again && *old != path) {
             pane.history.push(old);
@@ -636,6 +644,7 @@ impl State {
             pane.with = None;
             pane.snapshot = None;
         }
+        pane.smart = smart.as_ref().map(|f| f.name.clone());
         let snapshot = pane.snapshot.clone();
         let with = pane.with.clone();
         let path = path.to_owned();
@@ -650,6 +659,7 @@ impl State {
                     }
                     result
                 }
+                None if smart.is_some() => search::load_with(&path, smart),
                 None => load::load(&path, sheet, viewer, &saved),
             };
             // A folder's stamp says nothing of the folders in it, so two folders are compared again only when asked.

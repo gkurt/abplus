@@ -97,6 +97,7 @@ pub struct Pane {
     pub loading: Option<PathBuf>,
     /// The second of two files that are compared.
     pub with: Option<PathBuf>,
+    pub smart: Option<String>,
     /// A comparison with the edits of another panel. It lasts only as long as this view.
     pub snapshot: Option<Arc<crate::edit::Snapshot>>,
     /// It shows the settings and never a file.
@@ -184,6 +185,7 @@ impl Pane {
             stale: None,
             loading: None,
             with: None,
+            smart: None,
             snapshot: None,
             settings: false,
             page: Page::Main,
@@ -230,6 +232,9 @@ impl Pane {
     pub fn name(&self) -> Option<String> {
         if self.settings {
             return Some("Settings".into());
+        }
+        if let Some(name) = &self.smart {
+            return Some(if name.is_empty() { "New Smart Folder".into() } else { name.clone() });
         }
         let first = crate::load::file_name(self.path()?);
         Some(match &self.with {

@@ -47,7 +47,7 @@ pub struct ClosedTab {
 /// A panel, or two parts beside each other.
 #[derive(Debug, PartialEq)]
 enum Saved {
-    File { viewer: Option<Viewer>, sheet: usize, path: PathBuf, with: Option<PathBuf> },
+    File { smart: Option<String>, viewer: Option<Viewer>, sheet: usize, path: PathBuf, with: Option<PathBuf> },
     Settings,
     Split { axis: DockAxis, ratio: f32, parts: Box<[Saved; 2]> },
 }
@@ -95,10 +95,15 @@ impl Saved {
         if line == "settings" {
             return Some(Saved::Settings);
         }
+        if let Some(rest) = line.strip_prefix("smart ") {
+            let (name, path) = rest.split_once('\t')?;
+            return Some(Saved::File { smart: Some(name.into()), viewer: Some(Viewer::Search), sheet: 0, path: path.into(), with: None });
+        }
         if let Some(rest) = line.strip_prefix("file ") {
             let mut parts = rest.splitn(4, '\t');
             let viewer = Viewer::parse(parts.next()?);
             return Some(Saved::File {
+                smart: None,
                 viewer,
                 sheet: parts.next()?.parse().ok()?,
                 path: parts.next()?.into(),
@@ -115,11 +120,12 @@ impl Saved {
     /// Makes empty panels that read their files once they are on screen.
     fn open(self, panes: &mut Vec<Pane>) -> DockNode<PaneId> {
         match self {
-            Saved::File { viewer, sheet, path, with } => {
+            Saved::File { smart, viewer, sheet, path, with } => {
                 let id = next_version();
                 let mut pane = Pane::new(id);
                 pane.loading = Some(path);
                 pane.with = with;
+                pane.smart = smart;
                 pane.later = Some(Later { viewer, sheet });
                 panes.push(pane);
                 DockNode::Leaf(id)
@@ -149,6 +155,10 @@ impl State {
                     return;
                 }
                 let path = p.path().map(|p| p.display().to_string()).unwrap_or_default();
+                if let Some(name) = &p.smart {
+                    *out += &format!("smart {name}\t{path}\n");
+                    return;
+                }
                 let (viewer, sheet) = match (&p.open, &p.later) {
                     (Some(o), _) => (Some(o.viewer), o.info.sheet),
                     (_, Some(l)) => (l.viewer, l.sheet),
@@ -328,15 +338,15 @@ mod tests {
     #[test]
     fn a_session_comes_back() {
         let text = "window 10 20 1100 720 1\ntab\nfile Table\t2\t/a b.xlsx\ntab\nsplit right 0.25\nfile Code\t0\t/x.rs\nsplit down 0.5\n\
-                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\ntab passing\nsettings\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
+                    file Comparison\t0\t/y\t/y 2\nfile Hex\t0\t/z\ntab passing\nsettings\ntab\nsmart Reports\t/a b\nwindow -5 0 600 400 0\ntab\nfile Tree\t0\t/c.json\nrecent /a b.xlsx\n";
         let session = Session::parse(text);
-        assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 3, 1));
+        assert_eq!((session.windows.len(), session.windows[0].tabs.len(), session.recent.len()), (2, 4, 1));
         let mut s = State::new();
         s.restore(session);
         // The second window opens once the app runs, so here only the first is there.
         let first = text.split("window -5").next().unwrap();
         assert_eq!(s.print_session(), format!("{}recent /a b.xlsx\n", first.replace("10 20 1100 720", "120 80 1100 720")));
-        assert_eq!(s.panes.len(), 5);
+        assert_eq!(s.panes.len(), 6);
         assert!(s.panes.iter().all(|p| p.open.is_none() && p.later.is_some() != p.settings), "nothing is read yet");
     }
 

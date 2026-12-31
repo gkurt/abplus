@@ -327,6 +327,9 @@ mod tests {
     fn settings_survive_a_round_trip() {
         let mut s =
             Settings { theme: Theme::Dark, hidden: true, panel: false, panel_width: 300.0, root: Some("/tmp/a=b".into()), ..Default::default() };
+        let mut folder = crate::search::SmartFolder::blank(&std::env::temp_dir());
+        folder.name = "Big files = 2".into();
+        s.smart_folders.push(folder);
         s.use_theme(Theme::Virus);
         s.system_themes = Pair { light: Theme::Serum, dark: Theme::Blood };
         s.before.insert("csv".into(), "/Applications/Some App.app".into());

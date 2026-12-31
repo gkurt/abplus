@@ -55,6 +55,7 @@ fn changes(all: &mut HashMap<(Who, PathBuf), Watched>, now: Instant) -> Vec<(Who
 }
 
 fn look() {
+    let mut refresh = Instant::now();
     loop {
         thread::sleep(EVERY);
         // The files are looked at without the lock, because a lost network volume can take long to answer.
@@ -65,6 +66,12 @@ fn look() {
         all.extend(now.take().into_iter().flatten());
         *now = Some(all);
         drop(now);
+        if refresh.elapsed() >= Duration::from_secs(5)
+            && let Some(app) = APP.get()
+        {
+            app.update(|s, _| s.refresh_smart_folders());
+            refresh = Instant::now();
+        }
         let (false, Some(app)) = (found.is_empty(), APP.get()) else { continue };
         app.update(move |s, _| found.into_iter().for_each(|(who, path)| s.changed_on_disk(who, path)));
     }

@@ -398,6 +398,20 @@ folder, and the page of a new tab. It finds text in the files of the folder, fil
 by their names, folders, branches and owners. **Everything** shows all three, with the first five files and repositories. A click on a heading,
 or the buttons above, show only one of them.
 
+**Smart Folders** save a search and list each matching file once. Click **+** beside Smart Folders to search under the folder
+in the side panel. To start in another folder, choose **Search in This Folder…** there and click **New Smart Folder…**
+under Everything or Text in files. Choose the rules, enter a name and click **Save Smart Folder**.
+
+- Leave the text empty to match by name, type, size or date without reading file contents. For example, choose **Pictures**,
+  **Created** and 7 days for recent pictures, or enter 500 in **Min MB** for files of at least 500 MB. Both size bounds
+  are inclusive, in decimal MB. Each day covers 24 hours back from the time of the search.
+- Enter text to search inside the matching files. On macOS, **Recognize text** also reads pictures and scans PDF pages with
+  at most 200 characters of embedded text, up to page 50. This can take longer.
+- Open a saved search from the side panel. It checks again while visible, roughly 30 seconds after finishing a search
+  (five minutes with text recognition), and when the top folder changes. Use **Search again** to refresh immediately.
+- Change its name or rules and click **Update Smart Folder** to save the changes. **Remove** forgets the search.
+  The files stay where they are. Opening a result opens the original.
+
 Text is searched in these:
 
 | Files | Where a result is |
