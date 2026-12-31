@@ -46,6 +46,7 @@ fn popular(name: &str, text: bool) -> Vec<&'static [&'static str]> {
         "sqlite" | "sqlite3" | "db" | "db3" | "duckdb" => vec![DATABASES],
         "sql" => vec![EDITORS, DATABASES],
         "zip" | "tar" | "tgz" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" => vec![ARCHIVES],
+        "ppm" | "pgm" | "pnm" => vec![PICTURES],
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "icns" | "heic" | "heif" | "avif" | "tiff" | "tif" | "psd" | "jxl" => {
             vec![PICTURES, BROWSERS]
         }

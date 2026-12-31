@@ -74,6 +74,8 @@ def brand():
     word.paste(b := bird(360, TERN), (110, 80), b)
     ImageDraw.Draw(word).text((500, 258), "Ternhollow", font=font("title", 190), fill=INK, anchor="lm")
     save(word, B + "logo with name.bmp", "2024-01-15 11:20")
+    save(word.resize((400, 130)), B + "Colour proof.ppm", "2024-01-15 11:25", "PPM")
+    save(b.getchannel("A"), B + "Logo mask.pgm", "2024-01-15 11:26", "PPM")
     psd(poster(), B + "Poster, open studio.psd", "2026-01-16 15:44")
 
 

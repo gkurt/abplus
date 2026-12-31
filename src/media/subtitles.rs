@@ -71,12 +71,19 @@ pub fn read(path: &Path) -> Result<Vec<Cue>, String> {
     if fs::metadata(path).map_err(|e| e.to_string())?.len() > LARGEST {
         return Err("This file is too large for subtitles.".into());
     }
-    let cues = parse(&decode(&fs::read(path).map_err(|e| e.to_string())?), &extension(&path.to_string_lossy()));
+    read_bytes(&fs::read(path).map_err(|e| e.to_string())?, &extension(&path.to_string_lossy()))
+}
+
+pub fn read_bytes(bytes: &[u8], ending: &str) -> Result<Vec<Cue>, String> {
+    if bytes.len() as u64 > LARGEST {
+        return Err("This file is too large for subtitles.".into());
+    }
+    let cues = parse(&decode(bytes), ending);
     if cues.is_empty() { Err("There are no subtitles in this file.".into()) } else { Ok(cues) }
 }
 
 /// UTF-8 or UTF-16, or else the characters of older Windows files.
-fn decode(bytes: &[u8]) -> String {
+pub(super) fn decode(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(t) => t.trim_start_matches('\u{feff}').to_owned(),
         Err(_) if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) => crate::book::markup::text(bytes),

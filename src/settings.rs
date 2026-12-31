@@ -227,7 +227,7 @@ pub const GROUPS: &[Group] = &[
     Group { name: "Tables and data", extensions: &["csv", "tsv", "psv", "xlsx", "xls", "ods", "sqlite", "sqlite3", "db", "parquet"], in_all: true },
     Group {
         name: "JSON and config",
-        extensions: &["json", "jsonl", "ndjson", "geojson", "yaml", "yml", "toml", "ini", "conf", "plist", "xml"],
+        extensions: &["json", "jsonl", "ndjson", "geojson", "yaml", "yml", "toml", "ini", "conf", "properties", "env", "plist", "xml"],
         in_all: true,
     },
     Group {
@@ -235,7 +235,11 @@ pub const GROUPS: &[Group] = &[
         extensions: &["pdf", "md", "txt", "log", "docx", "doc", "odt", "rtf", "pptx", "ppsx", "ppt", "pps", "odp", "epub", "ipynb"],
         in_all: true,
     },
-    Group { name: "Pictures", extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "psd", "icns"], in_all: true },
+    Group {
+        name: "Pictures",
+        extensions: &["png", "jpg", "gif", "webp", "svg", "bmp", "pgm", "ppm", "pnm", "ico", "heic", "avif", "tiff", "psd", "icns"],
+        in_all: true,
+    },
     Group { name: "3D models", extensions: &["glb", "gltf", "stl", "obj", "ply", "3mf", "usdz", "dae"], in_all: true },
     Group { name: "Fonts", extensions: &["ttf", "otf", "ttc", "woff", "woff2"], in_all: false },
     Group { name: "Video and sound", extensions: &["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav", "aiff", "flac"], in_all: true },

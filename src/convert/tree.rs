@@ -500,6 +500,122 @@ fn put_toml(m: &[(String, Value)], path: &str, out: &mut String) {
     }
 }
 
+/// Java properties files can be read as Latin-1. Keep non-ASCII characters as UTF-16 escapes.
+fn property(out: &mut String, text: &str, key: bool) {
+    for (i, c) in text.char_indices() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            ' ' if key || i == 0 => out.push_str("\\ "),
+            '=' | ':' | '#' | '!' if key => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if !c.is_ascii() || c.is_control() => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    write!(out, "\\u{unit:04x}").unwrap();
+                }
+            }
+            c => out.push(c),
+        }
+    }
+}
+
+impl Value {
+    pub fn fits_config(&self, id: &str) -> bool {
+        let Self::Map(fields) = self else { return false };
+        let ini_name =
+            |k: &str| !k.is_empty() && k.trim() == k && !k.contains(['[', ']', '=', ':', '\n', '\r', '\0']) && !k.starts_with([';', '#', '<', '{']);
+        let field = |(k, v): &(String, Value)| {
+            if k.is_empty() || matches!(v, Self::List(_) | Self::Map(_) | Self::Null) {
+                return false;
+            }
+            match id {
+                "ini" => ini_name(k) && !matches!(v,Self::Text(t) if t.contains(['\n','\r','\0','"'])),
+                "env" => {
+                    !k.starts_with(|c: char| c.is_ascii_digit())
+                        && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && !matches!(v,Self::Text(t) if t.contains('\0') || (t.contains('\'') && t.contains(['$', '`'])))
+                }
+                "properties" => true,
+                _ => false,
+            }
+        };
+        !fields.is_empty()
+            && fields.iter().all(|pair| match pair {
+                (k, Self::Map(section)) => id == "ini" && ini_name(k) && section.iter().all(field),
+                _ => field(pair),
+            })
+    }
+
+    pub fn config(&self, id: &str) -> Result<String, String> {
+        let Self::Map(fields) = self else { return Err("Expected a map of settings".into()) };
+        if !self.fits_config(id) {
+            return Err(format!("These settings cannot be written as {id}"));
+        }
+        let mut out = String::new();
+        // Write global keys before the first section, even when they came last in the source.
+        let write_fields = |out: &mut String, fields: &[(String, Value)]| {
+            for (k, v) in fields {
+                if matches!(v, Self::Map(_)) {
+                    continue;
+                }
+                let text = v.plain();
+                match id {
+                    "properties" => {
+                        property(out, k, true);
+                        out.push('=');
+                        // An escape keeps strings like "007" and "yes" from being read as numbers or booleans.
+                        if matches!(v, Self::Text(_))
+                            && let Some(&first) = text.as_bytes().first()
+                            && (first.is_ascii_digit()
+                                || matches!(first, b'+' | b'-' | b'.')
+                                || ["yes", "no", "true", "false", "on", "off"].iter().any(|word| text.eq_ignore_ascii_case(word)))
+                        {
+                            write!(out, "\\u{first:04x}").unwrap();
+                            property(out, &text[1..], false);
+                        } else {
+                            property(out, &text, false);
+                        }
+                    }
+                    "env" => {
+                        write!(out, "{k}=").unwrap();
+                        if matches!(v, Self::Bool(_)) || matches!(v, Self::Number(_) if is_json_number(&text)) {
+                            out.push_str(&text);
+                        } else if text.contains(['$', '`']) {
+                            write!(out, "'{text}'").unwrap();
+                        } else {
+                            quote(&text, out);
+                        }
+                    }
+                    _ => {
+                        write!(out, "{k} = ").unwrap();
+                        if matches!(v, Self::Text(_)) {
+                            write!(out, "\"{text}\"").unwrap();
+                        } else {
+                            out.push_str(&text);
+                        }
+                    }
+                }
+                out.push('\n');
+            }
+        };
+        write_fields(&mut out, fields);
+        for (k, v) in fields {
+            if let Self::Map(section) = v {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                writeln!(out, "[{k}]").unwrap();
+                write_fields(&mut out, section);
+            }
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

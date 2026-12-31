@@ -139,7 +139,7 @@ impl Table {
         Ok(())
     }
 
-    fn each(&self, work: &Work, mut f: impl FnMut(&[String]) -> Result<(), String>) -> Result<(), String> {
+    pub(super) fn each(&self, work: &Work, mut f: impl FnMut(&[String]) -> Result<(), String>) -> Result<(), String> {
         match &self.rows {
             Rows::Own(rows) => rows.iter().try_for_each(|r| f(r)),
             Rows::Doc(doc, total) => {

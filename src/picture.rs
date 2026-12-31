@@ -47,9 +47,9 @@ pub fn make(svg: Option<Vec<u8>>) -> Make {
 
 /// Whether a name is that of a picture, for going from one to the next.
 pub fn shows(name: &str) -> bool {
-    const ENDINGS: [&str; 21] = [
-        "avif", "bmp", "cr2", "dng", "gif", "heic", "heif", "icns", "ico", "jfif", "jp2", "jpeg", "jpg", "jxl", "nef", "png", "psd", "svg", "tif",
-        "tiff", "webp",
+    const ENDINGS: [&str; 24] = [
+        "avif", "bmp", "cr2", "dng", "gif", "heic", "heif", "icns", "ico", "jfif", "jp2", "jpeg", "jpg", "jxl", "nef", "pgm", "png", "pnm", "ppm",
+        "psd", "svg", "tif", "tiff", "webp",
     ];
     ENDINGS.contains(&&*extension(name))
 }

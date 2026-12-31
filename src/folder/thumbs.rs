@@ -19,8 +19,8 @@ const WAITING: usize = 120;
 /// Types where a picture says more than an icon.
 const SHOWN: &[&str] = &[
     "3gp", "ai", "avif", "avi", "bmp", "cr2", "cr3", "dae", "dng", "doc", "docx", "epub", "eps", "gif", "heic", "heif", "icns", "ico", "jpeg", "jpg",
-    "key", "m4v", "mov", "mp4", "nef", "numbers", "obj", "odp", "odt", "otf", "pages", "pdf", "png", "ppt", "pptx", "psd", "rtf", "stl", "svg",
-    "tif", "tiff", "ttf", "usdz", "webp", "xls", "xlsx",
+    "key", "m4v", "mov", "mp4", "nef", "numbers", "obj", "odp", "odt", "otf", "pages", "pdf", "pgm", "png", "pnm", "ppm", "ppt", "pptx", "psd",
+    "rtf", "stl", "svg", "tif", "tiff", "ttf", "usdz", "webp", "xls", "xlsx",
 ];
 
 /// More of them where AB+ draws them itself. macOS has none of these.

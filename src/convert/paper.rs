@@ -123,8 +123,25 @@ fn whole(title: &str, css: &str, class: &str, body: &str) -> String {
 
 pub fn tables(all: &[Table], to: &Place, work: &Work) -> Result<(), String> {
     let pdf = to.format.id == "pdf";
-    if pdf && all.iter().map(|t| t.len() * t.columns.len()).sum::<usize>() > MOST_CELLS {
-        return Err("This table is too large for a PDF. Filter it first, or pick another type".into());
+    if to.format.id != "html" && all.iter().map(|t| t.len() * t.columns.len()).sum::<usize>() > MOST_CELLS {
+        return Err("This table is too large for this document. Filter it first, or pick another type".into());
+    }
+    if matches!(to.format.id, "docx" | "epub") {
+        let mut doc = Document { title: to.base.clone(), ..Document::default() };
+        let cell = |text: &str| vec![Run { text: text.to_owned(), ..Run::default() }];
+        for t in all {
+            if all.len() > 1 {
+                doc.blocks.push(Block::Heading(2, cell(&t.name)));
+            }
+            let mut rows = vec![t.columns.iter().map(|name| cell(name)).collect()];
+            t.each(work, |row| {
+                rows.push((0..t.columns.len()).map(|i| cell(row.get(i).map_or("", String::as_str))).collect());
+                Ok(())
+            })?;
+            doc.blocks.push(Block::Table(rows));
+        }
+        work.check()?;
+        return put(&to.file(), if to.format.id == "docx" { doc.word()? } else { doc.epub(&to.base)? });
     }
     let mut body = String::new();
     for t in all {
@@ -302,7 +319,7 @@ pub fn document(s: &Source) -> Result<(Document, String), String> {
                 inside(link).or_else(|| if parts.is_empty() { beside(folder, link) } else { among(&parts, &parts[0].url, link) })
             })
         }
-        Class::Text if crate::code::language(&s.name).is_empty() => {
+        Class::Text | Class::Subtitles if crate::code::language(&s.name).is_empty() => {
             let line = |p: &str| Block::Text(vec![Run { text: p.trim_end().to_owned(), ..Run::default() }]);
             let text = s.text()?.replace("\r\n", "\n");
             Document {
@@ -310,7 +327,7 @@ pub fn document(s: &Source) -> Result<(Document, String), String> {
                 ..Document::default()
             }
         }
-        Class::Text => Document { blocks: vec![Block::Code(s.text()?.trim_end().to_owned())], ..Document::default() },
+        Class::Text | Class::Subtitles => Document { blocks: vec![Block::Code(s.text()?.trim_end().to_owned())], ..Document::default() },
         _ => page::read(&written(s)?, &mut inside),
     };
     if out.title.is_empty() || matches!(s.class, Class::Markdown) {

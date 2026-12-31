@@ -168,6 +168,10 @@ priv fn picture(f: [u8], name: str) -> Option<Doc> {
     if has_prefix(f, 0, b"\xff\xd8\xff") { return shown(.Image, "JPEG") }
     if has_prefix(f, 0, b"GIF8") { return shown(.Image, "GIF") }
     if has_prefix(f, 0, b"RIFF") && has_prefix(f, 8, b"WEBP") { return shown(.Image, "WebP") }
+    if f.len >= 3 && f[0] == 'P' && std.bytes.is_space(f[2]) && (extension(name) == "ppm" || extension(name) == "pgm" || extension(name) == "pnm") {
+        if f[1] == '5' { return shown(.ForeignImage, "PGM") }
+        if f[1] == '6' { return shown(.ForeignImage, "PPM") }
+    }
     if has_prefix(f, 0, b"BM") && extension(name) == "bmp" { return shown(.Image, "BMP") }
     if has_prefix(f, 0, b"\x00\x00\x01\x00") && extension(name) == "ico" { return shown(.Image, "Icon") }
     if has_prefix(f, 0, b"II*\x00") || has_prefix(f, 0, b"MM\x00*") { return shown(.ForeignImage, "TIFF") }

@@ -94,12 +94,12 @@ windows/package.sh        # the same as a ZIP file, in dist/
 
 | Shown as | Formats |
 |---|---|
-| Table | CSV, TSV and other delimited text, Excel (`.xlsx`, and `.xls` from Excel 97 on), OpenDocument spreadsheets (`.ods`), SQLite, Parquet, lists of JSON objects, JSON lines |
+| Table | CSV, TSV, PSV and other delimited text, Excel (`.xlsx`, and `.xls` from Excel 97 on), OpenDocument spreadsheets (`.ods`), SQLite, Parquet, lists of JSON objects, JSON lines |
 | Tree of keys and values | JSON (also with comments, JSON5, JSON lines), YAML, TOML, INI, `.env`, `.properties`, XML, property lists (text and binary) |
 | Files in folders | ZIP and everything built on it that isn't shown as something else (JAR, APK, IPA, Python wheels), TAR (also in gzip, zstd or xz), and through macOS 7-Zip and RAR |
 | Log | Logs with times or levels, also with terminal colours, JSON lines and web server logs. What is in a file counts, so `.txt`, `.out`, `app.log.2026-12-29` and names with no ending work too |
 | Pages | PDF |
-| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, HEIC, AVIF, TIFF, Photoshop, JPEG 2000, JPEG XL, ICNS |
+| Picture | PNG, JPEG, GIF, WebP, SVG, BMP, ICO, HEIC, AVIF, TIFF, Photoshop, JPEG 2000, JPEG XL, ICNS, binary PGM and PPM |
 | Notebook | Jupyter (`.ipynb`) |
 | Book | EPUB, unless it is protected |
 | 3D | glTF (`.glb`, `.gltf`), STL, OBJ, PLY, 3MF, USD (`.usdz`, `.usdc`, `.usda`), Collada, Alembic and SceneKit |
@@ -206,18 +206,18 @@ in their menu, and files in Finder "Convert with AB+…" once [its menu](#quick-
 
 | From | To |
 |---|---|
-| Tables, lists of JSON objects, logs | Excel, OpenDocument, CSV, TSV, Parquet, SQLite, SQL, JSON, JSON lines, YAML, TOML, XML, property lists, Markdown, HTML, PDF |
-| Data and config files | JSON, YAML, TOML, XML, property lists |
-| Pictures, SVG | PNG, JPEG, HEIC, AVIF, WebP, GIF, TIFF, BMP, JPEG 2000, Photoshop, OpenEXR, TGA, Windows and Mac icons, PDF |
-| PDF | a picture of each page, Word, RTF, text |
+| Tables, lists of JSON objects, logs | Excel, OpenDocument, CSV, TSV, PSV, Parquet, SQLite, SQL, JSON, JSON lines, YAML, TOML, XML, property lists, Markdown, HTML, Word, EPUB, PDF |
+| Data and config files | JSON, YAML, TOML, XML, property lists. Flat settings can also become INI, `.env` or Java `.properties` files. INI allows one level of sections |
+| Pictures, SVG | PNG, JPEG, HEIC, AVIF, WebP, GIF, TIFF, BMP, PGM, PPM, JPEG 2000, Photoshop, OpenEXR, TGA, Windows and Mac icons, PDF |
+| PDF | a picture of each page, Word, OpenDocument text, RTF, text |
 | Word, RTF, OpenDocument, books, notebooks, web pages, mail, Markdown, code and text | PDF, Word, OpenDocument, RTF, HTML, Markdown, EPUB, text. Notebooks also become scripts |
 | Slides | PDF, a picture of each slide, HTML, Markdown and Word with the notes, text |
 | Video | MP4 (H.264 or HEVC), QuickTime, GIF, or only its sound |
 | Sound | AAC, Apple Lossless, WAV, AIFF, FLAC |
 | 3D models | glTF, USDZ, OBJ, STL, 3MF, PLY, Collada |
 | Fonts | TrueType or OpenType, WOFF, WOFF2 |
-| Archives | ZIP, 7-Zip, TAR, and TAR with gzip, xz or bzip2 |
-| Subtitles | SubRip, WebVTT, text |
+| Archives | ZIP, 7-Zip, TAR, and TAR with gzip, Zstandard, xz or bzip2 |
+| SubRip, WebVTT, ASS and SSA subtitles | SubRip, WebVTT, text. ASS and SSA lose styling, drawings and positioning |
 
 A new file never replaces another: it gets a number when its name is taken. It goes beside the original unless you choose a folder,
 and it appears only once it is whole. When something could not be kept, the window says what. A table can be converted with only the rows

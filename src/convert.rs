@@ -73,7 +73,7 @@ const fn f(id: &'static str, name: &'static str, group: Group) -> Format {
     Format { id, ending: id, name, group }
 }
 
-pub static FORMATS: [Format; 58] = [
+pub static FORMATS: [Format; 64] = [
     f("png", "PNG", Group::Pictures),
     f("jpg", "JPEG", Group::Pictures),
     f("heic", "HEIC", Group::Pictures),
@@ -81,6 +81,8 @@ pub static FORMATS: [Format; 58] = [
     f("webp", "WebP", Group::Pictures),
     f("gif", "GIF", Group::Pictures),
     f("tiff", "TIFF", Group::Pictures),
+    f("ppm", "Portable pixmap", Group::Pictures),
+    f("pgm", "Portable graymap", Group::Pictures),
     f("bmp", "BMP", Group::Pictures),
     f("jp2", "JPEG 2000", Group::Pictures),
     f("psd", "Photoshop", Group::Pictures),
@@ -100,6 +102,7 @@ pub static FORMATS: [Format; 58] = [
     f("srt", "SubRip", Group::Documents),
     f("vtt", "WebVTT", Group::Documents),
     f("csv", "CSV", Group::Tables),
+    f("psv", "Pipe-separated values", Group::Tables),
     f("tsv", "TSV", Group::Tables),
     f("xlsx", "Excel", Group::Tables),
     f("ods", "OpenDocument", Group::Tables),
@@ -111,6 +114,9 @@ pub static FORMATS: [Format; 58] = [
     f("yaml", "YAML", Group::Data),
     f("toml", "TOML", Group::Data),
     f("xml", "XML", Group::Data),
+    f("ini", "INI", Group::Data),
+    f("env", "Environment", Group::Data),
+    f("properties", "Java properties", Group::Data),
     f("plist", "Property list", Group::Data),
     f("mp4", "MP4", Group::Film),
     Format { id: "hevc", ending: "mp4", name: "MP4, HEVC", group: Group::Film },
@@ -135,13 +141,14 @@ pub static FORMATS: [Format; 58] = [
 ];
 
 /// These need no room of their own in the list above.
-pub static MORE: [Format; 8] = [
+pub static MORE: [Format; 9] = [
     f("ttf", "TrueType or OpenType", Group::Fonts),
     f("woff2", "WOFF2", Group::Fonts),
     f("woff", "WOFF", Group::Fonts),
     f("7z", "7-Zip", Group::Archives),
     f("tar", "TAR", Group::Archives),
     f("tar.gz", "TAR, gzip", Group::Archives),
+    f("tar.zst", "TAR, Zstandard", Group::Archives),
     f("tar.xz", "TAR, xz", Group::Archives),
     f("tar.bz2", "TAR, bzip2", Group::Archives),
 ];
@@ -153,6 +160,9 @@ pub fn format(id: &str) -> Option<&'static Format> {
         "yml" => "yaml",
         "htm" => "html",
         "markdown" => "md",
+        "tzst" | "tar.zstd" => "tar.zst",
+        "txz" => "tar.xz",
+        "tbz" | "tbz2" => "tar.bz2",
         "tgz" => "tar.gz",
         "otf" => "ttf",
         "excel" => "xlsx",
@@ -268,6 +278,7 @@ pub struct Source {
     pub doc: Arc<Doc>,
     /// What is converted, when it is only a part of the file.
     preview: Option<Vec<u8>>,
+    configs: Vec<&'static str>,
     /// Where a compressed file was unpacked to.
     _unpacked: Option<Folder>,
 }
@@ -283,7 +294,8 @@ impl Source {
         let info = doc.info()?;
         let name = plain_name(&whole).to_owned();
         let ending = extension(&whole);
-        let mut s = Source { path: path.to_owned(), name, ending, class: Class::Text, info, doc, preview: None, _unpacked: None };
+        let mut s =
+            Source { path: path.to_owned(), name, ending, class: Class::Text, info, doc, preview: None, configs: Vec::new(), _unpacked: None };
         if s.name != whole && s.info.kind != Kind::Table {
             // Readers of macOS need the file as it is inside.
             let folder = Folder::new(&env::temp_dir())?;
@@ -325,7 +337,10 @@ impl Source {
                 let text = self.doc.text()?;
                 match tree::read(&text, &self.name) {
                     Ok(v) if records(&v).is_some() => Class::Records,
-                    Ok(_) => Class::Data,
+                    Ok(v) => {
+                        self.configs = ["ini", "env", "properties"].into_iter().filter(|id| v.fits_config(id)).collect();
+                        Class::Data
+                    }
                     Err(why) => return Err(why),
                 }
             }
@@ -367,32 +382,33 @@ impl Source {
     }
 
     fn formats(&self) -> Vec<&'static Format> {
-        const TABLES: &str = "csv tsv xlsx ods parquet sqlite sql json jsonl yaml xml toml plist html md pdf";
-        const PICTURES: &str = "png jpg heic avif webp gif tiff bmp jp2 psd exr tga ico icns pdf";
+        const TABLES: &str = "csv tsv psv xlsx ods parquet sqlite sql json jsonl yaml xml toml plist html md pdf docx epub";
+        const PICTURES: &str = "png jpg heic avif webp gif tiff bmp ppm pgm jp2 psd exr tga ico icns pdf";
         const PAGES: &str = "pdf docx odt rtf html md epub txt";
         const SOUND: &str = "m4a wav flac alac aiff";
         let more = film::ffmpeg().is_some();
         let list = match self.class {
-            Class::Table => TABLES.into(),
-            Class::Records => "json yaml toml xml plist csv tsv xlsx ods parquet sqlite sql jsonl".to_string(),
-            Class::Data => "json yaml toml xml plist".into(),
+            Class::Table | Class::Records => TABLES.into(),
+            Class::Data => format!("json yaml toml xml plist {}", self.configs.join(" ")),
             Class::Log => format!("{TABLES} txt"),
             Class::Picture | Class::Svg => PICTURES.into(),
-            Class::Pdf => "png jpg heic webp tiff docx rtf txt".into(),
+            Class::Pdf => "png jpg heic webp tiff docx odt rtf txt".into(),
             Class::Slides => "pdf png jpg html md docx txt".into(),
             Class::Notebook => format!("{PAGES} script"),
             Class::Word | Class::Book | Class::Web | Class::Markdown | Class::Text => PAGES.into(),
+            Class::Subtitles if matches!(self.ending.as_str(), "ass" | "ssa") => format!("{PAGES} srt vtt"),
             Class::Subtitles => "srt vtt txt".into(),
             Class::Film => format!("mp4 hevc mov gif {SOUND}{}", if more { " mkv webm mp3 opus" } else { "" }),
             Class::Sound => format!("{SOUND}{}", if more { " mp3 opus" } else { "" }),
             Class::Model => "glb usdz obj stl 3mf ply dae".into(),
             Class::Font => "ttf woff2 woff".into(),
-            Class::Archive => "zip 7z tar tar.gz tar.xz tar.bz2".into(),
+            Class::Archive => "zip 7z tar tar.gz tar.xz tar.bz2 tar.zst".into(),
         };
         // A new picture or film of the same type can be smaller. Anything else would only be a copy.
         let again = matches!(self.class, Class::Picture | Class::Film | Class::Sound);
         let whole = file_name(&self.path).to_lowercase();
-        let mine = |f: &Format| !again && (whole.ends_with(&format!(".{}", f.ending)) || format(&self.ending).is_some_and(|own| own.id == f.id));
+        let ending = if self.class == Class::Archive { whole.rsplit_once('.').map_or("", |(_, e)| e) } else { &self.ending };
+        let mine = |f: &Format| !again && (whole.ends_with(&format!(".{}", f.ending)) || format(ending).is_some_and(|own| own.id == f.id));
         let listed = |f: &&Format| list.split(' ').any(|l| l == f.id) && (f.ending.is_empty() || !mine(f)) && self.can_become(f.id);
         FORMATS.iter().chain(&MORE).filter(listed).collect()
     }
@@ -402,7 +418,7 @@ impl Source {
         let printed = matches!(id, "pdf" | "png" | "jpg");
         match self.class {
             Class::Picture | Class::Svg => picture::WORKS && (id == "pdf" || picture::writes(id)),
-            Class::Pdf if id == "docx" => office::WORKS,
+            Class::Pdf if matches!(id, "docx" | "odt") => office::WORKS,
             Class::Pdf => matches!(id, "png" | "rtf" | "txt") || picture::WORKS && picture::writes(id),
             Class::Film | Class::Sound => film::writes(id),
             Class::Model => model::WORKS && model::reads(&self.ending) && model::writes(id),
@@ -633,7 +649,7 @@ fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Stri
         Class::Table => tables(s, to, o, work),
         Class::Data | Class::Records => {
             let value = tree::read(&s.doc.text()?, &s.name)?;
-            if to.format.group == Group::Tables || id == "jsonl" {
+            if matches!(to.format.group, Group::Tables | Group::Documents) || id == "jsonl" {
                 let rows = records(&value).ok_or("This data is not a table")?;
                 return from_doc(Doc::open(Bytes::Owned(rows.json().into_bytes()), "a.json", 0, Mode::Auto)?, &stem(&s.name), to, work);
             }
@@ -666,13 +682,31 @@ fn make(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Stri
         }
         Class::Font => font(s, to),
         Class::Archive => repack(s, to),
-        Class::Subtitles => put(&to.file(), subtitles(&s.text()?, id)?).map(|()| String::new()),
+        Class::Subtitles if matches!(id, "srt" | "vtt" | "txt") => {
+            let styled = matches!(s.ending.as_str(), "ass" | "ssa");
+            let blocks = if styled {
+                media::subtitles::read_bytes(s.bytes(), &s.ending)?
+                    .into_iter()
+                    .map(|c| media::subtitles::Block {
+                        from: (c.from * 1000.).round() as u64,
+                        to: (c.to * 1000.).round() as u64,
+                        how: String::new(),
+                        said: html::escape(&c.text),
+                    })
+                    .collect()
+            } else {
+                media::subtitles::blocks(&s.text()?)
+            };
+            put(&to.file(), subtitles(&blocks, id)?)?;
+            Ok(if styled { "Subtitle styles, drawings and positions are left out.".into() } else { String::new() })
+        }
         _ => paper::make(s, to, o, work),
     }
 }
 
 fn data(value: &tree::Value, to: &Place) -> Result<String, String> {
     let text = match to.format.id {
+        "ini" | "env" | "properties" => value.config(to.format.id)?,
         "yaml" => value.yaml(),
         "toml" => value.toml(),
         "xml" => value.xml(),
@@ -736,7 +770,7 @@ fn write_tables(all: Vec<Table>, to: &Place, work: &Work) -> Result<String, Stri
             all.iter().try_for_each(|t| t.sql(&mut out, work))?;
             return std::io::Write::flush(&mut out).map(|()| String::new()).map_err(table::no_room);
         }
-        "html" | "pdf" => return paper::tables(&all, to, work).map(|()| String::new()),
+        "html" | "pdf" | "docx" | "epub" => return paper::tables(&all, to, work).map(|()| String::new()),
         "json" | "yaml" | "xml" | "toml" | "plist" if all.len() > 1 || id != "json" => {
             let mut parts = Vec::new();
             for t in &all {
@@ -748,6 +782,7 @@ fn write_tables(all: Vec<Table>, to: &Place, work: &Work) -> Result<String, Stri
         _ => {}
     }
     let write = |t: &Table, path: &Path| match id {
+        "psv" => t.delimited(path, '|', work),
         "tsv" => t.delimited(path, '\t', work),
         "json" => t.json(path, false, work),
         "jsonl" => t.json(path, true, work),
@@ -829,6 +864,36 @@ fn picture(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, S
     let svg = s.class == Class::Svg;
     let note = if s.preview.is_some() { "Only the preview in the file is converted." } else { "" };
     match to.format.id {
+        id @ ("ppm" | "pgm") => {
+            use std::io::Write;
+            let (w, h, pixels) = native::pixels(s.bytes(), svg, o.side).ok_or("Cannot read the picture")?;
+            if w == 0 || h == 0 {
+                return Err("This picture has no pixels".into());
+            }
+            let mut out = table::create(&to.file())?;
+            let gray = id == "pgm";
+            let magic = if gray { "P5" } else { "P6" };
+            writeln!(out, "{magic}\n{w} {h}\n255").map_err(table::no_room)?;
+            let mut row = Vec::with_capacity(w as usize * 3);
+            for line in pixels.chunks_exact(w as usize * 4) {
+                work.check()?;
+                row.clear();
+                for pixel in line.as_chunks::<4>().0 {
+                    // Netpbm has no alpha channel. Put transparent pixels on white.
+                    let white = |c: u8| 255 - (((255 - u32::from(c)) * u32::from(pixel[3]) + 127) / 255) as u8;
+                    let rgb = [pixel[0], pixel[1], pixel[2]].map(white);
+                    if gray {
+                        let [r, g, b] = rgb.map(u32::from);
+                        row.push(((299 * r + 587 * g + 114 * b + 500) / 1000) as u8);
+                    } else {
+                        row.extend(rgb);
+                    }
+                }
+                out.write_all(&row).map_err(table::no_room)?;
+            }
+            out.flush().map_err(table::no_room)?;
+            return Ok(format!("{note} Only the first frame is kept, with a white background and no metadata.").trim().into());
+        }
         "webp" => web_picture(s.bytes(), svg, &to.file(), o)?,
         "pdf" => pdf::make::from_picture(s.bytes(), svg, &to.file(), o, work)?,
         id => native::picture(s.bytes(), svg, picture_type(id), &to.file(), o, work)?,
@@ -858,10 +923,10 @@ fn pdf(s: &Source, to: &Place, o: &Options, work: &Work) -> Result<String, Strin
     match to.format.id {
         "txt" => pdf::make::text(s.bytes(), false, &to.file(), work)?,
         "rtf" => pdf::make::text(s.bytes(), true, &to.file(), work)?,
-        "docx" => {
+        id @ ("docx" | "odt") => {
             let rich = to.with("rtf");
             pdf::make::text(s.bytes(), true, &rich, work)?;
-            office::native::rewrite(&rich, "docx", &to.file())?;
+            office::native::rewrite(&rich, id, &to.file())?;
             let _ = fs::remove_file(rich);
         }
         id => {
@@ -1003,6 +1068,7 @@ fn repack(s: &Source, to: &Place) -> Result<String, String> {
         "zip" => &["--format", "zip"],
         "7z" => &["--format", "7zip"],
         "tar.gz" => &["--format", "pax", "--gzip"],
+        "tar.zst" => &["--format", "pax", "--zstd"],
         "tar.xz" => &["--format", "pax", "--xz"],
         "tar.bz2" => &["--format", "pax", "--bzip2"],
         _ => &["--format", "pax"],
@@ -1030,11 +1096,11 @@ fn repack(s: &Source, to: &Place) -> Result<String, String> {
 }
 
 /// SubRip and WebVTT differ in little: a header, numbers and the sign before the thousandths.
-fn subtitles(text: &str, id: &str) -> Result<String, String> {
+fn subtitles(all: &[media::subtitles::Block], id: &str) -> Result<String, String> {
     let sign = if id == "srt" { ',' } else { '.' };
     let clock = |t: u64| format!("{:02}:{:02}:{:02}{sign}{:03}", t / 3_600_000, t / 60_000 % 60, t / 1000 % 60, t % 1000);
     let mut out = if id == "vtt" { "WEBVTT\n\n".to_owned() } else { String::new() };
-    let all = media::subtitles::blocks(text);
+
     for (i, b) in all.iter().enumerate() {
         let times = format!("{} --> {}", clock(b.from), clock(b.to));
         match id {
@@ -1167,7 +1233,7 @@ mod tests {
         fs::write(&odd, "name,n,when,ok,note\n\"a,\"\"b\"\"\",1,2026-12-29,true,\"two\nlines\"\nÇay,-2.5,2024-02-29,false,=1+1\n,,,,\n007,1e3,1999-01-01,true,x\ty\n").unwrap();
         let was = rows(&odd, 0);
         assert_eq!(was.1.len(), 4);
-        for id in ["tsv", "xlsx", "ods", "parquet", "sqlite", "json", "jsonl"] {
+        for id in ["tsv", "psv", "xlsx", "ods", "parquet", "sqlite", "json", "jsonl"] {
             let made = to(&odd, id, &Options::default(), &f).unwrap_or_else(|e| panic!("{id}: {e}"));
             let now = rows(&made.path, 0);
             assert_eq!(now.0, was.0, "{id}");
@@ -1242,9 +1308,14 @@ mod tests {
     fn pictures_get_smaller_and_lose_their_details() {
         let f = folder();
         let o = Options { side: Some(80), bare: true, ..Options::default() };
-        for id in ["png", "jpg", "heic", "webp", "tiff"] {
+        for id in ["png", "jpg", "heic", "webp", "tiff", "ppm", "pgm"] {
             let made = to(&sample("dot.png"), id, &o, &f).unwrap();
-            assert_eq!(native::picture_size(&fs::read(made.path).unwrap()), Some((80, 50)), "{id}");
+            assert_eq!(native::picture_size(&fs::read(&made.path).unwrap()), Some((80, 50)), "{id}");
+            if matches!(id, "ppm" | "pgm") {
+                let loaded = crate::load::load(&made.path, 0, None, &std::collections::BTreeMap::new()).unwrap();
+                assert_eq!(loaded.viewer, Viewer::Picture);
+                assert_eq!(loaded.info.format, id.to_uppercase());
+            }
         }
     }
 
@@ -1268,7 +1339,79 @@ mod tests {
     }
 
     #[test]
+    fn compressed_tar_can_become_a_plain_tar() {
+        let f = folder();
+        let packed = to(&sample("files.zip"), "tar.zst", &Options::default(), &f).unwrap();
+        assert!(fs::read(&packed.path).unwrap().starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
+        let formats = about(&packed.path).unwrap().formats;
+        assert!(!formats.contains(&format("tar.zst").unwrap()));
+        let plain = to(&packed.path, "tar", &Options::default(), &f).unwrap();
+        assert_eq!(rows(&packed.path, 0), rows(&plain.path, 0));
+    }
+
+    #[test]
+    fn tables_become_documents() {
+        let f = folder();
+        for (id, class) in [("docx", Class::Word), ("epub", Class::Book)] {
+            let made = to(&sample("people.csv"), id, &Options::default(), &f).unwrap();
+            let s = Source::open(&made.path).unwrap();
+            assert_eq!(s.class, class);
+            let text = to(&made.path, "txt", &Options::default(), &f).unwrap();
+            let body = fs::read_to_string(text.path).unwrap();
+            for part in ["name", "age", "Ada", "36", "Bob", "41"] {
+                assert!(body.contains(part), "{id}: {body}");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_only_offer_formats_that_can_hold_them() {
+        let f = folder();
+        let path = f.path().join("settings.json");
+        let check = |json: &str, expected: &[&str]| {
+            fs::write(&path, json).unwrap();
+            let formats = about(&path).unwrap().formats;
+            for id in ["ini", "env", "properties"] {
+                assert_eq!(formats.contains(&format(id).unwrap()), expected.contains(&id), "{id}: {json}");
+                if expected.contains(&id) {
+                    let out = to(&path, id, &Options::default(), &f).unwrap();
+                    let actual = tree::read(&fs::read(&out.path).unwrap(), &file_name(&out.path)).unwrap();
+                    assert_eq!(actual, tree::read(json.as_bytes(), "settings.json").unwrap(), "{id}");
+                }
+            }
+        };
+        check(r#"{"KEY":" hello # there ","NAME":"Zoë 🐈","PATH_VALUE":"a\\b"}"#, &["ini", "env", "properties"]);
+        check(r#"{"KEY":"a\nb\"c","HOME_DIR":"$HOME"}"#, &["env", "properties"]);
+        check(r#"{"!a b:=c":" trailing "}"#, &["properties"]);
+        check(r#"{"CODE":"007","ANSWER":"yes"}"#, &["ini", "env", "properties"]);
+        check(r#"{"PORT":42,"ENABLED":true}"#, &["ini", "env", "properties"]);
+        check(r#"{"port":42,"server":{"secure":true}}"#, &["ini"]);
+        check(r#"{"list":[1,2],"missing":null}"#, &[]);
+    }
+
+    #[test]
+    fn styled_subtitles_export_dialogue_and_times() {
+        let f = folder();
+        let ass = sample("tracks.fr.ass");
+        let ssa = f.path().join("old.ssa");
+        fs::copy(&ass, &ssa).unwrap();
+        for path in [&ass, &ssa] {
+            for id in ["srt", "vtt"] {
+                let out = to(path, id, &Options::default(), &f).unwrap();
+                let cues = media::subtitles::read(&out.path).unwrap();
+                assert_eq!(cues.len(), 2);
+                assert_eq!((cues[0].from, cues[0].to), (0.2, 0.9));
+                assert_eq!(cues[0].text, "Bonjour, le monde");
+                assert_eq!(cues[1].text, "Une enseigne\nen haut");
+            }
+            let out = to(path, "txt", &Options::default(), &f).unwrap();
+            assert!(fs::read_to_string(out.path).unwrap().starts_with("Bonjour, le monde\n"));
+        }
+    }
+
+    #[test]
     fn subtitles_change_their_clock() {
+        let subtitles = |text: &str, id: &str| subtitles(&media::subtitles::blocks(text), id);
         let srt = "1\r\n00:00:01,500 --> 00:00:02,000\r\n<i>Hi</i>\r\nyou\r\n\r\n";
         let vtt = subtitles(srt, "vtt").unwrap();
         assert_eq!(vtt, "WEBVTT\n\n00:00:01.500 --> 00:00:02.000\n<i>Hi</i>\nyou\n\n");
