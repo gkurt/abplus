@@ -2,6 +2,8 @@
 
 This file provides guidance to AI agents when working with code in this repository.
 
+Commit each completed milestone after verification without waiting for a reminder. Keep unrelated changes out of the commit.
+
 ## Commands
 
 ```bash
