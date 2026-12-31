@@ -118,6 +118,7 @@ pub struct Film {
     pub place: Option<(f64, f64)>,
     /// Where in the file the picture for its cover is.
     pub cover: Option<Range<usize>>,
+    pub fonts: Vec<Range<usize>>,
 }
 
 impl Film {
@@ -150,16 +151,23 @@ pub fn is_avi(file: &[u8]) -> bool {
     file.starts_with(b"RIFF") && file.get(8..12) == Some(b"AVI ")
 }
 
-/// The subtitles of a track.
+pub(super) fn packets(file: &[u8], track: &Track) -> Result<Vec<Line>, String> {
+    if track.sealed {
+        return Err("These subtitles are encrypted.".into());
+    }
+    if is_matroska(file) { core::film_text(file, track.id) } else { Ok(mp4_text(file, track.id).unwrap_or_default()) }
+}
+
+/// The text of a track, for the basic renderer.
 pub fn cues(file: &[u8], track: &Track) -> Result<Vec<Cue>, String> {
     let kind = &track.codec;
     match track.words {
-        Words::Pictures => return Err(format!("{kind} subtitles are pictures, which can't be shown. Subtitles in a text file can be added.")),
+        Words::Pictures => return Err(format!("{kind} subtitles contain pictures instead of text.")),
         Words::Unknown => return Err(format!("{kind} subtitles can't be shown.")),
-        _ if track.sealed => return Err("These subtitles are encrypted.".into()),
+
         _ => {}
     }
-    let lines = if is_matroska(file) { core::film_text(file, track.id)? } else { mp4_text(file, track.id).unwrap_or_default() };
+    let lines = packets(file, track)?;
     let out = match track.words {
         Words::Ass => subtitles::ass_lines(&String::from_utf8_lossy(&track.setup), &lines),
         Words::Timed => subtitles::timed(&lines),
@@ -505,6 +513,7 @@ fn samples(file: &[u8], t: &Trak, movie: u64) -> Vec<Line> {
             break;
         }
     }
+    let mut bytes = 0;
     let (mut out, mut i, mut time, mut group) = (Vec::new(), 0, 0u64, 0);
     for (chunk, place) in places.iter().enumerate() {
         while groups.get(group + 1).is_some_and(|g| g[0] as usize <= chunk + 1) {
@@ -514,6 +523,10 @@ fn samples(file: &[u8], t: &Trak, movie: u64) -> Vec<Line> {
         for _ in 0..groups.get(group).map_or(0, |g| g[1]) {
             let (Some(size), Some(each)) = (sizes.get(i), lasts.next()) else { return out };
             let said = usize::try_from(at).ok().and_then(|a| file.get(a..a.checked_add(*size as usize)?)).unwrap_or_default();
+            bytes += said.len().min(1 << 16);
+            if bytes > 64 << 20 {
+                return Vec::new();
+            }
             let when = |ticks: u64| ((ticks as f64 / t.scale as f64 + shift).max(0.0) * 1000.0).round() as u64;
             out.push(Line {
                 from: when(time),
@@ -801,7 +814,7 @@ mod tests {
         file[at..at + 11].copy_from_slice(b"S_HDMV/PGS\0");
         let film = Film::read(&file);
         let why = cues(&file, film.of(Kind::Text).next().unwrap()).unwrap_err();
-        assert_eq!(why, "PGS subtitles are pictures, which can't be shown. Subtitles in a text file can be added.");
+        assert_eq!(why, "PGS subtitles contain pictures instead of text.");
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::pane::{Pane, PaneId};
 use crate::system::{IS_MACOS, c_path};
 use crate::viewer::{Body, Make, Source, extension};
 
+mod captions;
 pub mod film;
 mod more;
 pub mod subtitles;

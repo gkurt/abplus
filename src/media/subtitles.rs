@@ -48,6 +48,10 @@ pub struct Block {
 }
 
 pub fn is_subtitles(name: &str) -> bool {
+    matches!(&*extension(name), "sup" | "idx" | "sub") || is_text(name)
+}
+
+pub fn is_text(name: &str) -> bool {
     matches!(&*extension(name), "srt" | "vtt" | "ass" | "ssa")
 }
 
@@ -60,6 +64,10 @@ pub fn beside(video: &Path) -> Vec<(PathBuf, String)> {
         // Small letters can have more bytes than large ones.
         let rest = name.to_lowercase().strip_prefix(&start)?.to_owned();
         let more = rest.rsplit_once('.').map(|r| r.0.to_owned()).unwrap_or_default();
+        let ext = extension(&name);
+        if ext == "sub" || ext == "idx" && !e.path().with_extension("sub").is_file() {
+            return None;
+        }
         is_subtitles(&name).then(|| (e.path(), more))
     };
     let mut out: Vec<_> = fs::read_dir(folder).map(|d| d.flatten().filter_map(named).take(100).collect()).unwrap_or_default();

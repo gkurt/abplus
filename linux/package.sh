@@ -20,6 +20,8 @@ root=$work/deb
 share=$root/usr/share
 install -Dm755 "$ABP_BIN" "$root/usr/bin/abp"
 strip "$root/usr/bin/abp"
+# shellcheck disable=SC2046
+cc -O2 -Wall -Wextra src/media/captions.c -o "$root/usr/bin/abp-subtitles" $(pkg-config --cflags --libs libass libavcodec libavutil)
 install -Dm644 linux/share/$id.desktop "$share/applications/$id.desktop"
 install -Dm644 linux/share/$id.metainfo.xml "$share/metainfo/$id.metainfo.xml"
 sed -i "s/@VERSION@/$version/" "$share/metainfo/$id.metainfo.xml"
@@ -35,7 +37,7 @@ desktop-file-validate "$share/applications/$id.desktop"
 # The rest of the libraries is opened by name when AB+ starts, so dpkg-shlibdeps doesn't see it.
 mkdir -p "$work/debian"
 echo "Source: abplus" > "$work/debian/control"
-needs=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info deb/usr/bin/abp 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+needs=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info deb/usr/bin/abp deb/usr/bin/abp-subtitles 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: abplus

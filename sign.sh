@@ -10,6 +10,8 @@ case "${ABP_SIGN:--}" in
   *) set -- --options runtime ;;
 esac
 sign() { codesign --force --sign "${ABP_SIGN:--}" "$@"; }
+for lib in "$app"/Contents/Frameworks/*.dylib; do sign "$@" "$lib"; done
+sign "$@" "$app/Contents/MacOS/abp-subtitles"
 sign "$@" --entitlements "$here/quicklook/entitlements.plist" "$app/Contents/PlugIns/ABPreview.appex"
 sign "$@" --entitlements "$here/finder/entitlements.plist" "$app/Contents/PlugIns/ABFinder.appex"
 sign "$@" "$app"

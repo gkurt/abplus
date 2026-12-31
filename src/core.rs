@@ -749,7 +749,15 @@ pub fn film(file: &[u8]) -> Result<Film, String> {
     let cover = files.iter().find(|f| f.1.starts_with("image/")).map(|f| f.2..f.2 + f.3);
     // Nanoseconds since 2001.
     let date = (made != 0).then(|| made / 1_000_000_000 + 978_307_200);
-    Ok(Film { seconds, tracks, chapters, tags, date, place: None, cover })
+    let fonts = files
+        .iter()
+        .filter_map(|(_, _, at, len)| {
+            let range = *at..at.checked_add(*len)?;
+            let bytes = file.get(range.clone())?;
+            matches!(bytes.get(..4)?, b"OTTO" | b"ttcf" | b"true" | b"\0\x01\0\0").then_some(range)
+        })
+        .collect();
+    Ok(Film { seconds, tracks, chapters, tags, date, place: None, cover, fonts })
 }
 
 /// The text of a track of a Matroska file.

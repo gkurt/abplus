@@ -44,9 +44,19 @@ jobs:
       - name: Install Blood
         # The installer checks the archive against the release's checksums.
         run: curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+      - run: brew install cmake pkgconf
       - run: PATH="$HOME/.blood/bin:$PATH" ./bundle.sh
         env:
           ABP_RELEASE: ${{ inputs.release && '1' || '' }}
+      - name: Collect subtitle library sources
+        run: |
+          zip -0 subtitle-sources.zip macos/subtitle*.sh src/media/captions.c \
+            target/subtitles/{ffmpeg-9.1,freetype-2.15.0,fribidi-1.0.18,harfbuzz-15.2.0,libass-0.17.5}.tar.xz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: subtitle-sources
+          path: subtitle-sources.zip
+          retention-days: 7
       # An artifact loses which files can run, and a zip keeps it.
       - run: ditto -c -k --keepParent "dist/AB+.app" unsigned.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

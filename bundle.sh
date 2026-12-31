@@ -15,6 +15,7 @@ cp icon/built/AppIcon.icns icon/built/Assets.car "$app/Contents/Resources/"
 target="${CARGO_TARGET_DIR:-target}/release"
 cp "$target/abp" "$app/Contents/MacOS/abp"
 cat src/draw/page/LICENSES.txt src/rich/page/LICENSES.txt > "$app/Contents/Resources/LICENSES.txt"
+macos/subtitles.sh "$app"
 quicklook/build.sh "$core/libviewcore.a" "$app/Contents/PlugIns/ABPreview.appex"
 finder/build.sh "$app/Contents/PlugIns/ABFinder.appex"
 cat > "$app/Contents/Info.plist" <<'PLIST'

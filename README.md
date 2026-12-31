@@ -18,7 +18,9 @@ ln -s "$PWD/abp" ~/.local/bin/abp   # once, for the command
 abp data.csv
 ```
 
-You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer and the Xcode command line tools. This is for macOS. For the others see [Linux and Windows](#linux-and-windows).
+You need Blood 0.0.26 in `~/.blood`, Rust 1.99 or newer, CMake, pkg-config and the Xcode command line tools. The first bundle build downloads
+and checks the sources of the subtitle libraries. For a plain Cargo build, install `libass` and `ffmpeg` with Homebrew to enable
+styled and bitmap subtitles. This is for macOS. For the others see [Linux and Windows](#linux-and-windows).
 
 ## Linux and Windows
 
@@ -41,6 +43,8 @@ Nearly everything is there on Linux and Windows too, with these differences:
 - **PDFs** are drawn by [hayro](https://github.com/LaurenzV/hayro), which is Rust alone, and not by the system. The footer says so when some
   of a page can't be drawn, such as text whose font is not in the file. A page that takes longer than 20 seconds, or that would need too much
   memory, has a message in its place. PDFs with a password don't open, and the text in scanned pages can't be recognized.
+- **Styled and bitmap subtitles** use a separate helper on Linux. To build it, install `libass-dev`, `libavcodec-dev` and
+  `libavutil-dev`. The Debian package pulls in their runtime libraries. Without the helper, ASS and SSA use basic text.
 - **Video and sound** play on Linux through GStreamer, in the packages `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
   `gstreamer1.0-libav` on Debian and Ubuntu. When a codec needs another package, a message names both. On Windows Media Foundation plays
   them, and sound shows without its waveform. Converting them needs `ffmpeg`, and only types that it has an encoder for are offered.
@@ -557,8 +561,11 @@ and the footer says so. The file's default sound plays first.
 The button with three dots has the rest:
 
 - **Subtitles** in MKV, WebM and MP4 (SubRip, ASS, WebVTT and timed text), and from files beside the video with its name, such as `film.srt` or
-  `film.en.ass`. Other files can be added there, or dropped on the picture. They can be shown earlier or later, and in four sizes. Bold, italic and underlined text
-  stays, and other styles are left out. Subtitles that are pictures (PGS, VobSub) can't be shown.
+  `film.en.ass`. Add another file from the menu or drop it on the picture. Adjust timing and choose from four sizes.
+  [libass](https://github.com/libass/libass) draws ASS and SSA with fonts attached to the MKV, colours, outlines, positioning,
+  animation and karaoke. SRT and WebVTT keep bold, italic and underlined text. FFmpeg decodes PGS, VobSub and DVB bitmap tracks.
+  Separate Blu-ray `.sup` files and DVD `.idx`/`.sub` pairs work too. For a pair with several languages, AB+ reads the first one.
+  The Mac app includes the renderer and decoders. They don't require a separate FFmpeg installation.
 - **Sound track**, if there are several.
 - **Chapters**, which are also marks on the timeline.
 - **Speed**, from 0.25 to 3 times, at the same pitch.

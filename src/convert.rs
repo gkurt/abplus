@@ -326,7 +326,7 @@ impl Source {
             return Ok(if self.info.kind == Kind::Pdf { Class::Pdf } else { Class::Picture });
         }
         let ending = &*self.ending;
-        if matches!(ending, "srt" | "vtt") {
+        if media::subtitles::is_text(&self.name) {
             return Ok(Class::Subtitles);
         }
         Ok(match choices[0] {

@@ -13,6 +13,7 @@ use rune::{
 };
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, MenuState, Placement};
 
+use super::captions::Captions;
 use super::film::{self, Film, Kind, Track};
 use super::player::{picture_at, with_sound};
 use super::subtitles::{self, BOLD, Cue, ITALIC, UNDERLINE};
@@ -103,7 +104,6 @@ struct Subs {
     label: String,
     kind: String,
     language: String,
-    cues: Option<Arc<Vec<Cue>>>,
 }
 
 impl Subs {
@@ -112,17 +112,17 @@ impl Subs {
         let language = between.split('.').next().unwrap_or_default().to_owned();
         let label = film::language(between.split('.').next().unwrap_or_default()).filter(|l| l.to_lowercase() != language);
         let kind = crate::viewer::extension(&name);
-        Subs { label: label.unwrap_or(name), kind: format!("{} file", kind.to_uppercase()), language, from: From::File(path), cues: None }
+        Subs { label: label.unwrap_or(name), kind: format!("{} file", kind.to_uppercase()), language, from: From::File(path) }
     }
 
     fn of_track(t: &Track) -> Subs {
-        Subs { label: t.label(), kind: t.codec.clone(), language: t.language.clone(), from: From::Track(t.clone()), cues: None }
+        Subs { label: t.label(), kind: t.codec.clone(), language: t.language.clone(), from: From::Track(t.clone()) }
     }
 }
 
 /// What a worker has finished.
 enum News {
-    Text(usize, Result<Vec<Cue>, String>),
+    Text(u64, Result<Captions, String>),
     Sound(u64, Result<MediaSource, String>),
     Saved(Result<PathBuf, String>),
     Copied(Result<ClipboardImage, String>),
@@ -134,6 +134,8 @@ pub struct More {
     film: Film,
     subs: Vec<Subs>,
     chosen: Option<usize>,
+    generation: u64,
+    captions: Option<Captions>,
     /// How much later the subtitles come, in seconds.
     shift: f64,
     /// The track that plays.
@@ -169,6 +171,8 @@ impl More {
             film,
             subs,
             chosen: None,
+            generation: 0,
+            captions: None,
             shift: 0.0,
             sound: heard.or(first),
             part: [None; 2],
@@ -211,7 +215,7 @@ impl More {
     /// The subtitles to start with: in the language picked last, from a file beside the film, or what the film prefers.
     fn first_text(&self) -> Option<usize> {
         let Kept { subtitles: true, language, .. } = kept() else { return None };
-        let shown = |i: &usize| !matches!(&self.subs[*i].from, From::Track(t) if matches!(t.words, film::Words::Pictures | film::Words::Unknown));
+        let shown = |i: &usize| !matches!(&self.subs[*i].from, From::Track(t) if t.words == film::Words::Unknown);
         let find = |suits: &dyn Fn(&Subs) -> bool| (0..self.subs.len()).filter(shown).find(|i| suits(&self.subs[*i]));
         let wanted = film::language(&language);
         let forced = |s: &Subs| matches!(&s.from, From::Track(t) if t.forced);
@@ -222,10 +226,6 @@ impl More {
             .or_else(|| find(&preferred))
             .or(only)
             .or_else(|| find(&|s| film::language(&s.language).as_deref() == Some("English")))
-    }
-
-    fn cues(&self) -> Option<&Arc<Vec<Cue>>> {
-        self.subs.get(self.chosen?)?.cues.as_ref()
     }
 
     pub fn has_text(&self) -> bool {
@@ -283,18 +283,21 @@ impl Playing {
 
     fn show_text(&mut self, which: Option<usize>) {
         self.more.chosen = which;
-        let Some((i, s)) = which.and_then(|i| Some((i, self.more.subs.get(i)?))) else { return };
-        if s.cues.is_some() {
+        self.more.captions = None;
+        self.more.generation += 1;
+        let generation = self.more.generation;
+        let wake = self.more.waker.clone();
+        let Some(s) = which.and_then(|i| self.more.subs.get(i)) else {
             return;
-        }
+        };
         match &s.from {
             From::File(path) => {
                 let path = path.clone();
-                self.more.work(move || News::Text(i, subtitles::read(&path)));
+                self.more.work(move || News::Text(generation, Captions::file(&path, wake)));
             }
             From::Track(t) => {
-                let (doc, t) = (self.more.doc.clone(), t.clone());
-                self.more.work(move || News::Text(i, film::cues(doc.file(), &t)));
+                let (doc, t, fonts) = (self.more.doc.clone(), t.clone(), self.more.film.fonts.clone());
+                self.more.work(move || News::Text(generation, Captions::embedded(doc.file(), &t, &fonts, wake)));
             }
         }
     }
@@ -469,15 +472,15 @@ impl Playing {
         while let Ok(news) = self.more.news.try_recv() {
             changed = true;
             match news {
-                News::Text(i, Ok(cues)) => {
-                    if let Some(s) = self.more.subs.get_mut(i) {
-                        s.cues = Some(Arc::new(cues));
+                News::Text(g, _) if g != self.more.generation => {}
+                News::Text(_, Ok(mut captions)) => {
+                    if let Some(notice) = captions.notice.take() {
+                        self.more.say(notice);
                     }
+                    self.more.captions = Some(captions);
                 }
-                News::Text(i, Err(why)) => {
-                    if self.more.chosen == Some(i) {
-                        self.more.chosen = None;
-                    }
+                News::Text(_, Err(why)) => {
+                    self.more.chosen = None;
                     self.more.say(why);
                 }
                 News::Sound(id, Ok(source)) => self.swap(id, source),
@@ -487,7 +490,44 @@ impl Playing {
                 News::Saved(Err(why)) | News::Copied(Err(why)) => self.more.say(format!("There is no picture: {why}")),
             }
         }
+        if self.more.captions.as_ref().is_none_or(|c| c.layer.is_none()) {
+            return changed;
+        }
+        let frame = self.video_frame();
+        // Use the frame on screen. A reply from the subtitle worker also wakes the
+        // window, but should not immediately request another image of the same frame.
+        let at = if self.clip.is_playing() && self.scrub.is_none() {
+            self.clip.presented_time().unwrap_or_else(|| (self.time() * 60.).floor() / 60.)
+        } else {
+            self.time()
+        };
+        let time = at - self.more.shift;
+        if let Some(c) = &mut self.more.captions
+            && let Some(layer) = &mut c.layer
+        {
+            match layer.update(time, frame, kept().size) {
+                Ok(new) => changed |= new,
+                Err(why) => {
+                    c.layer = None;
+                    if c.text.is_empty() {
+                        self.more.chosen = None;
+                    }
+                    self.more.say(why);
+                    changed = true;
+                }
+            }
+        }
         changed
+    }
+
+    fn video_frame(&self) -> [f32; 4] {
+        let [w, h] = self.room;
+        let Some((x, y)) = self.clip.natural_size().filter(|_| self.turned == 0).or(self.info.natural_size) else {
+            return [0., 0., w, h];
+        };
+        let (x, y) = (x.max(1) as f32, y.max(1) as f32);
+        let scale = (w / x).min(h / y);
+        [(w - x * scale) / 2., (h - y * scale) / 2., x * scale, y * scale]
     }
 
     pub fn tick_more(&mut self, now: f64, tx: &mut Tx) -> bool {
@@ -539,7 +579,17 @@ impl Playing {
         let tall = self.more.tall;
         let mut out = Vec::new();
         let size = (tall * 0.055).clamp(12.0, 52.0) * kept().size;
-        let said = self.more.cues().map(|c| subtitles::at(c, self.time() - self.more.shift)).unwrap_or_default();
+        let time = self.time() - self.more.shift;
+        let mut said = Vec::new();
+        if time >= 0.
+            && let Some(c) = &self.more.captions
+        {
+            if let Some(layer) = &c.layer {
+                out.extend(layer.view(self.video_frame(), kept().size));
+            } else {
+                said = subtitles::at(&c.text, time);
+            }
+        }
         for top in [true, false] {
             let all: Vec<&&Cue> = said.iter().filter(|c| c.top == top).collect();
             if all.is_empty() {

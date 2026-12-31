@@ -9,6 +9,9 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let system = env::var("CARGO_CFG_TARGET_OS").unwrap();
     link_core(&out, system == "windows");
+    if matches!(&*system, "macos" | "linux") && env::var("HOST") == env::var("TARGET") {
+        build_captions(&out);
+    }
     if system == "windows" {
         // The icon. `icon/other.py` makes this file.
         println!("cargo:rerun-if-changed=icon/built/app.res");
@@ -123,4 +126,23 @@ fn build_objc(out: &Path, name: &str, frameworks: &[&str]) {
     for framework in frameworks {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+}
+
+/// A separate program so the player also works on systems without these libraries.
+fn build_captions(out: &Path) {
+    println!("cargo:rerun-if-changed=src/media/captions.c");
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
+    let flags = Command::new("pkg-config").args(["--cflags", "--libs", "libass", "libavcodec", "libavutil"]).output();
+    let Some(flags) = flags.ok().filter(|f| f.status.success()) else {
+        println!("cargo:warning=Install libass, libavcodec and libavutil development files for styled and bitmap subtitles");
+        return;
+    };
+    let helper = out.join("abp-subtitles");
+    let status = Command::new("cc")
+        .args(["-Wall", "-Wextra", "-O2", "src/media/captions.c", "-o"])
+        .arg(&helper)
+        .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+        .status();
+    assert!(status.is_ok_and(|s| s.success()), "src/media/captions.c did not compile");
+    println!("cargo:rustc-env=ABP_CAPTIONS={}", helper.display());
 }
