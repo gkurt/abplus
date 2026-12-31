@@ -228,7 +228,11 @@ fn toolbar(s: &State, w: WinId, p: &Pane, width: f32, full: bool, k: &Kit, layer
     let several = tab.is_some_and(|t| t.layout.pane_count() > 1);
     let focused = tab.is_some_and(|t| t.focus == id);
     let mut bar = row().key("toolbar").w_full().h(BAR).px(12.0).gap(10.0).center_y();
-    let name = p.name().unwrap_or_else(|| "Empty".into());
+    // A Smart Folder names the tab. The breadcrumbs show where it searches.
+    let name = match p.path().filter(|_| p.smart.is_some()) {
+        Some(root) => crumbs::place_name(root),
+        None => p.name().unwrap_or_else(|| "Empty".into()),
+    };
     // The panel in use is the one with the strong name.
     let ink = if several && !focused { k.c.text_muted } else { k.c.text_base };
     // They stay when there is nowhere to go, so that the path doesn't move. A narrow panel has no room for that.

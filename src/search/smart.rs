@@ -1,15 +1,12 @@
 //! A Smart Folder stores the search, never its results.
 use std::fs::Metadata;
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
-use super::{Kinds, Query, Which};
-use super::{PAUSE, PaneId, Part, Results, Search, State, WinId, on, run};
+use super::{Kinds, PAUSE, PaneId, Part, Query, Results, Search, State, Which, WinId, on, run};
 use crate::viewer::Viewer;
 use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, Kit, TextInput};
-use std::path::Path;
-use std::time::Instant;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Rules {
@@ -128,7 +125,7 @@ impl Editor {
             name: TextEdit::new(&*saved.name),
             min: TextEdit::new(mb(r.min)),
             max: TextEdit::new(mb(r.max)),
-            days: TextEdit::new(&if r.days == 0 { String::new() } else { r.days.to_string() }),
+            days: TextEdit::new(if r.days == 0 { String::new() } else { r.days.to_string() }),
             created: r.created,
             ocr: r.ocr,
             saved,
@@ -188,12 +185,20 @@ impl Editor {
         let line = || row().w_full().center_y().gap(6.0).flex_wrap();
         let hint = |t: &str| text(t.to_owned()).font(k.ty.text_small).color(k.c.text_muted);
         let filters = line()
-            .child(input("Min MB", 90., |e| &mut e.min, &self.min, true))
-            .child(input("Max MB", 90., |e| &mut e.max, &self.max, true))
+            .child(
+                row()
+                    .center_y()
+                    .gap(5.)
+                    .child(input("Min", 76., |e| &mut e.min, &self.min, true))
+                    .child(hint("–"))
+                    .child(input("Max", 76., |e| &mut e.max, &self.max, true))
+                    .child(hint("MB")),
+            )
             .child(toggle("Modified", !self.created, |e| e.created = false))
             .child(toggle("Created", self.created, |e| e.created = true))
-            .child(hint("in the last"))
-            .child(input("Days", 70., |e| &mut e.days, &self.days, true))
+            .child(
+                row().center_y().gap(5.).child(hint("in the last")).child(input("Any", 60., |e| &mut e.days, &self.days, true)).child(hint("days")),
+            )
             .children(crate::details::words::AVAILABLE.then(|| toggle("Recognize text", self.ocr, |e| e.ocr ^= true)));
         let saved = !self.saved.name.is_empty();
         let conflict = self.conflict(s);
@@ -415,6 +420,17 @@ mod tests {
         let other = reopened.focused(w);
         wait(&mut reopened, |s| s.body::<Search>(other).is_some_and(|p| p.stop.is_none()));
         assert_eq!(reopened.body::<Search>(other).unwrap().rows.len(), 2);
+        files.put("a.txt", "changed");
+        on(&mut reopened, other, |p| {
+            p.shown(true);
+            p.smart.as_mut().unwrap().finished -= Duration::from_secs(31);
+        });
+        reopened.refresh_smart_folders();
+        wait(&mut reopened, |s| s.body::<Search>(other).unwrap().stop.is_none());
+        assert_eq!(reopened.body::<Search>(other).unwrap().rows.len(), 1);
+        reopened.press_found(w, other, super::super::Row::File(0), false);
+        wait(&mut reopened, |s| s.focused(w) != other && s.settled());
+        assert_eq!(reopened.pane(reopened.focused(w)).unwrap().path(), Some(&root.join("b.txt")));
         reopened.store_smart(other, true);
         assert!(reopened.settings.smart_folders.is_empty());
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "word word");

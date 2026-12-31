@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,6 +55,13 @@ fn changes(all: &mut HashMap<(Who, PathBuf), Watched>, now: Instant) -> Vec<(Who
     out
 }
 
+// A folder stamp misses changes below the first level. Wake the app for
+// periodic searches only while a saved Smart Folder is on screen.
+static SMART_VISIBLE: AtomicBool = AtomicBool::new(false);
+pub fn smart_visible(on: bool) {
+    SMART_VISIBLE.store(on, Relaxed);
+}
+
 fn look() {
     let mut refresh = Instant::now();
     loop {
@@ -66,7 +74,8 @@ fn look() {
         all.extend(now.take().into_iter().flatten());
         *now = Some(all);
         drop(now);
-        if refresh.elapsed() >= Duration::from_secs(5)
+        if SMART_VISIBLE.load(Relaxed)
+            && refresh.elapsed() >= Duration::from_secs(5)
             && let Some(app) = APP.get()
         {
             app.update(|s, _| s.refresh_smart_folders());

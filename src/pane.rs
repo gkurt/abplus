@@ -97,6 +97,7 @@ pub struct Pane {
     pub loading: Option<PathBuf>,
     /// The second of two files that are compared.
     pub with: Option<PathBuf>,
+    /// The name of a saved search, empty while choosing its rules.
     pub smart: Option<String>,
     /// A comparison with the edits of another panel. It lasts only as long as this view.
     pub snapshot: Option<Arc<crate::edit::Snapshot>>,

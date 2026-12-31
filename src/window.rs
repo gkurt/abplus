@@ -459,8 +459,10 @@ impl State {
         for (id, later, path) in due {
             self.load_as(id, &path, later.sheet, later.viewer);
         }
+        let mut smart = false;
         for p in &mut self.panes {
             let now = on.contains(&p.id);
+            smart |= now && p.smart.as_ref().is_some_and(|name| !name.is_empty());
             if let Some(body) = p.open.as_mut().filter(|o| o.on_screen != now).map(|o| {
                 o.on_screen = now;
                 &mut o.body
@@ -468,6 +470,7 @@ impl State {
                 body.iter_mut().for_each(|b| b.shown(now));
             }
         }
+        crate::live::smart_visible(smart);
     }
 
     /// Names the window after the file in use.
