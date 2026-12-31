@@ -94,6 +94,10 @@ pub fn watch_file(pane: PaneId, path: &Path, stamp: Stamp, took: Duration) {
     watch(Who::Pane(pane), path.to_owned(), stamp, took * 4);
 }
 
+pub fn forget_file(id: PaneId, path: &Path) {
+    forget(Who::Pane(id), path);
+}
+
 pub fn watch_folder(w: WinId, path: &Path) {
     watch(Who::Folder(w), path.to_owned(), stamp(path), Duration::ZERO);
 }

@@ -95,6 +95,7 @@ type Sent = (u64, Arc<[u8]>);
 
 /// What the page asks for that takes a moment.
 enum Ask {
+    Folder(PathBuf),
     Picture(usize, String),
     Colours(usize, String),
     Paste(usize, String),
@@ -189,10 +190,14 @@ fn state(v: &Value) -> Option<Now> {
 }
 
 /// Answers what the page asks for, as scripts for it, until the page goes.
-fn answer(asks: &Receiver<Ask>, scripts: &Sender<String>, folder: &Path, waker: &Waker) {
+fn answer(asks: &Receiver<Ask>, scripts: &Sender<String>, mut folder: PathBuf, waker: &Waker) {
     for ask in asks {
         let script = match ask {
-            Ask::Picture(n, link) => match paper::inside(&link).or_else(|| paper::beside(folder, &link)) {
+            Ask::Folder(path) => {
+                folder = path;
+                continue;
+            }
+            Ask::Picture(n, link) => match paper::inside(&link).or_else(|| paper::beside(&folder, &link)) {
                 Some(p) => format!("ab.picture({n}, {}, '')", quoted(&page::data_url(&p.mime, &p.bytes))),
                 None => format!("ab.picture({n}, null, 'There is no picture of this name in the folder of the file')"),
             },
@@ -288,7 +293,7 @@ impl Page {
             // SAFETY: nothing else has it.
             drop(unsafe { Box::from_raw(inbox) });
         }
-        thread::spawn(move || answer(&asked, &send, &folder, &waker));
+        thread::spawn(move || answer(&asked, &send, folder, &waker));
         Some(Page { raw: raw?, inbox, scripts })
     }
 
@@ -771,6 +776,11 @@ impl Body for Rich {
     }
 
     fn saved(&mut self, saved: Saved) {
+        if let (Some(page), Some(folder)) = (&self.page, saved.kept.path.parent())
+            && self.kept.path.parent() != Some(folder)
+        {
+            let _ = page.inbox().asks.send(Ask::Folder(folder.to_owned()));
+        }
         self.kept = saved.kept;
         if let (Endings::Mixed(old), Some(text)) = (&mut self.endings, &saved.text) {
             *old = Endings::Mixed(std::mem::take(old)).restore(text);

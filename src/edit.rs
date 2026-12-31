@@ -25,7 +25,7 @@ use crate::view::count;
 use crate::viewer::{self, Viewer, plain_name};
 use crate::window::{TabId, WinId};
 use crate::{Done, State, archive, live};
-use file::{Kept, Trouble};
+use file::{Kept, Target, Trouble};
 
 /// What was written, and the state of the editor that it was.
 pub struct Saved {
@@ -36,7 +36,7 @@ pub struct Saved {
 }
 
 /// Saves on a worker, also over the changes of another program when it is told to.
-pub type Job = Box<dyn FnOnce(bool) -> Result<Saved, Trouble> + Send>;
+pub type Job = Box<dyn FnOnce(Target) -> Result<Saved, Trouble> + Send>;
 
 /// What to do once nobody loses anything by it.
 #[derive(Clone, PartialEq, Debug)]
@@ -140,40 +140,95 @@ impl State {
     }
 
     pub fn save(&mut self, id: PaneId) {
-        self.write(id, false);
+        self.write(id, false.into());
     }
 
-    fn write(&mut self, id: PaneId, over: bool) {
-        let Some(p) = self.pane_mut(id).filter(|p| !p.saving) else { return };
-        let Some(body) = p.open.as_mut().and_then(|o| o.body.as_mut()) else { return };
+    pub fn save_as(&mut self, id: PaneId, tx: &mut Tx) {
+        let Some(o) = self.pane(id).filter(|p| !p.saving && p.loading.is_none()).and_then(|p| p.open.as_ref()) else { return };
+        if !is_editor(o.viewer) {
+            return p_error(self, id, "Open an editor to use Save As.".into());
+        }
+        let version = o.version;
+        let options = rune::FileDialogOptions {
+            title: "Save As".into(),
+            directory: o.path.parent().map(Path::to_owned),
+            file_name: Some(file_name(&o.path)),
+            ..Default::default()
+        };
+        tx.save_file(options, move |s: &mut State, result, _| {
+            if !s.pane(id).and_then(|p| p.open.as_ref()).is_some_and(|o| o.version == version) {
+                return;
+            }
+            match result {
+                Ok(Some(path)) => s.write(id, Target::New(path)),
+                Ok(None) => {}
+                Err(e) => p_error(s, id, crate::system::why_no_dialog(&e)),
+            }
+        });
+    }
+
+    fn cancel_save(&mut self, id: PaneId) {
+        self.waiting = None;
+        if let Some(p) = self.pane_mut(id) {
+            p.pending_save = None;
+        }
+    }
+
+    fn resume_save(&mut self, id: PaneId) {
+        if let Some(target) = self.pane_mut(id).and_then(|p| p.pending_save.take()) {
+            self.write(id, target);
+        }
+    }
+
+    fn write(&mut self, id: PaneId, target: Target) {
+        let Some(p) = self.pane_mut(id).filter(|p| !p.saving && p.loading.is_none()) else { return };
+        let Some(o) = p.open.as_mut() else { return };
+        let version = o.version;
+        let Some(body) = o.body.as_mut() else { return };
         let Some(job) = body.save() else {
             // Whatever waited for this must not happen after a later save.
-            if !body.asks() {
+            if body.asks() {
+                p.pending_save = Some(target);
+            } else {
                 self.waiting = None;
             }
             return;
         };
         p.saving = true;
         p.error = None;
-        self.work(move || {
-            let result = job(over);
-            if let Ok(s) = &result {
-                live::watch_file(id, &s.kept.path, s.kept.stamp(), std::time::Duration::ZERO);
-            }
-            Done::Saved { pane: id, result }
-        });
+        self.work(move || Done::Saved { pane: id, version, result: job(target) });
     }
 
-    pub fn saved(&mut self, id: PaneId, result: Result<Saved, Trouble>) {
+    pub fn saved(&mut self, id: PaneId, version: u64, result: Result<Saved, Trouble>) {
         let Some(p) = self.pane_mut(id) else { return };
         p.saving = false;
+        if p.loading.is_some() || p.open.as_ref().is_none_or(|o| o.version != version) {
+            return;
+        }
         match result {
             Ok(saved) => {
                 p.stale = None;
+                let mut renamed = None;
                 if let Some(o) = &mut p.open {
+                    live::watch_file(id, &saved.kept.path, saved.kept.stamp(), std::time::Duration::ZERO);
+                    if o.path != saved.kept.path {
+                        live::forget_file(id, &o.path);
+                        o.path.clone_from(&saved.kept.path);
+                        o.version = crate::pane::next_version();
+                        p.shown_from = None;
+                        p.before = None;
+                        p.ahead.clear();
+                        renamed = Some(o.path.clone());
+                    }
                     o.size = std::fs::metadata(&o.path).map_or(o.size, |m| m.len() as usize);
                     if let Some(b) = &mut o.body {
                         b.saved(saved);
+                    }
+                }
+                if let Some(path) = renamed {
+                    self.note_recent(&path);
+                    if let Some(w) = self.window_with(id).filter(|w| self.focused(*w) == id) {
+                        self.follow(w);
                     }
                 }
                 let Some(w) = &mut self.waiting else { return };
@@ -246,7 +301,7 @@ impl State {
         if save {
             let panes = a.panes.clone();
             self.waiting = Some(Waiting { panes: a.panes, then: a.then });
-            return panes.into_iter().for_each(|id| self.write(id, a.changed));
+            return panes.into_iter().for_each(|id| self.write(id, a.changed.into()));
         }
         for id in &a.panes {
             if let Some(p) = self.pane_mut(*id) {
@@ -490,6 +545,58 @@ mod tests {
     }
 
     #[test]
+    fn save_as_moves_the_editor_only_after_success() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let (a, b, c) = (f.path().join("a.txt"), f.path().join("b.txt"), f.path().join("c.txt"));
+        fs::write(&a, b"\xef\xbb\xbfhello\r\n").unwrap();
+        fs::write(&b, "existing").unwrap();
+        let (mut s, id) = opened(&a, Viewer::Edit);
+        type_in(&mut s, id, "mine\n");
+        fs::write(&a, "theirs").unwrap();
+        s.write(id, Target::New(b.clone()));
+        settle(&mut s);
+        assert_eq!(fs::read(&b).unwrap(), b"existing");
+        let p = s.pane(id).unwrap();
+        assert!(p.unsaved() && p.error.is_some() && p.path() == Some(&a));
+        s.write(id, Target::New(a.clone()));
+        settle(&mut s);
+        assert!(s.asking.take().unwrap().changed);
+        s.write(id, Target::New(c.clone()));
+        type_in(&mut s, id, "later");
+        settle(&mut s);
+        assert_eq!(fs::read(&c).unwrap(), b"\xef\xbb\xbfhello\r\nmine\r\n");
+        assert_eq!(s.pane(id).unwrap().path(), Some(&c));
+        assert_eq!(s.recent.first(), Some(&c));
+        assert!(s.pane(id).unwrap().unsaved());
+        s.save(id);
+        settle(&mut s);
+        assert!(!s.pane(id).unwrap().unsaved());
+        assert_eq!(fs::read(&c).unwrap(), b"\xef\xbb\xbfhello\r\nmine\r\nlater");
+        assert_eq!(fs::read(&a).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn save_as_preserves_untouched_files_in_every_editor() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        for (viewer, name) in [
+            (Viewer::Edit, "tasks.py"),
+            (Viewer::Cells, "people.csv"),
+            (Viewer::Rich, "notes.md"),
+            (Viewer::Bytes, "raw.bin"),
+            (Viewer::Paper, "page.pdf"),
+            (Viewer::Draw, "dot.png"),
+        ] {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples").join(name);
+            let copy = f.path().join(name);
+            let (mut s, id) = opened(&source, viewer);
+            s.write(id, Target::New(copy.clone()));
+            settle(&mut s);
+            assert_eq!(s.pane(id).unwrap().path(), Some(&copy));
+            assert_eq!(fs::read(copy).unwrap(), fs::read(source).unwrap());
+        }
+    }
+
+    #[test]
     fn a_failed_save_stops_what_waited_for_it() {
         let f = Folder::new(&env::temp_dir()).unwrap();
         let a = f.path().join("a.txt");
@@ -547,7 +654,7 @@ mod tests {
                     assert!(viewer == Viewer::Draw && ["avif", "icns", "jp2", "jxl", "psd"].contains(&&*ending), "{copy:?}");
                     continue;
                 };
-                assert!(job(true).is_ok());
+                assert!(job(true.into()).is_ok());
                 assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap(), "{copy:?}");
             }
         }

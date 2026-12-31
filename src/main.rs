@@ -170,6 +170,7 @@ pub enum Done {
     },
     Saved {
         pane: PaneId,
+        version: u64,
         result: Result<edit::Saved, edit::file::Trouble>,
     },
     /// A file of an archive.
@@ -744,7 +745,7 @@ impl State {
             }
             Done::Apps { key, found } => self.apps.arrived(key, found),
             Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
-            Done::Saved { pane, result } => self.saved(pane, result),
+            Done::Saved { pane, version, result } => self.saved(pane, version, result),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::UnpackedFound(done) => self.unpacked_found(done),
             Done::Update(step) => self.update_step(step),

@@ -546,7 +546,7 @@ fn edits_are_undone_and_saved() {
     assert!(!e.unsaved());
     e.redo();
     assert!(e.unsaved());
-    let done = e.save().unwrap()(false).ok().unwrap();
+    let done = e.save().unwrap()(false.into()).ok().unwrap();
     e.saved(done);
     assert!(!e.unsaved());
     let now = std::fs::read(&path).unwrap();
@@ -555,13 +555,13 @@ fn edits_are_undone_and_saved() {
     // Undoing what was saved is an edit too, and gives the first file back byte for byte.
     e.undo();
     assert!(e.unsaved());
-    let done = e.save().unwrap()(false).ok().unwrap();
+    let done = e.save().unwrap()(false.into()).ok().unwrap();
     e.saved(done);
     assert!(std::fs::read(&path).unwrap() == first);
     // Another program's changes are not written over.
     e.redo();
     std::fs::write(&path, b"%PDF-1.4 something else").unwrap();
-    assert!(e.save().unwrap()(false).is_err());
+    assert!(e.save().unwrap()(false.into()).is_err());
     assert!(std::fs::read(&path).unwrap().ends_with(b"something else"));
     std::fs::remove_file(path).unwrap();
 }
@@ -578,7 +578,7 @@ fn a_signed_file_is_saved_only_after_a_yes() {
     e.change(|d| d.turn_pages(&[0], 1));
     assert!(e.save().is_none() && e.asks());
     (e.asks, e.agreed) = (false, true);
-    assert!(e.save().unwrap()(false).is_ok());
+    assert!(e.save().unwrap()(false.into()).is_ok());
     std::fs::remove_file(path).unwrap();
 }
 

@@ -39,6 +39,18 @@ pub enum Trouble {
     Failed(String),
 }
 
+/// Where the bytes prepared by any of the editors go.
+pub enum Target {
+    Current { overwrite: bool },
+    New(PathBuf),
+}
+
+impl From<bool> for Target {
+    fn from(overwrite: bool) -> Self {
+        Self::Current { overwrite }
+    }
+}
+
 const BLOCK: usize = 64 * 1024;
 
 fn hash(bytes: &[u8]) -> (u64, u64) {
@@ -108,12 +120,28 @@ impl Kept {
         (self.hash, self.encoding) == (other.hash, other.encoding)
     }
 
-    /// Writes `text` in place of the file. `over` also when another program has changed it.
-    pub fn save(&self, text: &str, over: bool) -> Result<Kept, Trouble> {
-        self.save_bytes(&encode(self.encoding, text), over)
+    /// Keeps the encoding of the original file, including its byte order mark.
+    pub fn save(&self, text: &str, target: impl Into<Target>) -> Result<Kept, Trouble> {
+        self.save_bytes(&encode(self.encoding, text), target)
     }
 
-    pub fn save_bytes(&self, bytes: &[u8], over: bool) -> Result<Kept, Trouble> {
+    pub fn save_bytes(&self, bytes: &[u8], target: impl Into<Target>) -> Result<Kept, Trouble> {
+        let over = match target.into() {
+            Target::Current { overwrite } => overwrite,
+            Target::New(path) => {
+                if path == self.path {
+                    return self.save_bytes(bytes, Target::Current { overwrite: false });
+                }
+                write_new(&self.path, &path, bytes).map_err(|e| {
+                    Trouble::Failed(if e.kind() == io::ErrorKind::AlreadyExists {
+                        format!("{} already exists. Choose a new name with Save As.", file_name(&path))
+                    } else {
+                        format!("{} can't be saved: {e}", file_name(&path))
+                    })
+                })?;
+                return Ok(Kept { stamp: stamp(&path), path, encoding: self.encoding, hash: hash(bytes) });
+            }
+        };
         let failed = |e: io::Error| Trouble::Failed(format!("{} can't be saved: {e}", file_name(&self.path)));
         // A link stays, and the file it leads to changes.
         let path = match fs::canonicalize(&self.path) {
@@ -162,6 +190,13 @@ impl Kept {
 struct Scratch(PathBuf);
 
 impl Scratch {
+    fn beside(path: &Path) -> io::Result<(Self, File)> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = format!(".abplus-save-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        Self::create(folder.join(name))
+    }
+
     fn create(path: PathBuf) -> io::Result<(Self, File)> {
         let file = system::new_beside(&path)?;
         Ok((Self(path), file))
@@ -174,22 +209,26 @@ impl Drop for Scratch {
     }
 }
 
+/// Save As never replaces an existing file, even if it appeared after the dialog closed.
+fn write_new(source: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (new, file) = Scratch::beside(path)?;
+    fill(file, bytes)?;
+    system::copy_download_mark(source, &new.0);
+    system::move_new(&new.0, path)
+}
+
 /// The new file is written whole beside the old one and then takes its place, so that nothing is lost when the power goes or
 /// the disk is full. Tags, permissions and the like are copied.
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let there = fs::metadata(path).ok();
     if there.is_some() {
         system::may_write(path)?;
     }
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let name = format!(".abplus-save-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-
     // A file with a second name in another folder has to stay the same file. A folder can also refuse new files.
     if there.as_ref().is_some_and(|m| system::names(path, m) != 1) {
         return write_into(path, bytes);
     }
-    let (new, file) = match Scratch::create(folder.join(name)) {
+    let (new, file) = match Scratch::beside(path) {
         Ok(pair) => pair,
         Err(e) if there.is_some() && matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
             return write_into(path, bytes);

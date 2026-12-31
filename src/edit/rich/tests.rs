@@ -207,12 +207,16 @@ fn only_pictures_in_the_folder_are_given_to_the_page() {
     for (n, link) in ["in.jpg", "../out.jpg", "https://example.com/a.jpg", "/etc/passwd", "file:///etc/passwd"].iter().enumerate() {
         asks.send(Ask::Picture(n, (*link).into())).unwrap();
     }
+    asks.send(Ask::Folder(f.path().to_owned())).unwrap();
+    asks.send(Ask::Picture(5, "in.jpg".into())).unwrap();
+    asks.send(Ask::Picture(6, "out.jpg".into())).unwrap();
     drop(asks);
     let waker: Waker = Arc::new(|| {});
-    answer(&asked, &send, &docs, &waker);
+    answer(&asked, &send, docs, &waker);
     let all: Vec<String> = scripts.try_iter().collect();
     assert!(all[0].starts_with("ab.picture(0, \"data:image/jpeg;base64,"));
-    assert!(all[1..].iter().all(|s| s.contains("null")), "{all:?}");
+    assert!(all[1..6].iter().all(|s| s.contains("null")), "{all:?}");
+    assert!(all[6].contains("data:image/jpeg;base64,"));
 }
 
 #[test]

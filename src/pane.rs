@@ -121,6 +121,7 @@ pub struct Pane {
     pub before: Option<Viewer>,
     /// A worker writes the file.
     pub saving: bool,
+    pub pending_save: Option<crate::edit::file::Target>,
     /// The person has given up the edits.
     pub discard: bool,
     /// How far down its text is scrolled.
@@ -196,6 +197,7 @@ impl Pane {
             picking: false,
             before: None,
             saving: false,
+            pending_save: None,
             discard: false,
             scrolled: 0.0,
             part: 0.0,

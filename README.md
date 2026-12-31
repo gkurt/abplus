@@ -201,7 +201,7 @@ Web pages open with scripts and content from other sites off. The strip above a 
 
 ## Converting
 
-Press the button with two arrows at the end of the toolbar, or Shift-Cmd-S, and pick a type. Files in the side panel have "Convert…"
+Press the button with two arrows at the end of the toolbar, or Option-Cmd-S, and pick a type. Files in the side panel have "Convert…"
 in their menu, and files in Finder "Convert with AB+…" once [its menu](#quick-look) is on. "Add files…" converts many at once.
 
 | From | To |
@@ -355,7 +355,11 @@ bottom has the numbers that start at the chosen byte.
 
 A dot in the tab marks unsaved edits, and AB+ asks before they would be lost. When another program changes the file meanwhile, your
 edits stay, and saving asks which of the two to keep. Files in archives can't be edited. Of compressed files, and of text that is not in
-UTF-8 or UTF-16, only the bytes can, and there is no "Save As" or "Replace".
+UTF-8 or UTF-16, only the bytes can be edited.
+
+**Save As…** (Shift-Cmd-S, Ctrl-Shift-S on Linux) saves the current edits under a new name and continues editing that file. Choose an
+unused name. Choosing the original path runs the usual Save checks. The format stays the same, even if the extension changes.
+Use Convert to change formats.
 
 ## Comparing
 

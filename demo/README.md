@@ -103,7 +103,7 @@ installed, with your own settings. Make the folder again before a recording if t
 | 15 | From notebook to slides | `Projects/tide-analysis/Storm of 5 December.ipynb`, `Documents/Studio/Reports/Storm of 5 December 2026.pdf`, `Documents/Studio/Talks/The Skerrow Isles Atlas.pptx` side by side | Tables, formulas and charts; an outline; notes for the speaker |
 | 16 | Archives in archives | `Downloads/skerrow-elevation.zip` | `south.tar.gz` inside it, and a file of heights inside that |
 | 17 | What has changed? | Compare the two folders in `Documents/Studio/Projects/Atlas/Styles`, then `Skerrow Isles, summer.png` with its October draft | New, missing and changed files. Two islands that nobody had drawn |
-| 18 | Turn it into something else | `Documents/Studio/Finance/Budget 2027.xlsx`, Shift-Cmd-S | A sheet as CSV, SQLite or PDF. Then `abp --convert webp --size 1600` for all photos |
+| 18 | Turn it into something else | `Documents/Studio/Finance/Budget 2027.xlsx`, Option-Cmd-S | A sheet as CSV, SQLite or PDF. Then `abp --convert webp --size 1600` for all photos |
 
 ## What still shows the real computer
 

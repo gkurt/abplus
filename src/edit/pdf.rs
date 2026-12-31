@@ -406,12 +406,12 @@ impl Editor {
     fn ask_signed(&self, id: PaneId, k: &Kit, layer: &mut Vec<El>) {
         let close = |s: &mut State, id: PaneId| {
             // What waited for this file to be saved must not happen now.
-            s.waiting = None;
+            s.cancel_save(id);
             on(s, id, |e| e.asks = false);
         };
         let save = move |s: &mut State| {
             on(s, id, |e| (e.asks, e.agreed) = (false, true));
-            s.save(id);
+            s.resume_save(id);
         };
         let button = |name: &str, variant| Button::new(name).variant(variant);
         let foot = row()
