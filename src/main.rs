@@ -168,6 +168,11 @@ pub enum Done {
         ticket: u64,
         step: convert::dialog::Step,
     },
+    Snapshot {
+        pane: PaneId,
+        version: u64,
+        result: Result<edit::Snapshot, String>,
+    },
     Saved {
         pane: PaneId,
         version: u64,
@@ -629,7 +634,9 @@ impl State {
         pane.arranging = false;
         if viewer != Some(Viewer::Compare) {
             pane.with = None;
+            pane.snapshot = None;
         }
+        let snapshot = pane.snapshot.clone();
         let with = pane.with.clone();
         let path = path.to_owned();
         self.work(move || {
@@ -637,8 +644,8 @@ impl State {
             let result = match &with {
                 Some(with) => {
                     let stamp = live::stamp(with);
-                    let result = compare::load(&path, with);
-                    if !with.is_dir() {
+                    let result = compare::load(&path, with, snapshot.clone());
+                    if snapshot.is_none() && !with.is_dir() {
                         live::watch_file(id, with, stamp, start.elapsed());
                     }
                     result
@@ -745,6 +752,7 @@ impl State {
             }
             Done::Apps { key, found } => self.apps.arrived(key, found),
             Done::Convert { win, ticket, step } => self.convert_step(win, ticket, step),
+            Done::Snapshot { pane, version, result } => self.compared_edits(pane, version, result),
             Done::Saved { pane, version, result } => self.saved(pane, version, result),
             Done::Unpacked(done) => archive::opened(self, done),
             Done::UnpackedFound(done) => self.unpacked_found(done),

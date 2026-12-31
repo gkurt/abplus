@@ -27,6 +27,25 @@ use crate::window::{TabId, WinId};
 use crate::{Done, State, archive, live};
 use file::{Kept, Target, Trouble};
 
+/// A private copy of what the editor would save. The comparison and its workers keep it alive.
+pub struct Snapshot {
+    pub editor: PaneId,
+    pub path: PathBuf,
+    _folder: crate::convert::Folder,
+}
+
+impl Snapshot {
+    fn make(editor: PaneId, original: &Path, job: Job) -> Result<Self, String> {
+        let folder = crate::convert::Folder::private()?;
+        let path = folder.path().join(original.file_name().ok_or("Missing file name")?);
+        job(Target::New(path.clone())).map_err(|why| match why {
+            Trouble::Failed(why) => why,
+            Trouble::Changed => "The file changed while preparing the comparison.".into(),
+        })?;
+        Ok(Self { editor, path, _folder: folder })
+    }
+}
+
 /// What was written, and the state of the editor that it was.
 pub struct Saved {
     pub kept: Kept,
@@ -155,16 +174,63 @@ impl State {
             file_name: Some(file_name(&o.path)),
             ..Default::default()
         };
+        let conflict = self.asking.take_if(|a| a.changed && a.panes == [id]);
         tx.save_file(options, move |s: &mut State, result, _| {
             if !s.pane(id).and_then(|p| p.open.as_ref()).is_some_and(|o| o.version == version) {
                 return;
             }
             match result {
-                Ok(Some(path)) => s.write(id, Target::New(path)),
-                Ok(None) => {}
+                Ok(Some(path)) => s.save_chosen(id, path, conflict),
+                Ok(None) => {
+                    if s.asking.is_none() {
+                        s.asking = conflict;
+                    }
+                }
                 Err(e) => p_error(s, id, crate::system::why_no_dialog(&e)),
             }
         });
+    }
+
+    fn save_chosen(&mut self, id: PaneId, path: PathBuf, conflict: Option<Asking>) {
+        if let Some(a) = conflict {
+            self.waiting = Some(Waiting { panes: a.panes, then: a.then });
+        }
+        self.write(id, Target::New(path));
+    }
+
+    /// Use the editor's usual serializer without marking its contents as saved.
+    fn compare_edits(&mut self) {
+        let Some(a) = self.asking.take_if(|a| a.changed) else { return };
+        let id = a.panes[0];
+        let Some(p) = self.pane_mut(id).filter(|p| !p.saving && p.loading.is_none()) else { return };
+        let Some(o) = &mut p.open else { return };
+        let Some(job) = o.body.as_mut().and_then(|b| b.save()) else {
+            return p_error(self, id, "The edits aren't ready to compare yet.".into());
+        };
+        let (path, version) = (o.path.clone(), o.version);
+        p.saving = true;
+        p.error = None;
+        self.work(move || Done::Snapshot { pane: id, version, result: Snapshot::make(id, &path, job) });
+    }
+
+    pub fn compared_edits(&mut self, id: PaneId, version: u64, result: Result<Snapshot, String>) {
+        let Some(p) = self.pane_mut(id) else { return };
+        p.saving = false;
+        let Some(o) = p.open.as_ref().filter(|o| o.version == version && p.loading.is_none()) else { return };
+        let path = o.path.clone();
+        let snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(why) => return p_error(self, id, why),
+        };
+        let Some(w) = self.window_with(id) else { return };
+        self.win_mut(w).add_tab();
+        let other = self.add_pane();
+        self.win_mut(w).show_pane(other);
+        if let Some(p) = self.pane_mut(other) {
+            p.with = Some(snapshot.path.clone());
+            p.snapshot = Some(std::sync::Arc::new(snapshot));
+        }
+        self.load_as(other, &path, 0, Some(Viewer::Compare));
     }
 
     fn cancel_save(&mut self, id: PaneId) {
@@ -360,7 +426,7 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
     let (title, why, no, yes) = if a.changed {
         (
             format!("{one} has changed on disk"),
-            "Another program saved this file after it was opened here. Choose which version to keep.".to_owned(),
+            "Compare your edits with the file on disk, or use Save As to keep both versions.".to_owned(),
             "Use the One on Disk",
             "Save Mine",
         )
@@ -373,6 +439,14 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
     };
     let close = |s: &mut State| s.asking = None;
     let button = |name: &str, variant: ButtonVariant| Button::new(name).variant(variant);
+    let options = a.changed.then(|| {
+        let id = a.panes[0];
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(button("Compare", ButtonVariant::Neutral).on_press(State::compare_edits).build(k).key("compare-edits"))
+            .child(button("Save As…", ButtonVariant::Neutral).on_press(move |s: &mut State, tx: &mut Tx| s.save_as(id, tx)).build(k).key("save-as"))
+    });
     let foot = row()
         .w_full()
         .gap(8.0)
@@ -387,7 +461,7 @@ pub fn view(s: &State, w: WinId, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .body_padded(true)
         .on_close(close)
-        .child(words(why).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full())
+        .child(rune::col().w_full().gap(12.0).child(words(why).font(k.ty.text_small).color(k.c.text_muted).wrap().w_full()).children(options))
         .footer(foot)
         .build(k, layer);
 }
@@ -542,6 +616,91 @@ mod tests {
         s.reload(id);
         settle(&mut s);
         assert_eq!(s.body::<text::Editor>(id).unwrap().edit.text, "newer");
+    }
+
+    fn conflict_window(s: State) -> rune::Runtime<State> {
+        let mut rt = rune::Runtime::new(s, crate::view::view, (1000.0, 700.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0);
+        rt
+    }
+
+    #[test]
+    fn comparing_edits_keeps_both_versions_and_cleans_up_the_snapshot() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let path = f.path().join("conflict.txt");
+        fs::write(&path, "first\n").unwrap();
+        let (mut s, id) = opened(&path, Viewer::Edit);
+        let w = s.windows[0].id;
+        type_in(&mut s, id, "mine");
+        fs::write(&path, "theirs").unwrap();
+        s.close_pane(id);
+        s.answer(true);
+        settle(&mut s);
+        assert!(s.asking.as_ref().unwrap().changed);
+        let mut rt = conflict_window(s);
+        rt.click("compare-edits");
+        settle(&mut rt.state);
+        rt.invalidate();
+        rt.frame(2.0);
+        rt.frame(3.0);
+        let other = rt.state.focused(w);
+        let comparison = rt.state.win(w).active;
+        rt.click("back-to-editor");
+        let mut s = rt.state;
+        assert_eq!(s.focused(w), id);
+        let p = s.pane(other).unwrap();
+        assert_eq!(p.viewer(), Some(Viewer::Compare), "{:?}", p.error);
+        assert_eq!(p.path(), Some(&path));
+        let copy = p.with.clone().unwrap();
+        assert_eq!(p.snapshot.as_ref().unwrap().editor, id);
+        assert_eq!(fs::read(&copy).unwrap(), b"first\nmine");
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert!(!s.recent.contains(&copy));
+        assert!(s.pane(id).unwrap().unsaved());
+        assert!(s.next.is_none() && s.waiting.is_none() && s.asking.is_none());
+        type_in(&mut s, id, " later");
+        assert_eq!(fs::read(&copy).unwrap(), b"first\nmine");
+        let closed = s.closed.len();
+        s.close_tab(w, comparison);
+        assert_eq!(s.closed.len(), closed);
+        assert!(!copy.parent().unwrap().exists());
+        assert_eq!(s.focused(w), id);
+        assert_eq!(s.body::<text::Editor>(id).unwrap().edit.text, "first\nmine later");
+    }
+
+    #[test]
+    fn save_as_from_a_conflict_keeps_both_files_before_closing() {
+        let f = Folder::new(&env::temp_dir()).unwrap();
+        let path = f.path().join("original.txt");
+        let copy = f.path().join("mine.txt");
+        fs::write(&path, "first").unwrap();
+        let (mut s, id) = opened(&path, Viewer::Edit);
+        type_in(&mut s, id, " mine");
+        fs::write(&path, "theirs").unwrap();
+        s.close_pane(id);
+        s.answer(true);
+        settle(&mut s);
+        let mut rt = conflict_window(s);
+        rt.click("save-as");
+        let (_, options) = rt.file_dialog().unwrap();
+        assert_eq!(options.directory.as_deref(), path.parent());
+        assert_eq!(options.file_name.as_deref(), Some("original.txt"));
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(2.0);
+        assert!(rt.state.asking.as_ref().unwrap().changed);
+        assert!(rt.state.pane(id).unwrap().unsaved());
+        rt.frame(3.0);
+        rt.click("save-as");
+        rt.resolve_file_dialog(Some(copy.clone())).unwrap();
+        rt.frame(4.0);
+        let mut s = rt.state;
+        assert!(s.next.is_none());
+        settle(&mut s);
+        assert_eq!(s.next, Some(Then::ClosePane(id)));
+        assert_eq!(fs::read(path).unwrap(), b"theirs");
+        assert_eq!(fs::read(copy).unwrap(), b"first mine");
+        assert!(!s.pane(id).unwrap().unsaved());
     }
 
     #[test]

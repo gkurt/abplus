@@ -207,9 +207,17 @@ pub struct Folder(PathBuf);
 
 impl Folder {
     pub fn new(inside: &Path) -> Result<Folder, String> {
+        Self::create(inside, |path| fs::create_dir(path))
+    }
+
+    pub fn private() -> Result<Folder, String> {
+        Self::create(&env::temp_dir(), system::private_folder)
+    }
+
+    fn create(inside: &Path, make: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<Folder, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let path = inside.join(format!(".abplus-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        fs::create_dir(&path).map_err(|e| format!("Nothing can be written in {}: {e}", file_name(inside)))?;
+        make(&path).map_err(|e| format!("Nothing can be written in {}: {e}", file_name(inside)))?;
         Ok(Folder(path))
     }
 

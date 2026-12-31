@@ -361,6 +361,10 @@ UTF-8 or UTF-16, only the bytes can be edited.
 unused name. Choosing the original path runs the usual Save checks. The format stays the same, even if the extension changes.
 Use Convert to change formats.
 
+When a save conflicts with changes on disk, **Compare** opens a separate tab. **On Disk** follows the file. **My Edits** shows
+a snapshot from when you pressed Compare. AB+ keeps the snapshot in a private temporary folder until the comparison closes.
+Choose **Back to Editor** to continue editing and save again. **Save As…** in the conflict dialog keeps both versions.
+
 ## Comparing
 
 Press Shift-Cmd-D and pick a second file to see what differs from the open one. With two files beside each other in one tab, it compares

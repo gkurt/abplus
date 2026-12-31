@@ -97,6 +97,8 @@ pub struct Pane {
     pub loading: Option<PathBuf>,
     /// The second of two files that are compared.
     pub with: Option<PathBuf>,
+    /// A comparison with the edits of another panel. It lasts only as long as this view.
+    pub snapshot: Option<Arc<crate::edit::Snapshot>>,
     /// It shows the settings and never a file.
     pub settings: bool,
     /// Which page of them.
@@ -182,6 +184,7 @@ impl Pane {
             stale: None,
             loading: None,
             with: None,
+            snapshot: None,
             settings: false,
             page: Page::Main,
             later: None,
@@ -230,6 +233,7 @@ impl Pane {
         }
         let first = crate::load::file_name(self.path()?);
         Some(match &self.with {
+            Some(_) if self.snapshot.is_some() => format!("{first} ↔ My Edits"),
             Some(b) => format!("{first} ↔ {}", crate::load::file_name(b)),
             None if self.viewer() == Some(Viewer::Search) => format!("Search in {first}"),
             None => first,

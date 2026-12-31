@@ -19,6 +19,7 @@ use rune_kit::{
 };
 
 use crate::core::{Bytes, Doc, Info, Mode};
+use crate::edit::Snapshot;
 use crate::load::{Loaded, file_name};
 use crate::pane::{Pane, PaneId, next_version};
 use crate::view::{count, message, thousands};
@@ -35,12 +36,12 @@ const SIZE_W: f32 = 170.0;
 const DATE_W: f32 = 256.0;
 
 /// Reads both files and says what differs. Runs on a worker.
-pub fn load(a: &Path, b: &Path) -> Result<Loaded, String> {
+pub fn load(a: &Path, b: &Path, snapshot: Option<Arc<Snapshot>>) -> Result<Loaded, String> {
     let found = diff::find(a, b, &Wish::default())?;
     let doc = Doc::open(Bytes::Owned(Vec::new()), "a.txt", 0, Mode::Hex)?;
     let info = Info { format: "Comparison".into(), note: String::new(), ..doc.info()? };
     let files = [a.to_owned(), b.to_owned()];
-    let make: Make = Box::new(move |waker| Box::new(Compare::new(files, found, waker)));
+    let make: Make = Box::new(move |waker| Box::new(Compare::new(files, found, waker, snapshot)));
     Ok(Loaded::made(doc, info, Viewer::Compare, make))
 }
 
@@ -85,6 +86,7 @@ enum Menu {
 }
 
 pub struct Compare {
+    snapshot: Option<Arc<Snapshot>>,
     files: [PathBuf; 2],
     wish: Wish,
     how: How,
@@ -121,9 +123,10 @@ pub struct Compare {
 }
 
 impl Compare {
-    fn new(files: [PathBuf; 2], found: Found, waker: Waker) -> Compare {
+    fn new(files: [PathBuf; 2], found: Found, waker: Waker, snapshot: Option<Arc<Snapshot>>) -> Compare {
         let (send, receive) = channel();
         let mut out = Compare {
+            snapshot,
             files,
             wish: Wish::default(),
             how: found.how,
@@ -250,7 +253,9 @@ impl Compare {
         self.waiting = true;
         let ([a, b], wish, ticket) = (self.files.clone(), self.wish.clone(), self.ticket);
         let (send, waker) = (self.send.clone(), self.waker.clone());
+        let snapshot = self.snapshot.clone();
         thread::spawn(move || {
+            let _keep = snapshot;
             let _ = send.send((ticket, News::Found(Box::new(diff::find(&a, &b, &wish)))));
             waker();
         });
@@ -371,6 +376,39 @@ impl Compare {
 
     /// The names of both files, over their sides.
     fn names(&self, id: PaneId, k: &Kit) -> El {
+        if let Some(snapshot) = &self.snapshot {
+            let editor = snapshot.editor;
+            let label = |name: &str, right: bool| {
+                row()
+                    .grow(1.0)
+                    .flex_basis(0.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(8.0)
+                    .px(12.0)
+                    .child(el().size(8.0, 8.0).radius(2.0).fill(tone(right, k)))
+                    .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base).truncate())
+            };
+            let back = Button::new("Back to Editor")
+                .variant(rune_kit::ButtonVariant::Ghost)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    let w = s.window_of(tx.window_key());
+                    if !s.show_pane_with(w, |p| p.id == editor) {
+                        s.tell(w, "The editor has closed.".into());
+                    }
+                })
+                .build(k)
+                .key("back-to-editor");
+            return row()
+                .key("sides")
+                .w_full()
+                .h(34.0)
+                .center_y()
+                .fill(k.c.page)
+                .child(label("On Disk", false))
+                .child(el().w(1.0).h_full().fill(k.c.border_base))
+                .child(label("My Edits", true).child(el().grow(1.0)).child(back));
+        }
         let one = |i: usize| {
             let path = self.files[i].clone();
             let place = path.parent().map(checkouts::short).unwrap_or_default();
@@ -765,6 +803,9 @@ impl Body for Compare {
         if self.how == How::Folders {
             let again = button("again", &AGAIN, "Compare again").0.on_press(move |s: &mut State| s.reload(id)).build(k);
             out.push(again.key(format!("again-{id}")));
+        }
+        if self.snapshot.is_some() {
+            return out;
         }
         let what = if self.how == How::Folders { "Swap the two folders" } else { "Swap the two files" };
         let swap = button("swap", &SWAP, what).0.on_press(move |s: &mut State| s.swap_compared(id)).build(k);

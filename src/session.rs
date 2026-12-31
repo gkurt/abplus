@@ -168,7 +168,9 @@ impl State {
     /// Nothing for tabs that are empty, that have names which would break the format, or files from an archive, which go when the app quits.
     fn print_tab(&self, t: &Tab) -> Option<String> {
         let fits = |p: &PathBuf| p.to_str().is_some_and(|p| !p.is_empty() && !p.contains(['\n', '\t'])) && archive::origin(p).is_none();
-        let ok = |id: &&PaneId| self.pane(**id).is_some_and(|p| p.settings || p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits));
+        let ok = |id: &&PaneId| {
+            self.pane(**id).is_some_and(|p| p.settings || p.snapshot.is_none() && p.path().is_some_and(fits) && p.with.as_ref().is_none_or(fits))
+        };
         let root = t.layout.root().filter(|_| t.layout.panes().iter().all(ok))?;
         let mut out = String::new();
         self.print_node(root, &mut out);
