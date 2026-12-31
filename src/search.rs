@@ -6,6 +6,8 @@ mod ignore;
 mod matcher;
 mod read;
 mod run;
+mod smart;
+pub use smart::SmartFolder;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -636,7 +638,8 @@ impl Search {
     }
 
     fn kinds(&self, id: PaneId) -> Select {
-        let names = Kinds::ALL.map(|(_, name)| name);
+        let names: Vec<_> =
+            Kinds::ALL.into_iter().filter(|(k, _)| *k != Kinds::Pictures || self.which.rules.is_some()).map(|(_, name)| name).collect();
         let now = Kinds::ALL.iter().find(|(kind, _)| *kind == self.which.kinds).map(|(_, name)| *name);
         Select::new(format!("kinds-{id}"), &names)
             .current(now)
@@ -692,6 +695,14 @@ impl Search {
             Row::Name(i) => {
                 let Some(n) = self.names.get(i as usize) else { return el() };
                 found_as(out, file_icon(icons::of(&n.name), k), &n.name, n.place.clone(), String::new())
+            }
+            Row::File(g) if self.which.rules.is_some() => {
+                let Some(group) = self.groups.get(g as usize) else { return el() };
+                let path = &group.found.path;
+                let name = file_name(path);
+                let place = path.parent().and_then(|p| p.strip_prefix(&self.folder).ok()).map(|p| p.display().to_string()).unwrap_or_default();
+                let size = group.found.size.map(|n| crate::view::bytes(n as usize)).unwrap_or_default();
+                found_as(out, file_icon(icons::of(&name), k), &name, place, size)
             }
             Row::File(g) | Row::Hit(g, _) | Row::More(g) => self.text_line(out, g, r, k),
         };
@@ -1173,6 +1184,47 @@ mod tests {
             let found = search(self.root(), &query("x"), which, LIMITS).0;
             found.iter().map(|r| r.path.strip_prefix(self.root()).unwrap().display().to_string()).collect::<Vec<_>>().join(" ")
         }
+    }
+
+    #[test]
+    fn smart_folders_filter_without_reading_contents() {
+        let f = Files::new();
+        for name in ["a.png", "old.png", "b.txt", ".hidden.png", "node_modules/test.png"] {
+            f.put(name, [0; 20]);
+        }
+        f.put("small.png", [0; 19]);
+        f.put("big.png", [0; 21]);
+        let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
+        fs::File::options().write(true).open(f.root().join("old.png")).unwrap().set_modified(old).unwrap();
+        let rules = smart::Rules { min: 20, max: 20, days: 7, ..Default::default() };
+        let which = Which { kinds: Kinds::Pictures, rules: Some(rules), ..Default::default() };
+        let (all, _) = search(f.root(), &Query::default(), &which, LIMITS);
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].path.clone(), all[0].size), (f.root().join("a.png"), Some(20)));
+        assert!(all[0].hits.is_empty());
+        let which = Which { only: "*.png, !old.png".into(), rules: Some(smart::Rules::default()), ..Default::default() };
+        assert_eq!(search(f.root(), &Query::default(), &which, LIMITS).0.len(), 3);
+    }
+
+    #[test]
+    fn smart_folders_keep_one_result_per_matching_file() {
+        let f = Files::new();
+        f.put("a.csv", "id,name\n1,invoice\n2,invoice");
+        f.put("b.txt", "Invoice\nInvoice");
+        f.put("c.txt", "receipt");
+        let which = Which { rules: Some(smart::Rules::default()), ..Default::default() };
+        let (all, _) = search(f.root(), &query("invoice"), &which, LIMITS);
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|r| r.hits.len() == 1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn smart_folders_can_read_text_in_pictures_and_scans() {
+        let mut which = Which { only: "words.png, scan.pdf".into(), rules: Some(smart::Rules::default()), ..Default::default() };
+        assert!(search(&samples(), &query("quick"), &which, LIMITS).0.is_empty());
+        which.rules.as_mut().unwrap().ocr = true;
+        assert_eq!(search(&samples(), &query("quick"), &which, LIMITS).0.len(), 2);
     }
 
     #[test]

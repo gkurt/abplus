@@ -149,6 +149,7 @@ pub enum How {
     Web,
     Table,
     Archive,
+    Picture,
     /// It has no text.
     Nothing,
 }
@@ -165,7 +166,8 @@ pub fn how(name: &str) -> How {
         | "rar" => How::Archive,
         "svg" => How::Text,
         _ if office::viewer(&ext).is_some() => How::Office,
-        _ if picture::shows(name) || font::shows(&ext) => How::Nothing,
+        _ if picture::shows(name) => How::Picture,
+        _ if font::shows(&ext) => How::Nothing,
         _ if plain_name(name) != name => How::Packed,
         _ => How::Text,
     }
@@ -184,6 +186,7 @@ pub struct Sink<'a> {
     pub count: u64,
     /// The file was not searched to its end.
     pub partly: bool,
+    pub ocr: bool,
     /// The page, slide or chapter so far, in small letters, and how often it has each needle.
     seen: String,
     had: HashMap<String, (u32, usize)>,
@@ -191,7 +194,7 @@ pub struct Sink<'a> {
 
 impl<'a> Sink<'a> {
     pub fn new(matcher: &'a Matcher, query: &'a Query, most: usize, kept: &'a dyn Fn() -> bool, stop: &'a dyn Fn() -> bool) -> Sink<'a> {
-        Sink { matcher, query, kept, stop, most, hits: Vec::new(), count: 0, partly: false, seen: String::new(), had: HashMap::new() }
+        Sink { ocr: false, matcher, query, kept, stop, most, hits: Vec::new(), count: 0, partly: false, seen: String::new(), had: HashMap::new() }
     }
 
     /// Searches a text whose first line has the number `line`. Returns whether to go on.
@@ -335,6 +338,16 @@ pub fn special(path: &Path, how: How, sink: &mut Sink) -> Result<(), Trouble> {
         How::Wide => plain(markup::text(&bytes).as_bytes(), sink, &Place::Line),
         How::Values => values(&bytes, &name, sink),
         How::Pdf => pdf(bytes, &name, sink),
+        How::Picture if sink.ocr => {
+            let lines = crate::details::words::on_picture(&bytes).map_err(trouble)?;
+            for line in lines {
+                if !sink.text(line.said.as_bytes(), 0, &|_| Place::Part("Picture".into())) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        How::Picture => Err(Trouble::NoText),
         How::Office => document(path, bytes, name, sink),
         How::Book => book(&bytes, sink),
         How::Notebook => {
@@ -453,7 +466,18 @@ fn pdf(bytes: Vec<u8>, name: &str, sink: &mut Sink) -> Result<(), Trouble> {
         said |= !text.trim().is_empty();
         sink.begin();
         stopped = !text.lines().all(|l| sink.paragraph(l, &|| Place::Page(n)));
-        !stopped
+        // A scanned page may already have a page number or a stamp.
+        if sink.ocr && !stopped && !(sink.stop)() && text.trim().chars().take(201).count() <= 200 {
+            if n > 50 {
+                sink.partly = true;
+            } else if let Ok(lines) = crate::details::words::on_page(&bytes, n as usize) {
+                said |= !lines.is_empty();
+                stopped = !lines.iter().all(|l| sink.paragraph(&l.said, &|| Place::Page(n)));
+            } else {
+                sink.partly = true;
+            }
+        }
+        !stopped && !(sink.stop)()
     })
     .map_err(trouble)?;
     match (stopped, said) {

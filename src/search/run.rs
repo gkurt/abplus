@@ -41,16 +41,29 @@ pub enum Kinds {
     Documents,
     Tables,
     Archives,
+    Pictures,
 }
 
 impl Kinds {
-    pub const ALL: [(Kinds, &str); 5] = [
+    pub const ALL: [(Kinds, &str); 6] = [
         (Kinds::All, "All files"),
         (Kinds::Text, "Text and code"),
         (Kinds::Documents, "Documents"),
         (Kinds::Tables, "Tables"),
         (Kinds::Archives, "Archives"),
+        (Kinds::Pictures, "Pictures"),
     ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Text => "text",
+            Self::Documents => "documents",
+            Self::Tables => "tables",
+            Self::Archives => "archives",
+            Self::Pictures => "pictures",
+        }
+    }
 
     fn has(self, how: How) -> bool {
         let kind = match how {
@@ -58,6 +71,7 @@ impl Kinds {
             How::Pdf | How::Office | How::Book | How::Notebook | How::Web => Kinds::Documents,
             How::Table => Kinds::Tables,
             How::Archive => Kinds::Archives,
+            How::Picture => Kinds::Pictures,
             How::Nothing => return self == Kinds::All,
         };
         self == Kinds::All || self == kind
@@ -73,6 +87,7 @@ pub struct Which {
     pub hidden: bool,
     /// Also what `.gitignore` names, and what builds make.
     pub ignored: bool,
+    pub rules: Option<super::smart::Rules>,
 }
 
 /// `Which::only`, read.
@@ -124,6 +139,7 @@ pub fn takes(folder: &Path, which: &Which) -> Result<impl Fn(&Path) -> bool + us
 pub struct Results {
     pub path: PathBuf,
     pub hits: Vec<Hit>,
+    pub size: Option<u64>,
     /// With those that were not kept.
     pub count: u64,
 }
@@ -177,6 +193,7 @@ enum Job {
 
 struct Search<'a> {
     root: &'a Path,
+    now: std::time::SystemTime,
     disk: Option<u64>,
     full: bool,
     matcher: Matcher,
@@ -215,6 +232,7 @@ pub fn run(
     let around = if which.ignored { None } else { ignore::around(root) };
     let jobs = Jobs { folders: VecDeque::from([(root.to_owned(), around)]), ..Jobs::default() };
     let search = Search {
+        now: std::time::SystemTime::now(),
         root,
         disk: disk(&data),
         full: access::is_full(),
@@ -381,6 +399,8 @@ impl Search<'_> {
                     continue;
                 }
                 match how {
+                    _ if self.which.rules.is_some() && self.query.text.is_empty() => files.push(path),
+                    How::Picture if !self.which.rules.is_some_and(|r| r.ocr) => _ = self.tally.no_text.fetch_add(1, Relaxed),
                     How::Text => files.push(path),
                     How::Nothing => _ = self.tally.no_text.fetch_add(1, Relaxed),
                     how => later.push((path, how)),
@@ -406,8 +426,32 @@ impl Search<'_> {
             t.cut.fetch_or(enough, Relaxed);
             !enough
         };
+        let size = if let Some(rules) = self.which.rules {
+            let Ok(data) = path.symlink_metadata() else {
+                t.unreadable.fetch_add(1, Relaxed);
+                return;
+            };
+            if !data.is_file() || disk(&data) != self.disk || !rules.accepts(&data, self.now) {
+                return;
+            }
+            if self.query.text.is_empty() {
+                if t.kept.fetch_add(1, Relaxed) < self.limits.all {
+                    t.files.fetch_add(1, Relaxed);
+                    t.searched.fetch_add(1, Relaxed);
+                    let _ = send.send(Results { path: path.to_owned(), size: Some(data.len()), hits: Vec::new(), count: 0 });
+                } else {
+                    t.cut.store(true, Relaxed);
+                }
+                return;
+            }
+            Some(data.len())
+        } else {
+            None
+        };
         let stop = || self.ended();
-        let mut sink = Sink::new(&self.matcher, self.query, self.limits.file, &kept, &stop);
+        let more = || kept() && size.is_none();
+        let mut sink = Sink::new(&self.matcher, self.query, self.limits.file, &more, &stop);
+        sink.ocr = self.which.rules.is_some_and(|r| r.ocr) && crate::details::words::AVAILABLE;
         let done = match how {
             None => match read::text(path, buffer, &mut sink) {
                 Ok(Some(How::Nothing)) => Err(Trouble::NoText),
@@ -429,6 +473,7 @@ impl Search<'_> {
             Err(Trouble::Locked) => one(&t.locked),
             Err(Trouble::Unreadable) => one(&t.unreadable),
             Err(Trouble::Cloud) => one(&t.cloud),
+            Err(Trouble::Stopped) if size.is_some() && sink.count > 0 => one(&t.searched),
             Err(Trouble::Stopped) => {}
         }
         if sink.partly {
@@ -437,7 +482,7 @@ impl Search<'_> {
         if sink.count > 0 {
             one(&t.files);
             t.matches.fetch_add(sink.count, Relaxed);
-            let _ = send.send(Results { path: path.to_owned(), hits: sink.hits, count: sink.count });
+            let _ = send.send(Results { path: path.to_owned(), hits: sink.hits, count: sink.count, size });
         }
     }
 }

@@ -36,6 +36,7 @@ pub struct Settings {
     pub open_in: BTreeMap<String, PathBuf>,
     /// Files and folders kept at the top of the side panel, in order.
     pub favorites: Vec<PathBuf>,
+    pub smart_folders: Vec<crate::search::SmartFolder>,
     /// The owners whose repositories are folded in the side panel.
     pub closed_owners: Vec<String>,
     /// A window of AB+ opens for the dialogs of other apps.
@@ -64,6 +65,7 @@ impl Default for Settings {
             viewers: BTreeMap::new(),
             open_in: BTreeMap::new(),
             favorites: Vec::new(),
+            smart_folders: Vec::new(),
             closed_owners: Vec::new(),
             dialogs: false,
             own_dialogs: Vec::new(),
@@ -152,6 +154,9 @@ impl Settings {
         for f in &self.favorites {
             out += &format!("favorite={}\n", f.display());
         }
+        for folder in &self.smart_folders {
+            out += &format!("smart_folder={}\n", folder.print());
+        }
         for o in &self.closed_owners {
             out += &format!("closed_owner={o}\n");
         }
@@ -182,6 +187,13 @@ impl Settings {
                 "hidden" => s.hidden = value == "true",
                 "panel" => s.panel = value == "true",
                 "panel_width" => s.panel_width = value.parse().unwrap_or(240.0f32).clamp(200.0, 600.0),
+                "smart_folder" => {
+                    if let Some(folder) = crate::search::SmartFolder::parse(value)
+                        && !s.smart_folders.iter().any(|f| f.name == folder.name)
+                    {
+                        s.smart_folders.push(folder);
+                    }
+                }
                 "favorite" => s.favorites.push(value.into()),
                 "closed_owner" => s.closed_owners.push(value.into()),
                 "dialogs" => s.dialogs = value == "true",
