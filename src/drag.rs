@@ -18,6 +18,7 @@ unsafe extern "C" {
     safe fn ab_escape_down() -> bool;
     pub safe fn ab_watch_mouse();
     safe fn ab_pressed_with() -> i32;
+    safe fn ab_drag_refused() -> bool;
     fn ab_pointer(x: *mut f64, y: *mut f64);
 }
 
@@ -51,6 +52,16 @@ pub fn file_items(paths: Vec<PathBuf>) -> DragItem {
 }
 
 impl State {
+    /// Says why a drag to another program did not even begin, and whether that is so.
+    pub fn drag_refused(&mut self, w: WinId) -> bool {
+        let refused = ab_drag_refused();
+        if refused {
+            let why = "Nothing can be dragged out, because the program that got the last drag has not answered. Restart that program or AB+.";
+            self.tell(w, why.into());
+        }
+        refused
+    }
+
     fn tab_files(&self, tab: TabId) -> Vec<PathBuf> {
         let Some(t) = self.windows.iter().flat_map(|w| &w.tabs).find(|t| t.id == tab) else { return Vec::new() };
         t.layout.panes().into_iter().filter_map(|id| self.pane(*id).and_then(Pane::path).cloned()).collect()
@@ -96,6 +107,10 @@ impl State {
 
     /// The files of a tab were let go. Where nothing took them, the tab gets a window.
     pub fn tab_files_dropped(&mut self, tab: TabId, how: DragOutcome, tx: &mut Tx) {
+        if self.drag_refused(self.window_of(tx.window_key())) {
+            self.dragged_tab = None;
+            return;
+        }
         let untaken = matches!(how, DragOutcome::NotAccepted | DragOutcome::Cancelled) && !ab_escape_down();
         if self.dragged_tab.take().is_some() && untaken {
             self.tear_out(tab, Place::Points(pointer()), tx);

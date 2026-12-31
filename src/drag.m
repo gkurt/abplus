@@ -55,6 +55,15 @@ int ab_pressed_with(void) {
     return pressed_with;
 }
 
+static bool refused;
+
+// Whether macOS has refused a drag since this was asked last.
+bool ab_drag_refused(void) {
+    bool was = refused;
+    refused = false;
+    return was;
+}
+
 static NSDraggingSession *(*begin_drag)(NSView *, SEL, NSArray *, NSEvent *, id);
 
 // A drag is over when the program that got it has answered. One that hangs never does, and until then macOS begins no other drag. Rune
@@ -69,6 +78,7 @@ static NSDraggingSession *begin_or_cancel(NSView *view, SEL name, NSArray *items
         objc_setAssociatedObject(session, &owner, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return session;
     }
+    refused = true;
     dispatch_async(dispatch_get_main_queue(), ^{
         [source draggingSession:last endedAtPoint:NSEvent.mouseLocation operation:NSDragOperationNone];
     });

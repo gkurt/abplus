@@ -11,6 +11,10 @@ pub fn ab_escape_down() -> bool {
 
 pub fn ab_watch_mouse() {}
 
+pub fn ab_drag_refused() -> bool {
+    false
+}
+
 pub fn ab_pressed_with() -> i32 {
     0
 }

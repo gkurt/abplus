@@ -374,6 +374,7 @@ pub fn grips(e: El, w: WinId, path: &Path, label: &str, kind: Kind, from: From) 
     e.drag_out(move |s: &State| Some(crate::drag::file_items(all(s))))
         .on_drag_payload(move |s: &State| Some(DragPayload::new(Dragged::Files(drag(s)))))
         .drag_preview_label(label)
+        .on_drag_end(move |s: &mut State, _, _| _ = s.drag_refused(w))
         .on_secondary_press(move |s: &mut State, at: PointerPress, tx| s.open_menu(w, &menu, kind, from, at, tx))
 }
 

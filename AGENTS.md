@@ -153,7 +153,7 @@ message. Tables and lines stay in the core, and the window asks for the rows it 
   nothing in a selected folder is copied or removed twice. In the tree, a press on an icon belongs to `side::handle`, which selects rows while it moves.
   Whatever else on a row takes a click asks `State::adds_row` first, and `drag::click_mods` for the keys, or a click with Cmd or Shift opens something.
 - A drag to another program ends only when that program answers. One that hangs never does, macOS then refuses every other drag, and Rune panics on
-  that. `begin_or_cancel` in `drag.m` turns the refusal into a cancelled drag. `WINDOW_DRAG_HANGS=1 macos/window.sh` tries it. A panic ends AB+
+  that. `begin_or_cancel` in `drag.m` turns the refusal into a cancelled drag, and `State::drag_refused` says why. `WINDOW_DRAG_HANGS=1 macos/window.sh` tries it. A panic ends AB+
   with the code 101 and no crash report; `log show` has what macOS said before it.
 - `on_layout` tells nothing when another file takes the same place, so a viewer that measures itself needs a key of its own for each file.
 - Reading the clipboard can make macOS ask the person. `ab_clipboard_files` reads it unasked only when macOS allows that, and otherwise the
