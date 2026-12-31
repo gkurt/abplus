@@ -19,6 +19,7 @@ wait $blood
 core=$(cargo test --release --no-run --message-format=json-render-diagnostics 2>/dev/null |
   sed -n '/"static=viewcore"/s/.*"out_dir":"\([^"]*\)".*/\1/p')
 cargo build --release
+sh convert-test.sh
 ./convert.sh &
 convert=$!
 quicklook/check.sh "$core/libviewcore.a"

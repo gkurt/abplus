@@ -17,8 +17,17 @@ for f in samples/*; do
   case "$f" in
     */broken.json | */locked.zip | */raw.bin) continue ;;
   esac
-  for type in $("$abp" --convert types "$f" | sed 's/^.*: //'); do printf '%s\0%s\0' "$f" "$type"; done
+  if ! line=$("$abp" --convert types "$f"); then
+    echo "Cannot list conversion types for $f" >&2
+    exit 1
+  fi
+  case "$line" in
+    "$f: "*) types=${line#"$f: "} ;;
+    *) echo "Missing conversion list for $f" >&2; exit 1 ;;
+  esac
+  for type in $types; do printf '%s\0%s\0' "$f" "$type"; done
 done >"$out/jobs"
+[ -s "$out/jobs" ] || { echo "No conversions to test" >&2; exit 1; }
 
 # shellcheck disable=SC2016
 xargs -0 -n 2 -P 6 sh -c '
