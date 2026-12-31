@@ -42,6 +42,7 @@ struct Now {
     /// The paragraphs of pages, in shares of the page. Empty until they are found, and where there are none.
     found: HashMap<Side, Arc<Vec<Vec<Area>>>>,
     finding: usize,
+    recognition_error: Option<String>,
     ready: Option<(u64, Result<Read, String>)>,
     working: bool,
     over: bool,
@@ -68,6 +69,11 @@ impl Drop for Worker {
         self.shared.lock().over = true;
         self.shared.more.notify_all();
     }
+}
+
+/// Retry a failed request once. A successful request with no text is a blank page.
+fn recognize(mut attempt: impl FnMut() -> Result<Vec<words::Line>, String>) -> Result<Vec<words::Line>, String> {
+    attempt().or_else(|_| attempt())
 }
 
 fn work(shared: &Arc<Shared>, waker: &Waker) {
@@ -105,13 +111,20 @@ fn work(shared: &Arc<Shared>, waker: &Waker) {
                 Some(Some(rgba)) => {
                     let (shared, waker) = (shared.clone(), waker.clone());
                     thread::spawn(move || {
-                        let [w, h] = [f64::from(w), f64::from(h)];
-                        let areas = words::on_pixels(&rgba, w as u32, h as u32).into_iter().map(|l| l.at.map(f64::from));
-                        let all = lines::blocks(areas.map(|[x, y, wide, high]| [x * w, y * h, wide * w, high * h]).collect());
-                        let share = |[x, y, wide, high]: Area| [x / w, y / h, wide / w, high / h];
-                        let all = all.into_iter().map(|b| b.into_iter().map(share).collect()).collect();
+                        let result = recognize(|| words::on_pixels(&rgba, w, h)).map(|found| {
+                            let [w, h] = [f64::from(w), f64::from(h)];
+                            let areas = found.into_iter().map(|l| l.at.map(f64::from));
+                            let all = lines::blocks(areas.map(|[x, y, wide, high]| [x * w, y * h, wide * w, high * h]).collect());
+                            let share = |[x, y, wide, high]: Area| [x / w, y / h, wide / w, high / h];
+                            all.into_iter().map(|b| b.into_iter().map(share).collect()).collect()
+                        });
                         let mut now = shared.lock();
-                        now.found.insert(side, Arc::new(all));
+                        match result {
+                            Ok(all) => {
+                                now.found.insert(side, Arc::new(all));
+                            }
+                            Err(why) => now.recognition_error = Some(why),
+                        }
                         now.finding -= 1;
                         drop(now);
                         waker();
@@ -197,6 +210,10 @@ impl Worker {
         Arc::default()
     }
 
+    pub fn recognition_error(&self) -> Option<String> {
+        self.shared.lock().recognition_error.take()
+    }
+
     /// Whether pictures have been drawn since the last call.
     pub fn news(&self) -> bool {
         let mut now = self.shared.lock();
@@ -212,5 +229,19 @@ impl Worker {
     pub fn is_busy(&self) -> bool {
         let now = self.shared.lock();
         now.working || now.draft.is_some() || !now.wanted.is_empty() || !now.asked.is_empty() || now.finding > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognition_retries_errors_but_accepts_a_blank_page() {
+        let mut attempts = [Err("busy".into()), Ok(Vec::new())].into_iter();
+        assert!(recognize(|| attempts.next().unwrap()).unwrap().is_empty());
+        assert!(recognize(|| Ok(Vec::new())).unwrap().is_empty());
+        let mut failures = [Err("busy".into()), Err("failed".into())].into_iter();
+        assert_eq!(recognize(|| failures.next().unwrap()).unwrap_err(), "failed");
     }
 }

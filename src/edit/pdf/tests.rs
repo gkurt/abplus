@@ -748,11 +748,16 @@ fn text_on_a_scanned_page_is_found() {
     // The first call asks for it.
     assert!(e.text_at(0, [0.0; 2]).is_none());
     let from = std::time::Instant::now();
-    while e.worker.is_busy() && from.elapsed().as_secs() < 30 {
+    // Loading Vision for the first time can take longer when the whole suite runs together.
+    while e.worker.is_busy() {
+        assert!(from.elapsed().as_secs() < 90, "Timed out waiting for scanned page recognition");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    if let Some(why) = e.worker.recognition_error() {
+        panic!("Scanned page recognition failed: {why}");
+    }
     let all = e.paragraphs(0);
-    let first = all[0][0];
+    let first = all.first().and_then(|block| block.first()).expect("Recognition finished without finding text on scan.pdf");
     let [w, h] = e.draft.size(0);
     assert!(all.len() == 3 && first[2] > first[3] * 3.0, "{all:?}");
     assert_eq!(e.text_at(0, [(first[0] + first[2] / 2.0) * w, (first[1] + first[3] / 2.0) * h]), Some(Some(0)));

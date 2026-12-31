@@ -594,6 +594,10 @@ impl Body for Editor {
             }
             None => {}
         }
+        if let Some(why) = self.worker.recognition_error() {
+            self.said = Some((Tone::Problem, why, None));
+            changed = true;
+        }
         changed |= self.worker.news();
         if let Some(v) = self.view.as_ref().filter(|_| is_headless()) {
             v.wait();

@@ -49,13 +49,13 @@ mod here {
     }
 
     /// The text in pixels.
-    pub fn on_pixels(rgba: &[u8], w: u32, h: u32) -> Vec<Line> {
-        if rgba.len() != w as usize * h as usize * 4 {
-            return Vec::new();
+    pub fn on_pixels(rgba: &[u8], w: u32, h: u32) -> Result<Vec<Line>, String> {
+        if w == 0 || h == 0 || (w as usize * h as usize).checked_mul(4) != Some(rgba.len()) {
+            return Err("Invalid picture size.".into());
         }
         // SAFETY: words.m reads four bytes for each pixel, and only during the call.
-        let said = told(unsafe { words_see(rgba.as_ptr(), w as usize, h as usize) }).unwrap_or_default();
-        said.lines().filter_map(super::line).collect()
+        let said = told(unsafe { words_see(rgba.as_ptr(), w as usize, h as usize) }).ok_or("macOS couldn't recognize text on this page.")?;
+        Ok(said.lines().filter_map(super::line).collect())
     }
 
     /// The text on a page of a PDF, counted from 1.
@@ -81,8 +81,8 @@ mod here {
         Err("Text in pictures can't be read on this system yet.".into())
     }
 
-    pub fn on_pixels(_: &[u8], _: u32, _: u32) -> Vec<Line> {
-        Vec::new()
+    pub fn on_pixels(_: &[u8], _: u32, _: u32) -> Result<Vec<Line>, String> {
+        on_picture(&[])
     }
 
     pub fn on_page(file: &[u8], _: usize) -> Result<Vec<Line>, String> {
