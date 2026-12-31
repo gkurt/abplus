@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hasher};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +29,7 @@ pub struct Kept {
     pub path: PathBuf,
     encoding: Encoding,
     stamp: Stamp,
-    hash: u64,
+    hash: (u64, u64),
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,10 +39,14 @@ pub enum Trouble {
     Failed(String),
 }
 
-fn hash(bytes: &[u8]) -> u64 {
+const BLOCK: usize = 64 * 1024;
+
+fn hash(bytes: &[u8]) -> (u64, u64) {
     let mut h = DefaultHasher::new();
-    h.write(bytes);
-    h.finish()
+    for block in bytes.chunks(BLOCK) {
+        h.write(block);
+    }
+    (bytes.len() as u64, h.finish())
 }
 
 /// The text of a file, without the mark at its start.
@@ -112,22 +116,57 @@ impl Kept {
     pub fn save_bytes(&self, bytes: &[u8], over: bool) -> Result<Kept, Trouble> {
         let failed = |e: io::Error| Trouble::Failed(format!("{} can't be saved: {e}", file_name(&self.path)));
         // A link stays, and the file it leads to changes.
-        let path = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        if !over && stamp(&self.path) != self.stamp {
-            match fs::read(&path) {
-                Ok(now) if hash(&now) == self.hash => {}
-                // It is gone, so there is nothing to lose.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                _ => return Err(Trouble::Changed),
+        let path = match fs::canonicalize(&self.path) {
+            Ok(path) => {
+                // An in-place edit can keep both the length and the modification time.
+                if !over && !self.unchanged(&path).map_err(failed)? {
+                    return Err(Trouble::Changed);
+                }
+                path
             }
-        }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match self.path.symlink_metadata() {
+                Err(missing) if missing.kind() == io::ErrorKind::NotFound => self.path.clone(),
+                Ok(m) if m.is_symlink() => {
+                    return Err(Trouble::Failed(format!("The target of {} is missing. Restore it before saving.", file_name(&self.path))));
+                }
+                _ => return Err(failed(e)),
+            },
+            Err(e) => return Err(failed(e)),
+        };
         write(&path, bytes).map_err(failed)?;
         Ok(Kept { path: self.path.clone(), encoding: self.encoding, stamp: stamp(&self.path), hash: hash(bytes) })
+    }
+
+    /// Read at most the original size and one more byte, in the same blocks as `hash`.
+    fn unchanged(&self, path: &Path) -> io::Result<bool> {
+        let mut file = system::open_plain(path)?;
+        let about = file.metadata()?;
+        let (len, expected) = self.hash;
+        if !about.is_file() || about.len() != len {
+            return Ok(false);
+        }
+        let mut h = DefaultHasher::new();
+        let mut buf = [0; BLOCK];
+        let mut left = len as usize;
+        while left > 0 {
+            let block = &mut buf[..left.min(BLOCK)];
+            file.read_exact(block)?;
+            h.write(block);
+            left -= block.len();
+        }
+        Ok(h.finish() == expected && file.read(&mut buf[..1])? == 0)
     }
 }
 
 /// A file that goes when this does, unless it has been moved.
 struct Scratch(PathBuf);
+
+impl Scratch {
+    fn create(path: PathBuf) -> io::Result<(Self, File)> {
+        let file = system::new_beside(&path)?;
+        Ok((Self(path), file))
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -145,11 +184,13 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = format!(".abplus-save-{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-    let new = Scratch(folder.join(name));
+
     // A file with a second name in another folder has to stay the same file. A folder can also refuse new files.
-    let file = match system::new_beside(&new.0) {
-        Ok(f) if there.as_ref().is_none_or(|m| system::names(path, m) == 1) => f,
-        Ok(_) => return write_into(path, bytes),
+    if there.as_ref().is_some_and(|m| system::names(path, m) != 1) {
+        return write_into(path, bytes);
+    }
+    let (new, file) = match Scratch::create(folder.join(name)) {
+        Ok(pair) => pair,
         Err(e) if there.is_some() && matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => {
             return write_into(path, bytes);
         }
@@ -318,6 +359,52 @@ mod tests {
         fs::remove_file(&path).unwrap();
         kept.save("back", false).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"back");
+    }
+
+    #[test]
+    fn a_change_with_the_same_stamp_is_not_lost() {
+        let folder = Folder::new(&env::temp_dir()).unwrap();
+        let path = folder.path().join("same.bin");
+        let mut bytes = vec![1; BLOCK + 1];
+        fs::write(&path, &bytes).unwrap();
+        let (kept, _) = read_bytes(&path, MOST).unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        bytes[BLOCK] = 2;
+        fs::write(&path, &bytes).unwrap();
+        File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert_eq!(stamp(&path), kept.stamp());
+        assert_eq!(kept.save_bytes(b"mine", false), Err(Trouble::Changed));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        kept.save_bytes(b"mine", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_failed_scratch_creation_leaves_the_existing_file_alone() {
+        let folder = Folder::new(&env::temp_dir()).unwrap();
+        let path = folder.path().join(".abplus-save-1-0");
+        fs::write(&path, "other").unwrap();
+        assert!(matches!(Scratch::create(path.clone()), Err(e) if e.kind() == io::ErrorKind::AlreadyExists));
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_never_replaces_a_broken_link() {
+        let folder = Folder::new(&env::temp_dir()).unwrap();
+        let path = folder.path().join("target");
+        let link = folder.path().join("link");
+        fs::write(&path, "original").unwrap();
+        std::os::unix::fs::symlink("target", &link).unwrap();
+        let (kept, _) = read(&link, MOST).unwrap();
+        fs::rename(&path, folder.path().join("moved")).unwrap();
+        for over in [false, true] {
+            assert!(matches!(kept.save("mine", over), Err(Trouble::Failed(_))));
+            assert_eq!(fs::read_link(&link).unwrap(), Path::new("target"));
+        }
+        fs::rename(folder.path().join("moved"), &path).unwrap();
+        kept.save("mine", false).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"mine");
     }
 
     #[cfg(unix)]
